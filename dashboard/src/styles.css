@@ -355,6 +355,15 @@ button {
   box-shadow: inset 3px 0 0 var(--cobalt);
 }
 
+.persona-card.in-preset {
+  border-color: rgba(29, 78, 216, 0.32);
+  background: rgba(29, 78, 216, 0.02);
+}
+
+.persona-card.in-preset .persona-top span:first-child {
+  color: var(--cobalt);
+}
+
 .persona-top {
   display: flex;
   justify-content: space-between;

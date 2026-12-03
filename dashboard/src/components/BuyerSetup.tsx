@@ -69,28 +69,40 @@ export function BuyerSetup(props: BuyerSetupProps) {
               onClick={() => onSelectPersona(MIXED_PERSONA_ID)}
             >
               <span className="persona-top mono">
-                <span>ALL</span>
+                <span>DEFAULT · {personas.length} PERSONAS</span>
                 <span>{mixedBudget}</span>
               </span>
-              <span className="persona-name">Mixed sample</span>
-              <span className="persona-policy">Every persona, spread at random over the swarm.</span>
+              <span className="persona-name">{company?.name ?? "LumenFrame"} preset</span>
+              <span className="persona-policy">
+                All {personas.length} {company?.name ?? "LumenFrame"} buyer personas, active by default.
+              </span>
             </button>
-            {personas.map((p) => (
-              <button
-                key={p.persona_id}
-                type="button"
-                className={personaId === p.persona_id ? "persona-card active" : "persona-card"}
-                onClick={() => onSelectPersona(p.persona_id)}
-                title={p.persona_label}
-              >
-                <span className="persona-top mono">
-                  <span>CAP</span>
-                  <span>{formatBudget(p.budget_cents, p.currency)}</span>
-                </span>
-                <span className="persona-name">{p.short}</span>
-                <span className="persona-policy">{p.policy || p.persona_label}</span>
-              </button>
-            ))}
+            {personas.map((p) => {
+              const isSelected = personaId === p.persona_id;
+              const isInDefault = personaId === MIXED_PERSONA_ID;
+              return (
+                <button
+                  key={p.persona_id}
+                  type="button"
+                  className={
+                    isSelected
+                      ? "persona-card active"
+                      : isInDefault
+                        ? "persona-card in-preset"
+                        : "persona-card"
+                  }
+                  onClick={() => onSelectPersona(p.persona_id)}
+                  title={p.persona_label}
+                >
+                  <span className="persona-top mono">
+                    <span>{isInDefault ? "INCLUDED" : "CAP"}</span>
+                    <span>{formatBudget(p.budget_cents, p.currency)}</span>
+                  </span>
+                  <span className="persona-name">{p.short}</span>
+                  <span className="persona-policy">{p.policy || p.persona_label}</span>
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="persona-empty mono">

@@ -52,7 +52,16 @@ const START_MOCK_OFFER: OfferPosition = {
   billingMode: "credits",
 };
 
-const AGENT_COUNTS = [10, 30, 100] as const;
+const BASE_AGENT_COUNTS = [50, 100, 300] as const;
+const AGENT_SCALES = [1, 10, 100] as const;
+
+function formatAgentCount(n: number): string {
+  if (n >= 1_000) {
+    const k = n / 1_000;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  }
+  return String(n);
+}
 
 function formatCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
@@ -72,7 +81,9 @@ export function App() {
   // Stage 1 (hero shader) -> Stage 2 (full live map + below-the-fold swarm monitor)
   const [started, setStarted] = useState<boolean>(false);
   const [dataMode, setDataMode] = useState<DataMode>("market");
-  const [agentTarget, setAgentTarget] = useState<number>(100);
+  const [baseAgentCount, setBaseAgentCount] = useState<number>(100);
+  const [agentScale, setAgentScale] = useState<(typeof AGENT_SCALES)[number]>(10);
+  const agentTarget = baseAgentCount * agentScale;
 
   // Connected real Boat/HTTP swarm + D1 Creem bridge
   const swarm = useSwarmRunner();
@@ -85,7 +96,7 @@ export function App() {
   const company = COMPANIES.find((c) => c.id === companyId) ?? COMPANIES[0];
   const companyLive = company?.live ?? false;
   const selectedPersona = personas.find((p) => p.persona_id === personaId) ?? null;
-  const personaTag = selectedPersona ? selectedPersona.short : "Mixed personas";
+  const personaTag = selectedPersona ? selectedPersona.short : "LumenFrame default";
 
   // Live market DB state
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
@@ -463,14 +474,30 @@ export function App() {
 
           <div className="hero-controls">
             <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
-              {AGENT_COUNTS.map((n) => (
+              {BASE_AGENT_COUNTS.map((n) => {
+                const scaled = n * agentScale;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    className={baseAgentCount === n ? "hero-chip active" : "hero-chip"}
+                    onClick={() => setBaseAgentCount(n)}
+                  >
+                    {formatAgentCount(scaled)} agents
+                  </button>
+                );
+              })}
+            </fieldset>
+
+            <fieldset className="hero-agent-pick mono" aria-label="Swarm scale multiplier">
+              {AGENT_SCALES.map((s) => (
                 <button
-                  key={n}
+                  key={s}
                   type="button"
-                  className={agentTarget === n ? "hero-chip active" : "hero-chip"}
-                  onClick={() => setAgentTarget(n)}
+                  className={agentScale === s ? "hero-chip active" : "hero-chip"}
+                  onClick={() => setAgentScale(s)}
                 >
-                  {n} agents
+                  ×{s}
                 </button>
               ))}
             </fieldset>
@@ -481,7 +508,9 @@ export function App() {
               disabled={!companyLive}
               onClick={() => startSwarmRun()}
             >
-              {companyLive ? `Start swarm · ${personaTag} →` : "Only LumenFrame is live today"}
+              {companyLive
+                ? `Start ${formatAgentCount(agentTarget)} swarm · ${personaTag} →`
+                : "Only LumenFrame is live today"}
             </button>
           </div>
         </main>
@@ -605,7 +634,9 @@ export function App() {
             </div>
 
             <div className="rivals-block">
-              <div className="block-label mono">HERD DISTRIBUTION ({telemetry.activeAgents} AGENTS)</div>
+              <div className="block-label mono">
+                HERD DISTRIBUTION ({formatAgentCount(telemetry.activeAgents)} AGENTS)
+              </div>
               <div className="rival-list">
                 {activeCompetitors.map((comp) => {
                   const share = stats.rivalCounts[comp.id] ?? 0;
@@ -771,9 +802,9 @@ export function App() {
             <article className="m-cell">
               <span className="m-lbl">ACTIVE AGENTS</span>
               <strong className="m-val">
-                {telemetry.activeAgents} / {agentTarget}
+                {formatAgentCount(telemetry.activeAgents)} / {formatAgentCount(agentTarget)}
               </strong>
-              <span className="m-sub">{telemetry.settledAgents} settled decisions</span>
+              <span className="m-sub">{formatAgentCount(telemetry.settledAgents)} settled decisions</span>
             </article>
             <article className="m-cell">
               <span className="m-lbl">DECISION RATE</span>
