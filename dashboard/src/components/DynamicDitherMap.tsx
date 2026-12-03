@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AGENT_SEEDS,
-  COMPETITORS,
-  type CompetitorId,
+  type CompetitorSpec,
   decideAgentChoice,
   formatOfferHeadline,
   getCompetitorAtDay,
+  type MapScaleConfig,
   type OfferPosition,
 } from "../data/marketField.ts";
 
 interface DynamicDitherMapProps {
   day: number;
   offer: OfferPosition;
-  simActive: boolean;
+  competitors: CompetitorSpec[];
+  scale: MapScaleConfig;
   showHistoryTrails: boolean;
   onMoveOffer: (next: { pricePerImg: number; packImages: number }) => void;
   onResetAll: () => void;
@@ -37,19 +38,12 @@ interface LiveParticle {
   chosen: string;
 }
 
-const DEFAULT_VIEW: Viewport = {
-  centerPrice: 0.08,
-  centerPack: 235,
-  spanPrice: 0.145,
-  spanPack: 465,
-};
-
 const COARSE_W = 84;
 const COARSE_H = 56;
 const DITHER_W = 360;
 const DITHER_H = 240;
 
-function CompetitorIcon({ id }: { id: CompetitorId }) {
+function FallbackMark({ id }: { id: string }) {
   if (id === "cmp_pixelforge") {
     return (
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -80,10 +74,15 @@ function CompetitorIcon({ id }: { id: CompetitorId }) {
   );
 }
 
+/**
+ * Constantly active monochrome Atkinson 1-bit dithered live-herding topography map.
+ * Supports both the live market/ dataset (with pre-loaded brand logos) and Mock mode.
+ */
 export function DynamicDitherMap({
   day,
   offer,
-  simActive,
+  competitors,
+  scale,
   showHistoryTrails,
   onMoveOffer,
   onResetAll,
@@ -93,19 +92,36 @@ export function DynamicDitherMap({
   const swarmCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  const [view, setView] = useState<Viewport>(DEFAULT_VIEW);
+  const defaultViewForScale = useCallback(
+    (sc: MapScaleConfig): Viewport => ({
+      centerPrice: sc.defaultCenterPrice,
+      centerPack: 235,
+      spanPrice: sc.defaultSpanPrice,
+      spanPack: 465,
+    }),
+    [],
+  );
+
+  const [view, setView] = useState<Viewport>(() => defaultViewForScale(scale));
   const [dragMode, setDragMode] = useState<"none" | "pan" | "offer">("none");
   const dragOrigin = useRef<{ clientX: number; clientY: number; startView: Viewport } | null>(null);
 
-  const stateRef = useRef({ day, offer, simActive, view });
-  stateRef.current = { day, offer, simActive, view };
+  // Recenter viewport cleanly when user flips between Live Market (1c-10c) and Mock (2c-14c)
+  useEffect(() => {
+    setView(defaultViewForScale(scale));
+  }, [scale, defaultViewForScale]);
 
+  const stateRef = useRef({ day, offer, competitors, scale, view });
+  stateRef.current = { day, offer, competitors, scale, view };
+
+  // Persistent 100-agent herding physics state
   const particlesRef = useRef<LiveParticle[] | null>(null);
   if (particlesRef.current === null) {
     particlesRef.current = AGENT_SEEDS.map((seed) => {
-      const homeComp = COMPETITORS[seed.id % COMPETITORS.length] ?? COMPETITORS[0];
-      const p0 = (homeComp?.pricePerImg ?? 0.08) + seed.restDx * 1.6;
-      const v0 = (homeComp?.packImages ?? 160) + seed.restDy * 1.6;
+      const home = competitors[seed.id % Math.max(1, competitors.length)];
+      const p0 =
+        (home?.pricePerImg ?? scale.defaultCenterPrice) + seed.restNormDx * scale.defaultSpanPrice * 1.4;
+      const v0 = (home?.packImages ?? 180) + seed.restDy * 1.4;
       return {
         id: seed.id,
         price: p0,
@@ -114,7 +130,7 @@ export function DynamicDitherMap({
         vPack: 0,
         prevPrice: p0,
         prevPack: v0,
-        chosen: homeComp?.id ?? "cmp_pixelforge",
+        chosen: home?.id ?? "you",
       };
     });
   }
@@ -140,14 +156,17 @@ export function DynamicDitherMap({
       if (rect.width === 0 || rect.height === 0) return null;
       const nx = (clientX - rect.left) / rect.width;
       const ny = (clientY - rect.top) / rect.height;
-      const pricePerImg = Math.max(0.015, Math.min(0.155, minPrice + nx * (maxPrice - minPrice)));
+      const rawPrice = Math.max(
+        scale.minPrice,
+        Math.min(scale.maxPrice, minPrice + nx * (maxPrice - minPrice)),
+      );
       const packImages = Math.max(15, Math.min(460, maxPack - ny * (maxPack - minPack)));
       return {
-        pricePerImg: Math.round(pricePerImg * 200) / 200,
+        pricePerImg: Math.round(rawPrice * 500) / 500, // €0.002 precision
         packImages: Math.round(packImages / 5) * 5,
       };
     },
-    [minPrice, maxPrice, minPack, maxPack],
+    [minPrice, maxPrice, minPack, maxPack, scale.minPrice, scale.maxPrice],
   );
 
   const renderMonochromeContours = useCallback((coarse: Float32Array) => {
@@ -238,45 +257,21 @@ export function DynamicDitherMap({
     ctx.putImageData(img, 0, 0);
   }, []);
 
+  // Constantly active 60fps herding swarm loop
   useEffect(() => {
-    if (simActive) return;
-
-    const coarse = new Float32Array(COARSE_W * COARSE_H);
-    const resolved = COMPETITORS.map((c) => getCompetitorAtDay(c, day));
-    for (let cy = 0; cy < COARSE_H; cy++) {
-      const pack = maxPack - (cy / (COARSE_H - 1)) * (maxPack - minPack);
-      for (let cx = 0; cx < COARSE_W; cx++) {
-        const price = minPrice + (cx / (COARSE_W - 1)) * (maxPrice - minPrice);
-        let val = 0;
-        for (const comp of resolved) {
-          if (comp.presence < 0.04) continue;
-          const dx = (price - comp.currentPricePerImg) / 0.024;
-          const dy = (pack - comp.currentPackImages) / 86;
-          const contrib = comp.presence * 0.62 * Math.exp(-(dx * dx + dy * dy));
-          val = Math.max(val, contrib);
-        }
-        coarse[cy * COARSE_W + cx] = val;
-      }
-    }
-    renderMonochromeContours(coarse);
-
-    const sc = swarmCanvasRef.current;
-    if (sc) {
-      const sctx = sc.getContext("2d");
-      sctx?.clearRect(0, 0, sc.width, sc.height);
-    }
-  }, [simActive, day, minPrice, maxPrice, minPack, maxPack, renderMonochromeContours]);
-
-  useEffect(() => {
-    if (!simActive) return;
-
     let rafId = 0;
     const coarse = new Float32Array(COARSE_W * COARSE_H);
     const startTime = performance.now();
 
     const tick = (now: number) => {
       const elapsedSec = (now - startTime) * 0.001;
-      const { day: curDay, offer: curOffer, view: curView } = stateRef.current;
+      const {
+        day: curDay,
+        offer: curOffer,
+        competitors: curComps,
+        scale: curScale,
+        view: curView,
+      } = stateRef.current;
       const particles = particlesRef.current;
       if (!particles) return;
 
@@ -295,10 +290,10 @@ export function DynamicDitherMap({
         pt.prevPrice = pt.price;
         pt.prevPack = pt.pack;
 
-        const decision = decideAgentChoice(seed, curOffer, curDay);
+        const decision = decideAgentChoice(seed, curOffer, curDay, curComps, curScale);
         pt.chosen = decision.vendor;
 
-        const wanderP = Math.sin(elapsedSec * 1.15 + seed.wanderPhase) * 0.0035;
+        const wanderP = Math.sin(elapsedSec * 1.15 + seed.wanderPhase) * curScale.defaultSpanPrice * 0.024;
         const wanderV = Math.cos(elapsedSec * 0.92 + seed.wanderPhase * 1.3) * 11;
 
         const goalP = decision.targetPrice + wanderP;
@@ -399,7 +394,7 @@ export function DynamicDitherMap({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [simActive, renderMonochromeContours]);
+  }, [renderMonochromeContours]);
 
   function handleSurfaceDown(e: React.PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest("[data-handle='offer']")) return;
@@ -424,7 +419,10 @@ export function DynamicDitherMap({
       const sv = dragOrigin.current.startView;
       setView({
         ...sv,
-        centerPrice: Math.max(0.03, Math.min(0.14, sv.centerPrice - dx * sv.spanPrice)),
+        centerPrice: Math.max(
+          scale.minPrice + 0.01,
+          Math.min(scale.maxPrice - 0.01, sv.centerPrice - dx * sv.spanPrice),
+        ),
         centerPack: Math.max(80, Math.min(410, sv.centerPack + dy * sv.spanPack)),
       });
     } else if (dragMode === "offer") {
@@ -448,25 +446,27 @@ export function DynamicDitherMap({
   function zoomBy(factor: number) {
     setView((prev) => ({
       ...prev,
-      spanPrice: Math.max(0.06, Math.min(0.19, prev.spanPrice * factor)),
+      spanPrice: Math.max(
+        scale.defaultSpanPrice * 0.45,
+        Math.min(scale.defaultSpanPrice * 1.4, prev.spanPrice * factor),
+      ),
       spanPack: Math.max(200, Math.min(600, prev.spanPack * factor)),
     }));
   }
 
   function handleReset() {
-    setView(DEFAULT_VIEW);
+    setView(defaultViewForScale(scale));
     onResetAll();
   }
 
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
-  const resolvedCompetitors = COMPETITORS.map((c) => getCompetitorAtDay(c, day));
-  const priceTicks = [0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14];
+  const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day));
   const packTicks = [50, 150, 250, 350, 450];
 
   const isPanned =
-    Math.abs(view.centerPrice - DEFAULT_VIEW.centerPrice) > 0.002 ||
-    Math.abs(view.centerPack - DEFAULT_VIEW.centerPack) > 5 ||
-    Math.abs(view.spanPrice - DEFAULT_VIEW.spanPrice) > 0.002;
+    Math.abs(view.centerPrice - scale.defaultCenterPrice) > 0.002 ||
+    Math.abs(view.centerPack - 235) > 5 ||
+    Math.abs(view.spanPrice - scale.defaultSpanPrice) > 0.002;
 
   return (
     <div
@@ -482,13 +482,13 @@ export function DynamicDitherMap({
 
       <svg className="map-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
         <g stroke="#0A1322" strokeOpacity="0.09" strokeWidth="1">
-          {priceTicks.map((p) => {
+          {scale.priceTicks.map((p) => {
             const { xPct } = worldToPct(p, 200);
             if (xPct < 0 || xPct > 100) return null;
             return <line key={p} x1={xPct * 10} y1="0" x2={xPct * 10} y2="1000" />;
           })}
           {packTicks.map((v) => {
-            const { yPct } = worldToPct(0.08, v);
+            const { yPct } = worldToPct(scale.defaultCenterPrice, v);
             if (yPct < 0 || yPct > 100) return null;
             return <line key={v} x1="0" y1={yPct * 10} x2="1000" y2={yPct * 10} />;
           })}
@@ -537,7 +537,7 @@ export function DynamicDitherMap({
         <span className="axis-title-y">PACK SIZE (IMAGES) ↑</span>
         {packTicks.map((v) => {
           const { yPct } = worldToPct(minPrice, v);
-          if (yPct < 9 || yPct > 90) return null;
+          if (yPct < 9 || yPct > 88) return null;
           return (
             <span key={v} className="axis-label-y" style={{ top: `${yPct}%` }}>
               {v} img
@@ -548,7 +548,7 @@ export function DynamicDitherMap({
 
       <div className="axis-x mono" aria-hidden="true">
         <span className="axis-title-x">PRICE PER IMAGE (€ / IMG) →</span>
-        {priceTicks.map((p) => {
+        {scale.priceTicks.map((p) => {
           const { xPct } = worldToPct(p, minPack);
           if (xPct < 6 || xPct > 94) return null;
           return (
@@ -559,11 +559,12 @@ export function DynamicDitherMap({
         })}
       </div>
 
+      {/* Competitor Markers with Pre-Loaded Real Brand Logos */}
       {resolvedCompetitors.map((comp) => {
         if (comp.presence < 0.08) return null;
         const pos = worldToPct(comp.currentPricePerImg, comp.currentPackImages);
         if (pos.xPct < -6 || pos.xPct > 106 || pos.yPct < -6 || pos.yPct > 106) return null;
-        const flip = pos.xPct > 68;
+        const flip = pos.xPct > 66;
         return (
           <div
             key={comp.id}
@@ -575,7 +576,11 @@ export function DynamicDitherMap({
             }}
           >
             <span className="comp-icon-box">
-              <CompetitorIcon id={comp.id} />
+              {comp.logoSrc ? (
+                <img src={comp.logoSrc} alt={comp.name} className="comp-logo-img" />
+              ) : (
+                <FallbackMark id={comp.id} />
+              )}
             </span>
             <span className="comp-card">
               <strong className="comp-name">{comp.name}</strong>

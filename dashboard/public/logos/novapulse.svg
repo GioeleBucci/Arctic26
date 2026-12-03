@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>NovaPulse AI</title>
+  <rect width="64" height="64" fill="#0A1322"/>
+  <path d="M32 10L38.5 25.5L54 32L38.5 38.5L32 54L25.5 38.5L10 32L25.5 25.5L32 10Z" fill="#FFFFFF"/>
+  <circle cx="32" cy="32" r="5" fill="#1D4ED8"/>
+</svg>

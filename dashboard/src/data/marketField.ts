@@ -18,6 +18,7 @@ export const fixturePurchases = Purchase.array().parse(rawPurchases);
 export const fixtureCompetitors = Competitor.array().parse(rawCompetitors);
 export const fixtureMarketRecords = MarketRecord.array().parse(rawMarketRecords);
 
+export const MOCK_START_UTC = Date.UTC(2026, 8, 1); // 2026-09-01
 export const TOTAL_DAYS = 90;
 
 export interface OfferPosition {
@@ -26,8 +27,8 @@ export interface OfferPosition {
   billingMode: PricingModel;
 }
 
-export type CompetitorId = "cmp_pixelforge" | "cmp_imagina" | "cmp_renderlab";
-export type VendorChoice = "you" | CompetitorId | "exit";
+export type CompetitorId = string;
+export type VendorChoice = "you" | "exit" | string;
 
 export interface CompetitorKeyframe {
   day: number;
@@ -38,6 +39,7 @@ export interface CompetitorKeyframe {
 export interface CompetitorSpec {
   id: CompetitorId;
   name: string;
+  logoSrc?: string;
   pricePerImg: number;
   packImages: number;
   billingMode: PricingModel;
@@ -58,12 +60,12 @@ export interface ResolvedCompetitor extends CompetitorSpec {
 export interface AgentSeed {
   id: number;
   jobImages: number;
-  maxPricePerImg: number;
+  priceTolerance: number;
   lockInAversion: number;
   qualityWeight: number;
   agility: number;
   wanderPhase: number;
-  restDx: number;
+  restNormDx: number;
   restDy: number;
   persona: string;
   model: string;
@@ -74,6 +76,36 @@ export interface TimeMilestone {
   shortDate: string;
   label: string;
 }
+
+export interface MapScaleConfig {
+  minPrice: number;
+  maxPrice: number;
+  defaultCenterPrice: number;
+  defaultSpanPrice: number;
+  priceTicks: number[];
+  agentCeilingBase: number;
+  agentCeilingSpread: number;
+}
+
+export const LIVE_SCALE: MapScaleConfig = {
+  minPrice: 0.008,
+  maxPrice: 0.105,
+  defaultCenterPrice: 0.052,
+  defaultSpanPrice: 0.095,
+  priceTicks: [0.01, 0.02, 0.04, 0.06, 0.08, 0.1],
+  agentCeilingBase: 0.036,
+  agentCeilingSpread: 0.058,
+};
+
+export const MOCK_SCALE: MapScaleConfig = {
+  minPrice: 0.015,
+  maxPrice: 0.155,
+  defaultCenterPrice: 0.08,
+  defaultSpanPrice: 0.145,
+  priceTicks: [0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14],
+  agentCeilingBase: 0.055,
+  agentCeilingSpread: 0.09,
+};
 
 export const MILESTONES: TimeMilestone[] = [
   { day: 0, shortDate: "Sep 1", label: "Baseline" },
@@ -88,70 +120,70 @@ export const BILLING_MODES: Array<{
   label: string;
   defaultPackImages: number;
 }> = [
-  { id: "credits", label: "Credits", defaultPackImages: 100 },
-  { id: "usage", label: "Usage", defaultPackImages: 50 },
-  { id: "one_time", label: "One-Time", defaultPackImages: 50 },
-  { id: "subscription", label: "Monthly", defaultPackImages: 300 },
+  { id: "credits", label: "Credits", defaultPackImages: 150 },
+  { id: "usage", label: "Usage", defaultPackImages: 100 },
+  { id: "one_time", label: "One-Time", defaultPackImages: 60 },
+  { id: "subscription", label: "Monthly", defaultPackImages: 380 },
 ];
 
 const recPixel = fixtureMarketRecords.find((r) => r.id === "mkt_m1");
 const recImagina = fixtureMarketRecords.find((r) => r.id === "mkt_m2");
 
-export const RIVAL_PIXELFORGE: CompetitorSpec = {
-  id: "cmp_pixelforge",
-  name: "PixelForge",
-  pricePerImg: 0.08,
-  packImages: 65,
-  billingMode: "usage",
-  quality: 0.78,
-  modeTag: "PAYG",
-  enterDay: 30,
-  summary: recPixel?.summary ?? "Pay as you go, no plan needed.",
-  history: [
-    { day: 24, pricePerImg: 0.108, packImages: 115 },
-    { day: 38, pricePerImg: 0.094, packImages: 88 },
-    { day: 58, pricePerImg: 0.084, packImages: 72 },
-    { day: 90, pricePerImg: 0.08, packImages: 65 },
-  ],
-};
+export const MOCK_COMPETITORS: CompetitorSpec[] = [
+  {
+    id: "cmp_pixelforge",
+    name: "PixelForge",
+    pricePerImg: 0.08,
+    packImages: 65,
+    billingMode: "usage",
+    quality: 0.78,
+    modeTag: "PAYG",
+    enterDay: 30,
+    summary: recPixel?.summary ?? "Pay as you go, no plan needed.",
+    history: [
+      { day: 24, pricePerImg: 0.108, packImages: 115 },
+      { day: 38, pricePerImg: 0.094, packImages: 88 },
+      { day: 58, pricePerImg: 0.084, packImages: 72 },
+      { day: 90, pricePerImg: 0.08, packImages: 65 },
+    ],
+  },
+  {
+    id: "cmp_imagina",
+    name: "Imagina v2",
+    pricePerImg: 0.078,
+    packImages: 210,
+    billingMode: "credits",
+    quality: 0.92,
+    modeTag: "viral",
+    enterDay: 43,
+    summary: recImagina?.summary ?? "Launch post went viral. Higher quality at the same price.",
+    history: [
+      { day: 38, pricePerImg: 0.102, packImages: 270 },
+      { day: 52, pricePerImg: 0.09, packImages: 238 },
+      { day: 72, pricePerImg: 0.081, packImages: 220 },
+      { day: 90, pricePerImg: 0.078, packImages: 210 },
+    ],
+  },
+  {
+    id: "cmp_renderlab",
+    name: "RenderLab",
+    pricePerImg: 0.118,
+    packImages: 380,
+    billingMode: "subscription",
+    quality: 0.85,
+    modeTag: "studio",
+    enterDay: -20,
+    summary: "Enterprise seat plan for high-volume creative teams.",
+    history: [
+      { day: 0, pricePerImg: 0.14, packImages: 430 },
+      { day: 35, pricePerImg: 0.132, packImages: 410 },
+      { day: 60, pricePerImg: 0.124, packImages: 392 },
+      { day: 90, pricePerImg: 0.118, packImages: 380 },
+    ],
+  },
+];
 
-export const RIVAL_IMAGINA: CompetitorSpec = {
-  id: "cmp_imagina",
-  name: "Imagina v2",
-  pricePerImg: 0.078,
-  packImages: 210,
-  billingMode: "credits",
-  quality: 0.92,
-  modeTag: "viral",
-  enterDay: 43,
-  summary: recImagina?.summary ?? "Launch post went viral. Higher quality at the same price.",
-  history: [
-    { day: 38, pricePerImg: 0.102, packImages: 270 },
-    { day: 52, pricePerImg: 0.09, packImages: 238 },
-    { day: 72, pricePerImg: 0.081, packImages: 220 },
-    { day: 90, pricePerImg: 0.078, packImages: 210 },
-  ],
-};
-
-export const RIVAL_RENDERLAB: CompetitorSpec = {
-  id: "cmp_renderlab",
-  name: "RenderLab",
-  pricePerImg: 0.118,
-  packImages: 380,
-  billingMode: "subscription",
-  quality: 0.85,
-  modeTag: "studio",
-  enterDay: -20,
-  summary: "Enterprise seat plan for high-volume creative teams.",
-  history: [
-    { day: 0, pricePerImg: 0.14, packImages: 430 },
-    { day: 35, pricePerImg: 0.132, packImages: 410 },
-    { day: 60, pricePerImg: 0.124, packImages: 392 },
-    { day: 90, pricePerImg: 0.118, packImages: 380 },
-  ],
-};
-
-export const COMPETITORS: CompetitorSpec[] = [RIVAL_PIXELFORGE, RIVAL_IMAGINA, RIVAL_RENDERLAB];
+export const COMPETITORS = MOCK_COMPETITORS;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -159,8 +191,8 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 export function competitorPresence(comp: CompetitorSpec, day: number): number {
-  if (comp.enterDay < 0) return 1;
-  return smoothstep(comp.enterDay - 6, comp.enterDay, day);
+  if (comp.enterDay <= 0) return 1;
+  return smoothstep(comp.enterDay - 5, comp.enterDay, day);
 }
 
 export function getCompetitorAtDay(comp: CompetitorSpec, day: number): ResolvedCompetitor {
@@ -218,9 +250,9 @@ function mulberry32(seed: number): () => number {
 function buildAgentSeeds(): AgentSeed[] {
   const rand = mulberry32(42);
   const bands = [
-    { persona: "Solo dev", jobMin: 12, jobMax: 90, pMin: 0.055, pMax: 0.11, count: 40 },
-    { persona: "Indie SaaS", jobMin: 75, jobMax: 220, pMin: 0.065, pMax: 0.125, count: 34 },
-    { persona: "Studio", jobMin: 180, jobMax: 420, pMin: 0.075, pMax: 0.145, count: 26 },
+    { persona: "Solo dev", jobMin: 12, jobMax: 90, tMin: 0.0, tMax: 0.52, count: 40 },
+    { persona: "Indie SaaS", jobMin: 75, jobMax: 220, tMin: 0.18, tMax: 0.78, count: 34 },
+    { persona: "Studio", jobMin: 180, jobMax: 420, tMin: 0.35, tMax: 1.0, count: 26 },
   ];
   const models = ["qwen-32b", "llama-70b", "sonnet", "gpt"];
   const list: AgentSeed[] = [];
@@ -232,13 +264,13 @@ function buildAgentSeeds(): AgentSeed[] {
       list.push({
         id,
         jobImages: b.jobMin + rand() * (b.jobMax - b.jobMin),
-        maxPricePerImg: b.pMin + rand() * (b.pMax - b.pMin),
+        priceTolerance: b.tMin + rand() * (b.tMax - b.tMin),
         lockInAversion: 0.55 + rand() * 0.9,
         qualityWeight: 0.25 + rand() * 0.65,
         agility: 0.016 + rand() * 0.054,
         wanderPhase: rand() * Math.PI * 2,
-        restDx: Math.cos(angle) * rad * 0.016,
-        restDy: Math.sin(angle) * rad * 44,
+        restNormDx: Math.cos(angle) * rad * 0.11,
+        restDy: Math.sin(angle) * rad * 42,
         persona: b.persona,
         model: models[id % models.length] ?? "qwen-32b",
       });
@@ -257,21 +289,23 @@ function scoreOfferUtility(
   billingMode: PricingModel,
   quality: number,
   rivalPressure: number,
+  scale: MapScaleConfig,
 ): number {
   const job = agent.jobImages;
+  const maxPricePerImg = scale.agentCeilingBase + agent.priceTolerance * scale.agentCeilingSpread;
   let effectiveUnitCost = pricePerImg;
   let frictionPenalty = 0;
 
   if (billingMode === "usage") {
     effectiveUnitCost = pricePerImg * 1.02;
     if (job > packImages * 3.5) {
-      frictionPenalty += 0.14;
+      frictionPenalty += 0.12;
     }
   } else if (billingMode === "credits") {
     const packs = Math.max(1, Math.ceil(job / Math.max(10, packImages)));
     const boughtImages = packs * packImages;
     const wastedFrac = Math.max(0, (boughtImages - job) / job);
-    effectiveUnitCost = pricePerImg * (1 + wastedFrac * 0.28);
+    effectiveUnitCost = pricePerImg * (1 + wastedFrac * 0.26);
     if (packs > 3) {
       frictionPenalty += Math.min(0.45, (packs - 3) * 0.08);
     }
@@ -279,21 +313,21 @@ function scoreOfferUtility(
     const packs = Math.max(1, Math.ceil(job / Math.max(10, packImages)));
     const boughtImages = packs * packImages;
     const wastedFrac = Math.max(0, (boughtImages - job) / job);
-    effectiveUnitCost = pricePerImg * (1 + wastedFrac * 0.42);
+    effectiveUnitCost = pricePerImg * (1 + wastedFrac * 0.4);
     if (packs > 2) {
       frictionPenalty += Math.min(0.55, (packs - 2) * 0.14);
     }
   } else {
     const monthlySpend = pricePerImg * packImages;
     const amortizedUnit = monthlySpend / Math.max(job, 18);
-    effectiveUnitCost = pricePerImg * 0.45 + Math.min(0.22, amortizedUnit) * 0.55;
+    effectiveUnitCost = pricePerImg * 0.45 + Math.min(scale.maxPrice * 1.4, amortizedUnit) * 0.55;
     if (job < 230) {
       const smallness = 1 - job / 230;
       frictionPenalty += smallness * agent.lockInAversion * (0.18 + rivalPressure * 0.62);
     }
   }
 
-  const priceRatio = effectiveUnitCost / agent.maxPricePerImg;
+  const priceRatio = effectiveUnitCost / maxPricePerImg;
   const priceDisutility = priceRatio <= 1 ? priceRatio * 0.95 : 0.95 + (priceRatio - 1) * 2.4;
 
   const baseUtility = 1.12 + quality * (0.35 + agent.qualityWeight * 0.35);
@@ -306,20 +340,33 @@ export interface AgentDecision {
   targetPack: number;
 }
 
-export function decideAgentChoice(agent: AgentSeed, offer: OfferPosition, day: number): AgentDecision {
-  const resolved = COMPETITORS.map((c) => getCompetitorAtDay(c, day));
-  const pixelOn = resolved[0]?.presence ?? 0;
-  const imaginaOn = resolved[1]?.presence ?? 0;
-  const rivalPressure = Math.max(pixelOn, imaginaOn);
+export function decideAgentChoice(
+  agent: AgentSeed,
+  offer: OfferPosition,
+  day: number,
+  competitors: CompetitorSpec[],
+  scale: MapScaleConfig,
+): AgentDecision {
+  const resolved = competitors.map((c) => getCompetitorAtDay(c, day));
+  const activeFlexible = resolved.filter((c) => c.presence > 0.2 && c.billingMode !== "subscription");
+  const rivalPressure = Math.min(1, activeFlexible.length * 0.45);
+  const restDx = agent.restNormDx * scale.defaultSpanPrice;
 
   const youBias = (((agent.id * 17) % 11) - 5) * 0.015;
   const youUtil =
-    scoreOfferUtility(agent, offer.pricePerImg, offer.packImages, offer.billingMode, 0.88, rivalPressure) +
-    youBias;
+    scoreOfferUtility(
+      agent,
+      offer.pricePerImg,
+      offer.packImages,
+      offer.billingMode,
+      0.88,
+      rivalPressure,
+      scale,
+    ) + youBias;
 
   let bestVendor: VendorChoice = "you";
   let bestUtil = youUtil;
-  let targetPrice = offer.pricePerImg + agent.restDx;
+  let targetPrice = offer.pricePerImg + restDx;
   let targetPack = offer.packImages + agent.restDy;
 
   for (const comp of resolved) {
@@ -333,13 +380,14 @@ export function decideAgentChoice(agent: AgentSeed, offer: OfferPosition, day: n
         comp.billingMode,
         comp.quality,
         rivalPressure,
+        scale,
       ) + compBias;
     const util = rawUtil - (1 - comp.presence) * 0.65;
 
     if (util > bestUtil) {
       bestUtil = util;
       bestVendor = comp.id;
-      targetPrice = comp.currentPricePerImg + agent.restDx;
+      targetPrice = comp.currentPricePerImg + restDx;
       targetPack = comp.currentPackImages + agent.restDy;
     }
   }
@@ -347,48 +395,43 @@ export function decideAgentChoice(agent: AgentSeed, offer: OfferPosition, day: n
   if (bestUtil < 0.14) {
     return {
       vendor: "exit",
-      targetPrice: Math.max(0.02, Math.min(0.145, agent.maxPricePerImg * 0.5)),
+      targetPrice: Math.max(scale.minPrice, Math.min(scale.maxPrice, scale.agentCeilingBase * 0.7)),
       targetPack: Math.max(25, Math.min(440, agent.jobImages)),
     };
   }
 
   return {
     vendor: bestVendor,
-    targetPrice: Math.max(0.014, Math.min(0.155, targetPrice)),
+    targetPrice: Math.max(scale.minPrice, Math.min(scale.maxPrice, targetPrice)),
     targetPack: Math.max(18, Math.min(460, targetPack)),
   };
 }
 
 export interface MarketCutSummary {
   youPct: number;
-  rivalCounts: Record<CompetitorId, number>;
+  rivalCounts: Record<string, number>;
   exitCount: number;
 }
 
-export function computeMarketCut(offer: OfferPosition, day: number): MarketCutSummary {
+export function computeMarketCut(
+  offer: OfferPosition,
+  day: number,
+  competitors: CompetitorSpec[],
+  scale: MapScaleConfig,
+): MarketCutSummary {
   let youCount = 0;
   let exitCount = 0;
-  const rivalCounts: Record<CompetitorId, number> = {
-    cmp_pixelforge: 0,
-    cmp_imagina: 0,
-    cmp_renderlab: 0,
-  };
+  const rivalCounts: Record<string, number> = {};
+  for (const c of competitors) rivalCounts[c.id] = 0;
 
   for (const agent of AGENT_SEEDS) {
-    const d = decideAgentChoice(agent, offer, day);
+    const d = decideAgentChoice(agent, offer, day, competitors, scale);
     if (d.vendor === "you") youCount++;
     else if (d.vendor === "exit") exitCount++;
-    else rivalCounts[d.vendor]++;
+    else rivalCounts[d.vendor] = (rivalCounts[d.vendor] ?? 0) + 1;
   }
 
   return { youPct: youCount, rivalCounts, exitCount };
-}
-
-export function getDefaultOfferForDay(day: number): OfferPosition {
-  if (day < 64) {
-    return { pricePerImg: 0.05, packImages: 300, billingMode: "subscription" };
-  }
-  return { pricePerImg: 0.05, packImages: 100, billingMode: "credits" };
 }
 
 export function formatOfferHeadline(offer: OfferPosition): string {
@@ -402,10 +445,10 @@ export function formatOfferHeadline(offer: OfferPosition): string {
   return `€${packTotal.toFixed(2)} pack`;
 }
 
-export function formatDayDate(day: number): string {
-  const start = new Date(Date.UTC(2026, 8, 1));
-  start.setUTCDate(start.getUTCDate() + Math.round(day));
-  return start.toLocaleDateString("en-US", {
+export function formatDateFromStart(startUtcMs: number, day: number): string {
+  const dt = new Date(startUtcMs);
+  dt.setUTCDate(dt.getUTCDate() + Math.round(day));
+  return dt.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -415,28 +458,26 @@ export function formatDayDate(day: number): string {
 export function getQuoteForOffer(
   offer: OfferPosition,
   youPct: number,
-): {
-  quote: string;
-  byline: string;
-} {
+  topRivalName: string,
+): { quote: string; byline: string } {
   const runWin = fixtureAgentRuns[0];
   const runLoss = fixtureAgentRuns[1];
 
-  if (youPct <= 12) {
+  if (youPct <= 14) {
     return {
-      quote: `€${offer.pricePerImg.toFixed(3)}/image for ${offer.packImages} images is uncompetitive. Every agent routed to PixelForge or Imagina v2.`,
-      byline: "Agent #04 · fled to PixelForge",
+      quote: `€${offer.pricePerImg.toFixed(3)}/image for ${offer.packImages} images is uncompetitive. Agents routed directly to ${topRivalName}.`,
+      byline: `Agent #04 · fled to ${topRivalName}`,
     };
   }
   if (offer.billingMode === "subscription" && youPct < 52) {
     return {
       quote:
         runLoss?.reason ??
-        "A monthly plan is too much commitment for one page. PixelForge sells single images.",
-      byline: "Agent #42 · herded to PixelForge",
+        `A monthly plan is too much commitment for one page. ${topRivalName} sells metered API calls.`,
+      byline: `Agent #42 · herded to ${topRivalName}`,
     };
   }
-  if (offer.billingMode === "credits" && youPct >= 58) {
+  if (offer.billingMode === "credits" && youPct >= 54) {
     return {
       quote: runWin?.reason ?? "Credits fit a one-off job, and the pack covered all six images under budget.",
       byline: "Agent #19 · checked out via Creem",
