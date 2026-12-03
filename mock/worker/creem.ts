@@ -74,10 +74,23 @@ export class CreemClient {
     }
 
     const isRecurring = variant.pricing_model === "subscription";
+    // Creem requires every product price to be >= 100 minor units (1.00 EUR/USD).
+    // For sub-euro per-unit usage variants, bill a prepaid meter bundle >= 100 cents.
+    const creemPriceCents =
+      variant.pricing_model === "usage" && variant.price_cents < 100
+        ? Math.max(100, variant.price_cents * (variant.units_included ?? 100))
+        : variant.price_cents;
+
+    if (creemPriceCents < 100) {
+      throw new Error(
+        `Creem test mode requires product price >= 100 cents (got ${creemPriceCents} for ${variant.id}).`,
+      );
+    }
+
     const payload: Record<string, unknown> = {
       name: `${brandName} - ${formatPlanTitle(variant)}`,
       description: formatPlanDescription(variant),
-      price: variant.price_cents,
+      price: creemPriceCents,
       currency: variant.currency,
       billing_type: isRecurring ? "recurring" : "onetime",
       tax_mode: "exclusive",

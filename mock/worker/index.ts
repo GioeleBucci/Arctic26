@@ -9,6 +9,7 @@ import {
   renderPricingPage,
   renderSuccessPage,
 } from "./pages.ts";
+import { buildGeneratedExperiment } from "./variants.ts";
 
 export interface Env {
   DB: D1Database;
@@ -178,6 +179,8 @@ export default {
           ok: true,
           db: dbOk,
           brand: brandName,
+          creem_mode: "test",
+          creem_api_url: env.CREEM_API_URL?.trim() || "https://test-api.creem.io",
           creem_configured: creem.isConfigured,
           creem_webhook_configured: Boolean(env.CREEM_WEBHOOK_SECRET?.trim()),
         });
@@ -531,15 +534,76 @@ export default {
           const experiment = Experiment.parse(await request.json());
           const hydratedVariants: Variant[] = [];
           for (const variant of experiment.variants) {
-            if (!variant.creem_product_id && creem.isConfigured) {
+            const existing = await repo.findVariant(variant.id);
+            const priceOrModelChanged =
+              existing !== null &&
+              (existing.variant.price_cents !== variant.price_cents ||
+                existing.variant.currency !== variant.currency ||
+                existing.variant.pricing_model !== variant.pricing_model ||
+                existing.variant.billing_period !== variant.billing_period);
+
+            const needsCreemProduct = !variant.creem_product_id || priceOrModelChanged;
+            if (needsCreemProduct && creem.isConfigured) {
+              const product = await creem.createProductForVariant(brandName, variant);
+              hydratedVariants.push({ ...variant, creem_product_id: product.id });
+            } else {
+              hydratedVariants.push(priceOrModelChanged ? { ...variant, creem_product_id: null } : variant);
+            }
+          }
+          const saved = await repo.upsertExperiment({ ...experiment, variants: hydratedVariants });
+          return Response.json(saved, { status: 201 });
+        }
+
+        if (method === "POST" && pathname === "/api/internal/experiments/generate") {
+          const generated = buildGeneratedExperiment(await request.json());
+          const hydratedVariants: Variant[] = [];
+          for (const variant of generated.variants) {
+            if (creem.isConfigured) {
               const product = await creem.createProductForVariant(brandName, variant);
               hydratedVariants.push({ ...variant, creem_product_id: product.id });
             } else {
               hydratedVariants.push(variant);
             }
           }
-          const saved = await repo.upsertExperiment({ ...experiment, variants: hydratedVariants });
+          const saved = await repo.upsertExperiment({ ...generated, variants: hydratedVariants });
           return Response.json(saved, { status: 201 });
+        }
+
+        if (method === "POST" && pathname === "/api/internal/creem/sync") {
+          if (!creem.isConfigured) {
+            return Response.json(
+              { error: "CREEM_API_KEY (creem_test_...) must be configured to sync Creem test products." },
+              { status: 503 },
+            );
+          }
+          const targetExperimentId = url.searchParams.get("experiment_id");
+          const force = url.searchParams.get("force") === "true";
+          const experiments = await repo.listExperiments();
+          const synced: Array<{ experiment_id: string; variant_id: string; creem_product_id: string }> = [];
+
+          for (const exp of experiments) {
+            if (targetExperimentId && exp.id !== targetExperimentId) {
+              continue;
+            }
+            for (const variant of exp.variants) {
+              if (!force && variant.creem_product_id) {
+                continue;
+              }
+              const product = await creem.createProductForVariant(brandName, variant);
+              await repo.setVariantCreemProductId(variant.id, product.id);
+              synced.push({
+                experiment_id: exp.id,
+                variant_id: variant.id,
+                creem_product_id: product.id,
+              });
+            }
+          }
+
+          return Response.json({
+            creem_mode: "test",
+            synced_count: synced.length,
+            synced,
+          });
         }
 
         if (method === "POST" && pathname === "/api/internal/sessions") {

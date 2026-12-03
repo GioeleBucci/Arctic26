@@ -197,7 +197,15 @@ export class MockRepository {
              unit = excluded.unit,
              units_included = excluded.units_included,
              billing_period = excluded.billing_period,
-             creem_product_id = COALESCE(excluded.creem_product_id, mock_variants.creem_product_id)`,
+             creem_product_id = CASE
+               WHEN excluded.creem_product_id IS NOT NULL THEN excluded.creem_product_id
+               WHEN mock_variants.price_cents != excluded.price_cents
+                 OR mock_variants.currency != excluded.currency
+                 OR mock_variants.pricing_model != excluded.pricing_model
+                 OR COALESCE(mock_variants.billing_period, '') != COALESCE(excluded.billing_period, '')
+               THEN NULL
+               ELSE mock_variants.creem_product_id
+             END`,
         )
         .bind(
           v.id,

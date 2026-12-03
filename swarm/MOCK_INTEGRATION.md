@@ -33,17 +33,37 @@ If an agent searches for something unrelated, do not splice LumenFrame.
 
 Never put `?variant=...` or `?exp=...` into URLs visible to the agent.
 
-### Step A — Register the experiment and sync Creem products
+### Step A — Generate or register any experiment (all selling models & prices, Creem Test Mode)
 
-Before starting a run, post the `Experiment` object (from `@arctic/contracts`) to `mock/`:
+All payments run strictly in **Creem Test Mode** (`https://test-api.creem.io` with `creem_test_*` keys).
+Production Creem endpoints and live keys are rejected by the Worker.
+
+`swarm/` can generate new experiments with **any combination of selling models** (`one_time`, `credits`,
+`subscription`, `usage`) and **any integer cent prices** (`>= 100` cents for Creem products) in one call:
 
 ```http
-POST https://generative.derewah.workers.dev/api/internal/experiments
+POST https://generative.derewah.workers.dev/api/internal/experiments/generate
 Content-Type: application/json
 x-admin-key: <MOCK_ADMIN_KEY if configured>
+
+{
+  "name": "Round 2 — Post-competitor launch grid",
+  "seed": 102,
+  "parent_experiment_id": "exp_live01",
+  "currency": "EUR",
+  "models": ["one_time", "credits", "subscription", "usage"],
+  "price_points_cents": [190, 390, 790, 1200]
+}
 ```
 
-`mock/` validates the payload with `@arctic/contracts`, creates one Creem test product per `Variant` (when `CREEM_API_KEY` is configured as a Worker secret), stores it in D1 (`mock_experiments`, `mock_variants`), and returns the updated `Experiment` with `creem_product_id` populated.
+Alternatively pass explicit `specs` (`[{ pricing_model, price_cents, units_included, unit, billing_period }]`),
+a preset (`{ "preset": "all_models" | "low_price" | "high_volume" }`), or post a full `@arctic/contracts`
+`Experiment` directly to `POST /api/internal/experiments`.
+
+`mock/` validates the experiment with `@arctic/contracts`, automatically creates one **Creem test-mode
+product** per `Variant` (when `CREEM_API_KEY` is configured), stores everything in D1 (`mock_experiments`,
+`mock_variants`), and returns the hydrated `Experiment` with every `creem_product_id` populated.
+To backfill Creem products on previously saved variants, call `POST /api/internal/creem/sync`.
 
 ### Step B — Create an opaque session for each `AgentRun`
 
@@ -104,11 +124,13 @@ Response:
 
 ## 5. Useful endpoints & D1 tables
 
-| Endpoint / Table                                              | Consumer             | Purpose                                                    |
-| ------------------------------------------------------------- | -------------------- | ---------------------------------------------------------- |
-| `GET /api/health`                                             | swarm, dashboard, CI | Worker + D1 health (`{ ok: true, db: true }`)              |
-| `POST /api/internal/experiments`                              | swarm                | Register experiment and auto-create Creem test products    |
-| `POST /api/internal/sessions`                                 | swarm                | Bind `(experiment_id, variant_id, run_id)` to opaque token |
-| `GET /api/internal/purchases?experiment_id=...&verified=true` | dashboard            | Read `Purchase[]` records via HTTP                         |
-| D1 table `mock_purchases`                                     | dashboard            | Read `Purchase` rows directly from shared D1 `arctic26`    |
-| `POST /api/webhooks/creem`                                    | Creem                | Signed HMAC-SHA256 webhook receiver                        |
+| Endpoint / Table                                              | Consumer             | Purpose                                                              |
+| ------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------- |
+| `GET /api/health`                                             | swarm, dashboard, CI | Worker + D1 health (`{ ok: true, db: true, creem_mode: "test" }`)    |
+| `POST /api/internal/experiments/generate`                     | swarm                | Dynamically generate multi-model / multi-price grid + Creem products |
+| `POST /api/internal/experiments`                              | swarm                | Register a full `Experiment` and auto-create Creem test products     |
+| `POST /api/internal/creem/sync`                               | swarm                | Sync missing Creem test products (`?experiment_id=...&force=true`)   |
+| `POST /api/internal/sessions`                                 | swarm                | Bind `(experiment_id, variant_id, run_id)` to opaque token           |
+| `GET /api/internal/purchases?experiment_id=...&verified=true` | dashboard            | Read `Purchase[]` records via HTTP                                   |
+| D1 table `mock_purchases`                                     | dashboard            | Read `Purchase` rows directly from shared D1 `arctic26`              |
+| `POST /api/webhooks/creem`                                    | Creem                | Signed HMAC-SHA256 webhook receiver (test mode)                      |

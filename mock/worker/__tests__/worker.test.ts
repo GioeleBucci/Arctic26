@@ -1,6 +1,6 @@
-import { Purchase } from "@arctic/contracts";
+import { Experiment, Purchase } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
-import { verifyCreemWebhookSignature } from "../creem.ts";
+import { CreemClient, verifyCreemWebhookSignature } from "../creem.ts";
 import worker, { type Env } from "../index.ts";
 
 interface MockTableStore {
@@ -83,6 +83,40 @@ function createMemoryD1(): D1Database {
     }
     if (normalized === "SELECT * FROM MOCK_VARIANTS") {
       return [...data.variants];
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_EXPERIMENTS")) {
+      const idx = data.experiments.findIndex((e) => e.id === params[0]);
+      const row = {
+        id: params[0],
+        name: params[1],
+        status: params[2],
+        created_at: params[3],
+        seed: params[4],
+        assignment: params[5],
+        parent_experiment_id: params[6],
+        notes: params[7],
+      };
+      if (idx >= 0) data.experiments[idx] = row;
+      else data.experiments.push(row);
+      return [];
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_VARIANTS")) {
+      const idx = data.variants.findIndex((v) => v.id === params[0]);
+      const row = {
+        id: params[0],
+        experiment_id: params[1],
+        label: params[2],
+        pricing_model: params[3],
+        price_cents: params[4],
+        currency: params[5],
+        unit: params[6],
+        units_included: params[7],
+        billing_period: params[8],
+        creem_product_id: params[9],
+      };
+      if (idx >= 0) data.variants[idx] = row;
+      else data.variants.push(row);
+      return [];
     }
     if (normalized.startsWith("SELECT * FROM MOCK_VARIANTS WHERE ID = ?")) {
       return data.variants.filter((v) => v.id === params[0]);
@@ -555,5 +589,64 @@ describe("LumenFrame Cloudflare Worker", () => {
     const p = Purchase.parse(purchases[0]);
     expect(p.verified).toBe(false);
     expect(p.status).toBe("paid");
+  });
+
+  it("dynamically generates multi-model price-grid experiments for swarms and serves every variant", async () => {
+    const env = makeEnv();
+    const genRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/internal/experiments/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Swarm Round 2 Matrix",
+          seed: 202,
+          parent_experiment_id: "exp_live01",
+          currency: "EUR",
+          models: ["one_time", "credits", "subscription", "usage"],
+          price_points_cents: [190, 490],
+        }),
+      }),
+      env,
+    );
+    expect(genRes.status).toBe(201);
+    const created = Experiment.parse(await genRes.json());
+    expect(created.variants).toHaveLength(8);
+    expect(created.parent_experiment_id).toBe("exp_live01");
+
+    // Pick a generated usage variant at €4.90 and verify session rendering
+    const usageVar = created.variants.find((v) => v.pricing_model === "usage" && v.price_cents === 490);
+    expect(usageVar).toBeDefined();
+
+    const sessRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          experiment_id: created.id,
+          variant_id: usageVar?.id,
+          run_id: "run_swarm99",
+        }),
+      }),
+      env,
+    );
+    expect(sessRes.status).toBe(201);
+    const sess = (await sessRes.json()) as { header_name: string; header_value: string };
+
+    const pricingHtml = await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/pricing", {
+          headers: { [sess.header_name]: sess.header_value },
+        }),
+        env,
+      )
+    ).text();
+    expect(pricingHtml).toContain("€4.90");
+    expect(pricingHtml).toContain("Pay-As-You-Go Meter");
+  });
+
+  it("enforces Creem test mode strictly and rejects production URLs or keys", () => {
+    expect(() => new CreemClient("https://api.creem.io", "creem_test_abc")).toThrow();
+    expect(() => new CreemClient("https://test-api.creem.io", "creem_live_abc")).toThrow();
+    expect(new CreemClient("https://test-api.creem.io", "creem_test_abc").isConfigured).toBe(true);
   });
 });
