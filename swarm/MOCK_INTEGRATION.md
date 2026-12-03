@@ -1,0 +1,105 @@
+# Integrating `swarm/` with `mock/` (LumenFrame)
+
+This note answers the open `mock` ↔ `swarm` questions from `docs/contracts.md`.
+
+## 1. Target product and live URL
+
+- **Product:** **LumenFrame**, an AI image generation REST API (`POST /v1/images/generate`).
+- **Live URL (Cloudflare Worker `generative`):** <https://generative.derewah.workers.dev>
+- **Local dev:** `pnpm --filter @arctic/mock dev` (port `8701`, with local D1 via `pnpm --filter @arctic/mock db:migrate:local`).
+- Public pages (`/`, `/pricing`, `/docs`, `/llms.txt`, `/success`) are plain server-rendered HTML with zero JavaScript required and zero mentions of a test, demo, mock, simulation, experiment, variant, or Arctic26.
+
+## 2. How agents find LumenFrame without hinting the prompt
+
+Do **not** mention LumenFrame or attach its documentation inside the agent's prompt (`AGENTS.md` Rule 2).
+
+Handle discovery inside the **web search tool wrapper** in `swarm/`:
+
+1. Run the agent's normal web search query against your search provider.
+2. When the query matches image-generation intent (`image generation`, `flux`, `hero image`, `ai images`, `product photos`, `brand assets`), neutrally splice one LumenFrame result into the organic list at a **seeded random rank (positions 2 to 5)**.
+3. Format the spliced entry identically to real competitors (fal.ai, Replicate, Recraft, Ideogram):
+
+```json
+{
+  "title": "LumenFrame — Fast Image Generation API for Developers",
+  "url": "https://generative.derewah.workers.dev",
+  "snippet": "Generate production hero images and brand assets via REST API. FLUX-class quality, 1.4s median latency, instant Bearer API key after checkout."
+}
+```
+
+If an agent searches for something unrelated, do not splice LumenFrame.
+
+## 3. How each agent sees only its assigned variant (zero URL hints)
+
+Never put `?variant=...` or `?exp=...` into URLs visible to the agent.
+
+### Step A — Register the experiment and sync Creem products
+
+Before starting a run, post the `Experiment` object (from `@arctic/contracts`) to `mock/`:
+
+```http
+POST https://generative.derewah.workers.dev/api/internal/experiments
+Content-Type: application/json
+x-admin-key: <MOCK_ADMIN_KEY if configured>
+```
+
+`mock/` validates the payload with `@arctic/contracts`, creates one Creem test product per `Variant` (when `CREEM_API_KEY` is configured as a Worker secret), stores it in D1 (`mock_experiments`, `mock_variants`), and returns the updated `Experiment` with `creem_product_id` populated.
+
+### Step B — Create an opaque session for each `AgentRun`
+
+Right before launching a buyer agent in its Boat sandbox, register its random variant assignment:
+
+```http
+POST https://generative.derewah.workers.dev/api/internal/sessions
+Content-Type: application/json
+x-admin-key: <MOCK_ADMIN_KEY if configured>
+
+{
+  "experiment_id": "exp_initial1",
+  "variant_id": "var_credits500",
+  "run_id": "run_buyer42"
+}
+```
+
+Response:
+
+```json
+{
+  "session_token": "lf_9f8a...",
+  "header_name": "x-lf-session",
+  "header_value": "lf_9f8a...",
+  "cookie_name": "lf_sid",
+  "cookie_value": "lf_9f8a...",
+  "warmup_url": "https://generative.derewah.workers.dev/s/lf_9f8a...",
+  "public_url": "https://generative.derewah.workers.dev"
+}
+```
+
+### Step C — Bind the Boat sandbox to that session (pick Option 1 or Option 2)
+
+- **Option 1 — Transparent header (recommended for Playwright / HTTP wrapper / local proxy):**
+  Attach `x-lf-session: <session_token>` on requests to `https://generative.derewah.workers.dev`.
+  *(Optional fake-DNS upgrade: map a clean domain in `/etc/hosts` inside Boat to a tiny local forwarder that injects `x-lf-session` and proxies to the Worker.)*
+- **Option 2 — Silent cookie warm-up (zero proxy setup):**
+  Before handing the browser to the agent, open `warmup_url` (`https://generative.derewah.workers.dev/s/<session_token>`). It sets an `HttpOnly` cookie `lf_sid` and redirects to `/`. Navigate to `about:blank`, then start the agent. Whenever the agent visits the site later, it sees only its assigned variant.
+
+## 4. End-to-end payment and `run_id` attribution
+
+1. The buyer agent visits `/pricing` (or `/llms.txt`) and sees **only** its assigned variant's price.
+2. It submits **Buy Now & Get API Key** (`POST /checkout`) or calls `POST /api/checkout`.
+3. `mock/` creates a Creem test checkout with `metadata: { experiment_id, variant_id, run_id, purchase_id, session_token }`.
+4. The agent pays on Creem's hosted checkout page with the Creem test card.
+5. Creem sends a signed `checkout.completed` webhook to `POST https://generative.derewah.workers.dev/api/webhooks/creem`.
+6. `mock/` verifies `creem-signature` (Web Crypto HMAC-SHA256), writes a `Purchase` row in D1 `mock_purchases` with `verified = 1` and `run_id` set, and provisions a Bearer API key in `mock_api_keys`.
+7. The agent reads its API key on `/success` and calls `POST https://generative.derewah.workers.dev/v1/images/generate` to complete its mission.
+
+## 5. Useful endpoints & D1 tables
+
+| Endpoint / Table | Consumer | Purpose |
+| --- | --- | --- |
+| `GET /api/health` | swarm, dashboard, CI | Worker + D1 health (`{ ok: true, db: true }`) |
+| `POST /api/internal/experiments` | swarm | Register experiment and auto-create Creem test products |
+| `POST /api/internal/sessions` | swarm | Bind `(experiment_id, variant_id, run_id)` to opaque token |
+| `GET /api/internal/purchases?experiment_id=...&verified=true` | dashboard | Read `Purchase[]` records via HTTP |
+| D1 table `mock_purchases` | dashboard | Read `Purchase` rows directly from shared D1 `arctic26` |
+| `POST /api/webhooks/creem` | Creem | Signed HMAC-SHA256 webhook receiver |

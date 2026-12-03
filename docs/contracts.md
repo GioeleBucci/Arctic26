@@ -34,10 +34,10 @@ agents.
 
 Each owner pair decides these and writes the answer here.
 
-| Question                                                                         | Owners           |
-| -------------------------------------------------------------------------------- | ---------------- |
-| How does the dashboard read each source: HTTP endpoints, files, or one database? | all              |
-| How does an agent see only its variant's price, without a hint?                  | mock, swarm      |
-| How do agents find the target product with plain web search?                     | mock, swarm      |
-| How does a Creem checkout link back to the `AgentRun` that paid it?              | mock, swarm      |
-| How are the next experiment's variants chosen from the last results?             | swarm, dashboard |
+| Question                                                                         | Owners           | Decision / Status                                                                                                                                    |
+| -------------------------------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| How does the dashboard read each source: HTTP endpoints, files, or one database? | all              | Shared Cloudflare D1 `arctic26` (`mock_purchases` + `GET /api/internal/purchases` on `generative.derewah.workers.dev`).                              |
+| How does an agent see only its variant's price, without a hint?                  | mock, swarm      | Decided (`swarm/MOCK_INTEGRATION.md`): `POST /api/internal/sessions` returns an opaque token passed via `x-lf-session` header or `/s/:token` cookie. |
+| How do agents find the target product with plain web search?                     | mock, swarm      | Decided (`swarm/MOCK_INTEGRATION.md`): `swarm/` web-search wrapper neutrally splices LumenFrame at a seeded rank (2-5) for image-generation queries. |
+| How does a Creem checkout link back to the `AgentRun` that paid it?              | mock, swarm      | Decided: `mock/` passes `{ experiment_id, variant_id, run_id, purchase_id }` in Creem checkout `metadata` and reads it back on webhook delivery.     |
+| How are the next experiment's variants chosen from the last results?             | swarm, dashboard | Open                                                                                                                                                 |

@@ -18,12 +18,12 @@ rules. This file holds the workflow.
 
 One owner per workstream (see `AGENTS.md`). Ask the owner before you change their folder.
 
-| Workstream                                  | Owner | Folder       | Skill             |
-| ------------------------------------------- | ----- | ------------ | ----------------- |
-| 1. Target product and Creem checkout        | TBD   | `mock/`      | `mock-creem`      |
-| 2. Buyer swarm on Boat, and the experiments | TBD   | `swarm/`     | `swarm-boat`      |
-| 3. Competitor history database              | TBD   | `market/`    | `market-keenable` |
-| 4. Dashboard and demo                       | TBD   | `dashboard/` | `dashboard-demo`  |
+| Workstream                                  | Owner   | Folder       | Skill             |
+| ------------------------------------------- | ------- | ------------ | ----------------- |
+| 1. Target product and Creem checkout        | Filippo | `mock/`      | `mock-creem`      |
+| 2. Buyer swarm on Boat, and the experiments | TBD     | `swarm/`     | `swarm-boat`      |
+| 3. Competitor history database              | TBD     | `market/`    | `market-keenable` |
+| 4. Dashboard and demo                       | TBD     | `dashboard/` | `dashboard-demo`  |
 
 `packages/contracts` is shared. Change it with the `change-a-contract` skill and tell the team.
 

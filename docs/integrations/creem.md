@@ -30,6 +30,11 @@ Add `.md` to any docs URL to read it as markdown.
 
 ## Status
 
-Nothing has run from this repo yet. The overnight attempt (2026-12-03) ran products, customers,
-checkouts, credits, meters and usage events against a keyless test store with no errors. It did not
-pay a hosted checkout in a browser and did not receive a webhook. Check both first.
+`mock/worker/` implements the Creem test-mode client (`mock/worker/creem.ts`), checkout creation
+(`POST /checkout`, `POST /api/checkout`), and Web Crypto HMAC-SHA256 idempotent webhook handling
+(`POST /api/webhooks/creem`) backed by D1 (`mock_purchases`, `mock_webhook_events`). Unit tests pass
+locally.
+
+Not yet run against live `https://test-api.creem.io` from this repo: setting Worker secrets
+(`CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET`), creating live test products, paying a hosted checkout in
+a browser, and receiving a live Creem webhook on <https://generative.derewah.workers.dev/api/webhooks/creem>.

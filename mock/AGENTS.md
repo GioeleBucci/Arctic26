@@ -4,15 +4,21 @@ Workstream 1. Owner: see `CONTRIBUTING.md`. Read the root `AGENTS.md` first.
 
 ## Goal
 
-A product that buyer agents can find, buy through Creem test mode, and use. The product is not
-decided yet. A generative AI service (images, video or audio) is the favourite. The owner decides.
+**LumenFrame**: an AI image generation REST API (`POST /v1/images/generate`) that buyer agents can
+find, buy through Creem test mode, and use.
 
 ## This folder owns
 
-- The product itself: what it does, its public pages, its API.
-- The Creem integration: one Creem test product per variant, checkouts, webhooks, credits.
-- The `Purchase` records (`packages/contracts/src/purchase.ts`).
-- Hosting at a public URL, so that agents in Boat sandboxes can reach it.
+- The product itself: LumenFrame plain-HTML public pages (`/`, `/pricing`, `/docs`, `/llms.txt`,
+  `/success`) and image generation API (`GET /v1/account`, `POST /v1/images/generate`,
+  `GET /v1/assets/:id`).
+- The Creem integration: one Creem test product per variant, checkouts (`POST /checkout`,
+  `POST /api/checkout`), signed HMAC webhooks (`POST /api/webhooks/creem`), and unit/credit tracking.
+- The `Purchase` records (`packages/contracts/src/purchase.ts`), stored in D1 `mock_purchases`
+  (`db/migrations/0001_mock_init.sql`) and served at `GET /api/internal/purchases`.
+- Session-based variant isolation (`POST /api/internal/sessions`, `x-lf-session` header or `lf_sid`
+  cookie via `/s/:token`), so each agent sees only its variant with zero URL hints.
+- Hosting on Cloudflare Workers (`generative`, <https://generative.derewah.workers.dev>).
 
 ## Runtime and deploy
 

@@ -1,0 +1,543 @@
+import { Purchase } from "@arctic/contracts";
+import { describe, expect, it } from "vitest";
+import { verifyCreemWebhookSignature } from "../creem.ts";
+import worker, { type Env } from "../index.ts";
+
+interface MockTableStore {
+  experiments: Array<Record<string, unknown>>;
+  variants: Array<Record<string, unknown>>;
+  sessions: Array<Record<string, unknown>>;
+  purchases: Array<Record<string, unknown>>;
+  apiKeys: Array<Record<string, unknown>>;
+  webhookEvents: Array<Record<string, unknown>>;
+  assets: Array<Record<string, unknown>>;
+}
+
+function createMemoryD1(): D1Database {
+  const data: MockTableStore = {
+    experiments: [
+      {
+        id: "exp_initial1",
+        name: "Image generation, initial grid",
+        status: "running",
+        created_at: "2026-12-03T12:00:00+02:00",
+        seed: 42,
+        assignment: "uniform_random",
+        parent_experiment_id: null,
+        notes: "Initial LumenFrame pricing variants.",
+      },
+    ],
+    variants: [
+      {
+        id: "var_credits500",
+        experiment_id: "exp_initial1",
+        label: "Credits, 100 images for 5 EUR",
+        pricing_model: "credits",
+        price_cents: 500,
+        currency: "EUR",
+        unit: "100 images",
+        units_included: 100,
+        billing_period: null,
+        creem_product_id: null,
+      },
+      {
+        id: "var_sub1500",
+        experiment_id: "exp_initial1",
+        label: "Monthly, 15 EUR, 500 images",
+        pricing_model: "subscription",
+        price_cents: 1500,
+        currency: "EUR",
+        unit: "month",
+        units_included: 500,
+        billing_period: "month",
+        creem_product_id: null,
+      },
+      {
+        id: "var_once300",
+        experiment_id: "exp_initial1",
+        label: "One time, 3 EUR, 50 images",
+        pricing_model: "one_time",
+        price_cents: 300,
+        currency: "EUR",
+        unit: "50 images",
+        units_included: 50,
+        billing_period: null,
+        creem_product_id: null,
+      },
+    ],
+    sessions: [],
+    purchases: [],
+    apiKeys: [],
+    webhookEvents: [],
+    assets: [],
+  };
+
+  function runQuery(sql: string, params: unknown[]): unknown[] {
+    const normalized = sql.replace(/\s+/g, " ").trim().toUpperCase();
+
+    if (normalized === "SELECT 1 AS OK") {
+      return [{ ok: 1 }];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_EXPERIMENTS")) {
+      return [...data.experiments];
+    }
+    if (normalized === "SELECT * FROM MOCK_VARIANTS") {
+      return [...data.variants];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_VARIANTS WHERE ID = ?")) {
+      return data.variants.filter((v) => v.id === params[0]);
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_VARIANTS WHERE CREEM_PRODUCT_ID = ?")) {
+      return data.variants.filter((v) => v.creem_product_id === params[0]);
+    }
+    if (normalized.startsWith("SELECT V.* FROM MOCK_VARIANTS V")) {
+      return data.variants.slice(0, 1);
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_SESSIONS")) {
+      data.sessions.push({
+        token: params[0],
+        experiment_id: params[1],
+        variant_id: params[2],
+        run_id: params[3],
+        created_at: params[4],
+      });
+      return [];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_SESSIONS WHERE TOKEN = ?")) {
+      return data.sessions.filter((s) => s.token === params[0]);
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_PURCHASES")) {
+      const verified = normalized.includes("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,")
+        ? 1
+        : Number(params[10]);
+      const createdAt = normalized.includes("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,")
+        ? params[10]
+        : params[11];
+      const paidAt = normalized.includes("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,")
+        ? params[11]
+        : params[12];
+      const unitsUsed = normalized.includes("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,")
+        ? 0
+        : Number(params[13]);
+      data.purchases.push({
+        id: params[0],
+        experiment_id: params[1],
+        variant_id: params[2],
+        run_id: params[3],
+        creem_checkout_id: params[4],
+        creem_order_id: params[5],
+        creem_customer_id: params[6],
+        amount_cents: params[7],
+        currency: params[8],
+        status: params[9],
+        verified,
+        created_at: createdAt,
+        paid_at: paidAt,
+        units_used: unitsUsed,
+      });
+      return [];
+    }
+    if (normalized.startsWith("UPDATE MOCK_PURCHASES SET STATUS = 'PAID', VERIFIED = 0")) {
+      for (const p of data.purchases) {
+        if (p.id === params[1]) {
+          p.status = "paid";
+          p.verified = 0;
+          p.paid_at = params[0];
+        }
+      }
+      return [];
+    }
+    if (normalized.startsWith("UPDATE MOCK_PURCHASES SET CREEM_CHECKOUT_ID = ?, CREEM_ORDER_ID = ?")) {
+      for (const p of data.purchases) {
+        if (p.id === params[7]) {
+          p.creem_checkout_id = params[0];
+          p.creem_order_id = params[1];
+          p.creem_customer_id = params[2];
+          p.amount_cents = params[3];
+          p.currency = params[4];
+          p.status = params[5];
+          p.verified = 1;
+          p.paid_at = params[6];
+        }
+      }
+      return [];
+    }
+    if (normalized.startsWith("UPDATE MOCK_PURCHASES SET UNITS_USED = ? WHERE ID = ?")) {
+      for (const p of data.purchases) {
+        if (p.id === params[1]) {
+          p.units_used = params[0];
+        }
+      }
+      return [];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_PURCHASES WHERE ID = ?")) {
+      return data.purchases.filter((p) => p.id === params[0]);
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_PURCHASES WHERE CREEM_CHECKOUT_ID = ?")) {
+      return data.purchases.filter((p) => p.creem_checkout_id === params[0]);
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_PURCHASES")) {
+      let rows = [...data.purchases];
+      if (normalized.includes("VERIFIED = 1")) {
+        rows = rows.filter((p) => p.verified === 1);
+      }
+      return rows;
+    }
+    if (normalized.startsWith("SELECT EVENT_ID FROM MOCK_WEBHOOK_EVENTS")) {
+      return data.webhookEvents.filter((e) => e.event_id === params[0]);
+    }
+    if (normalized.startsWith("INSERT OR IGNORE INTO MOCK_WEBHOOK_EVENTS")) {
+      if (!data.webhookEvents.some((e) => e.event_id === params[0])) {
+        data.webhookEvents.push({ event_id: params[0], event_type: params[1], received_at: params[2] });
+      }
+      return [];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_API_KEYS WHERE PURCHASE_ID = ?")) {
+      return data.apiKeys.filter((k) => k.purchase_id === params[0]);
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_API_KEYS WHERE API_KEY = ?")) {
+      return data.apiKeys.filter((k) => k.api_key === params[0]);
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_API_KEYS WHERE SESSION_TOKEN = ?")) {
+      return data.apiKeys.filter((k) => k.session_token === params[0]);
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_API_KEYS")) {
+      data.apiKeys.push({
+        api_key: params[0],
+        purchase_id: params[1],
+        session_token: params[2],
+        experiment_id: params[3],
+        variant_id: params[4],
+        units_total: params[5],
+        units_used: params[6],
+        created_at: params[7],
+      });
+      return [];
+    }
+    if (normalized.startsWith("UPDATE MOCK_API_KEYS SET UNITS_USED = ? WHERE API_KEY = ?")) {
+      for (const k of data.apiKeys) {
+        if (k.api_key === params[1]) {
+          k.units_used = params[0];
+        }
+      }
+      return [];
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_ASSETS")) {
+      data.assets.push({
+        id: params[0],
+        purchase_id: params[1],
+        prompt: params[2],
+        width: params[3],
+        height: params[4],
+        style: params[5],
+        mime_type: params[6],
+        content_base64: params[7],
+        provider: params[8],
+        created_at: params[9],
+      });
+      return [];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_ASSETS WHERE ID = ?")) {
+      return data.assets.filter((a) => a.id === params[0]);
+    }
+    throw new Error(`Unhandled SQL in memory D1 test mock: ${sql}`);
+  }
+
+  function makeStatement(sql: string, params: unknown[] = []): D1PreparedStatement {
+    return {
+      bind(...bound: unknown[]) {
+        return makeStatement(sql, bound);
+      },
+      async first<T = unknown>() {
+        const rows = runQuery(sql, params);
+        return (rows[0] ?? null) as T | null;
+      },
+      async all<T = unknown>() {
+        return {
+          results: runQuery(sql, params) as T[],
+          success: true,
+          meta: {} as D1Meta,
+        };
+      },
+      async run() {
+        runQuery(sql, params);
+        return {
+          results: [],
+          success: true,
+          meta: {} as D1Meta,
+        };
+      },
+      async raw() {
+        return [];
+      },
+    } as unknown as D1PreparedStatement;
+  }
+
+  return {
+    prepare(sql: string) {
+      return makeStatement(sql);
+    },
+  } as unknown as D1Database;
+}
+
+async function signHmacHex(secret: string, body: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(body)));
+  return Array.from(sig)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function makeEnv(overrides: Partial<Env> = {}): Env {
+  return {
+    DB: createMemoryD1(),
+    CREEM_API_URL: "https://test-api.creem.io",
+    CREEM_WEBHOOK_SECRET: "whsec_unit_secret_123",
+    ...overrides,
+  };
+}
+
+describe("Creem webhook signature verification (Web Crypto)", () => {
+  it("accepts a valid HMAC-SHA256 hex signature and rejects tampered bodies", async () => {
+    const secret = "whsec_example_secret";
+    const body = JSON.stringify({ id: "evt_1", eventType: "checkout.completed" });
+    const sig = await signHmacHex(secret, body);
+
+    expect(await verifyCreemWebhookSignature(body, sig, secret)).toBe(true);
+    expect(await verifyCreemWebhookSignature(`${body} `, sig, secret)).toBe(false);
+    expect(await verifyCreemWebhookSignature(body, "deadbeef", secret)).toBe(false);
+    expect(await verifyCreemWebhookSignature(body, null, secret)).toBe(false);
+  });
+});
+
+describe("LumenFrame Cloudflare Worker", () => {
+  it("responds to /api/health with ok:true and db:true", async () => {
+    const env = makeEnv();
+    const res = await worker.fetch(new Request("https://generative.derewah.workers.dev/api/health"), env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; db: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.db).toBe(true);
+  });
+
+  it("isolates variants cleanly via opaque session header and exposes zero test hints", async () => {
+    const env = makeEnv();
+
+    const s1Res = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          experiment_id: "exp_initial1",
+          variant_id: "var_credits500",
+          run_id: "run_agent1",
+        }),
+      }),
+      env,
+    );
+    expect(s1Res.status).toBe(201);
+    const s1 = (await s1Res.json()) as { header_name: string; header_value: string };
+
+    const s2Res = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          experiment_id: "exp_initial1",
+          variant_id: "var_sub1500",
+          run_id: "run_agent2",
+        }),
+      }),
+      env,
+    );
+    const s2 = (await s2Res.json()) as { header_name: string; header_value: string };
+
+    const pricing1 = await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/pricing", {
+          headers: { [s1.header_name]: s1.header_value },
+        }),
+        env,
+      )
+    ).text();
+    const pricing2 = await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/pricing", {
+          headers: { [s2.header_name]: s2.header_value },
+        }),
+        env,
+      )
+    ).text();
+    const llms1 = await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/llms.txt", {
+          headers: { [s1.header_name]: s1.header_value },
+        }),
+        env,
+      )
+    ).text();
+
+    expect(pricing1).toContain("€5.00");
+    expect(pricing1).not.toContain("€15.00");
+    expect(pricing2).toContain("€15.00");
+    expect(pricing2).not.toContain("€5.00");
+    expect(llms1).toContain("€5.00");
+
+    const forbidden = /\b(test|demo|mock|simulation|experiment|variant|shadow market|arctic26)\b/i;
+    expect(pricing1).not.toMatch(forbidden);
+    expect(pricing2).not.toMatch(forbidden);
+    expect(llms1).not.toMatch(forbidden);
+  });
+
+  it("verifies Creem webhook signatures, enforces idempotency, stores verified Purchase, and unlocks image API", async () => {
+    const secret = "whsec_unit_secret_123";
+    const env = makeEnv({ CREEM_WEBHOOK_SECRET: secret });
+
+    const sessionRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          experiment_id: "exp_initial1",
+          variant_id: "var_credits500",
+          run_id: "run_buyer42",
+        }),
+      }),
+      env,
+    );
+    const session = (await sessionRes.json()) as {
+      session_token: string;
+      header_name: string;
+      header_value: string;
+    };
+
+    const webhookPayload = JSON.stringify({
+      id: "evt_creem001",
+      eventType: "checkout.completed",
+      created_at: Date.now(),
+      object: {
+        id: "chk_creem001",
+        status: "completed",
+        customer: { id: "cust_creem001" },
+        order: { id: "ord_creem001", amount: 500, currency: "EUR" },
+        metadata: {
+          experiment_id: "exp_initial1",
+          variant_id: "var_credits500",
+          run_id: "run_buyer42",
+          session_token: session.session_token,
+        },
+      },
+    });
+
+    const badRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/webhooks/creem", {
+        method: "POST",
+        headers: { "content-type": "application/json", "creem-signature": "0000" },
+        body: webhookPayload,
+      }),
+      env,
+    );
+    expect(badRes.status).toBe(401);
+
+    const validSig = await signHmacHex(secret, webhookPayload);
+    const okRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/webhooks/creem", {
+        method: "POST",
+        headers: { "content-type": "application/json", "creem-signature": validSig },
+        body: webhookPayload,
+      }),
+      env,
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as { purchase_id: string; verified: boolean };
+    expect(okBody.verified).toBe(true);
+
+    const dupRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/webhooks/creem", {
+        method: "POST",
+        headers: { "content-type": "application/json", "creem-signature": validSig },
+        body: webhookPayload,
+      }),
+      env,
+    );
+    expect(dupRes.status).toBe(200);
+    const dupBody = (await dupRes.json()) as { duplicate?: boolean };
+    expect(dupBody.duplicate).toBe(true);
+
+    const purchasesRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/internal/purchases?verified=true"),
+      env,
+    );
+    const purchases = (await purchasesRes.json()) as unknown[];
+    expect(purchases).toHaveLength(1);
+    const parsedPurchase = Purchase.parse(purchases[0]);
+    expect(parsedPurchase.verified).toBe(true);
+    expect(parsedPurchase.run_id).toBe("run_buyer42");
+    expect(parsedPurchase.amount_cents).toBe(500);
+
+    const successHtml = await (
+      await worker.fetch(
+        new Request(`https://generative.derewah.workers.dev/success?order=${parsedPurchase.id}`, {
+          headers: { [session.header_name]: session.header_value },
+        }),
+        env,
+      )
+    ).text();
+    const keyMatch = /id="api-key">([^<]+)</.exec(successHtml);
+    expect(keyMatch?.[1]).toBeTruthy();
+    const apiKey = keyMatch?.[1] ?? "";
+
+    const genRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/v1/images/generate", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          prompt: "Minimalist Nordic hiking trail at dawn",
+          width: 1280,
+          height: 720,
+        }),
+      }),
+      env,
+    );
+    expect(genRes.status).toBe(200);
+    const genBody = (await genRes.json()) as { url: string; units_used: number; units_remaining: number };
+    expect(genBody.units_used).toBe(1);
+    expect(genBody.units_remaining).toBe(99);
+
+    const assetRes = await worker.fetch(new Request(genBody.url), env);
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get("content-type")).toContain("image/svg+xml");
+
+    const updatedPurchases = (await (
+      await worker.fetch(new Request("https://generative.derewah.workers.dev/api/internal/purchases"), env)
+    ).json()) as unknown[];
+    expect(Purchase.parse(updatedPurchases[0]).units_used).toBe(1);
+  });
+
+  it("marks offline fallback purchases as verified: false", async () => {
+    const env = makeEnv();
+    const res = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/checkout", { method: "POST" }),
+      env,
+    );
+    expect(res.status).toBe(200);
+
+    const purchases = (await (
+      await worker.fetch(new Request("https://generative.derewah.workers.dev/api/internal/purchases"), env)
+    ).json()) as unknown[];
+    expect(purchases).toHaveLength(1);
+    const p = Purchase.parse(purchases[0]);
+    expect(p.verified).toBe(false);
+    expect(p.status).toBe("paid");
+  });
+});
