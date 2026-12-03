@@ -4,25 +4,31 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CALIBRE — Pitch Deck (Arctic 26 · Keenable × Creem)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
   <style>
     :root {
-      --bg-dark: #090d16;
-      --ink: #0b1220;
-      --muted: #475569;
-      --creem: #ff6b4a;
-      --creem-soft: #fff1ed;
-      --creem-border: #ffc4b5;
-      --keenable: #0066ff;
-      --keenable-soft: #edf4ff;
-      --keenable-border: #b8d4ff;
-      --calibre: #7c3aed;
-      --calibre-soft: #f5f0ff;
-      --calibre-border: #d8c4ff;
-      --mint: #059669;
-      --mint-soft: #ecfdf5;
-      --amber: #f59e0b;
-      --sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --snow: #f6f8fb;
+      --white: #ffffff;
+      --ice: #edf2f8;
+      --fjord: #0a1322;
+      --slate: #4f6075;
+      --muted: #7f8fa4;
+      --line: #d6e0ec;
+      --line-strong: #b4c4d6;
+      --cobalt: #1d4ed8;
+      --cobalt-soft: #eff6ff;
+      --pine: #0b6e5b;
+      --pine-soft: #ecfdf5;
+      --shock: #c93a2b;
+      --shock-soft: #fef2f2;
+      --font-sans: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-serif: "Newsreader", Georgia, serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -30,9 +36,9 @@
     html, body {
       width: 100%;
       height: 100%;
-      background: #060911;
-      color: var(--ink);
-      font-family: var(--sans);
+      background: var(--fjord);
+      color: var(--fjord);
+      font-family: var(--font-sans);
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
     }
@@ -49,8 +55,10 @@
       display: none;
       width: min(100vw, calc(100vh * 16 / 9));
       height: min(100vh, calc(100vw * 9 / 16));
-      background: #ffffff;
-      padding: 4% 5%;
+      background-color: var(--snow);
+      background-image: radial-gradient(rgba(180, 196, 214, 0.55) 1px, transparent 1px);
+      background-size: 20px 20px;
+      padding: 3.8% 5%;
       position: relative;
       flex-direction: column;
       justify-content: space-between;
@@ -60,72 +68,62 @@
 
     .slide.active { display: flex; }
 
-    /* Vibrant slide themes */
-    .slide.theme-icecream {
-      background: radial-gradient(circle at 85% 15%, #ffe6dc 0%, #fffaf7 42%, #ffffff 100%);
-    }
-
-    .slide.theme-dark {
-      background: radial-gradient(circle at 15% 15%, #1e1b4b 0%, #0b1020 55%, #070a14 100%);
-      color: #ffffff;
-    }
-
-    .slide.theme-arch {
-      background: linear-gradient(135deg, #fff9f7 0%, #ffffff 48%, #f3f7ff 100%);
-    }
-
-    .slide.theme-keenable {
-      background: radial-gradient(circle at 90% 10%, #dbeafe 0%, #f8fbff 48%, #ffffff 100%);
-    }
-
-    .slide.theme-creem {
-      background: radial-gradient(circle at 90% 15%, #ffd9ce 0%, #fff7f4 48%, #ffffff 100%);
-    }
-
-    .slide.theme-close {
-      background: radial-gradient(circle at 80% 20%, #3b1d5e 0%, #10152a 55%, #080b14 100%);
-      color: #ffffff;
+    /* Inverted dark Arctic fjord slide for high-contrast beats */
+    .slide.theme-fjord {
+      background-color: var(--fjord);
+      background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+      background-size: 20px 20px;
+      color: var(--white);
     }
 
     .topbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 700;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 12px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      opacity: 0.85;
+      color: var(--slate);
+    }
+
+    .theme-fjord .topbar {
+      border-bottom-color: rgba(214, 224, 236, 0.16);
+      color: #94a3b8;
     }
 
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      font-weight: 800;
+      gap: 9px;
+      font-family: var(--font-sans);
+      font-weight: 700;
       font-size: 15px;
+      letter-spacing: 0.14em;
+      color: var(--fjord);
     }
 
-    .brand-dot {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--creem), var(--calibre), var(--keenable));
-      display: inline-block;
-    }
+    .theme-fjord .brand { color: var(--white); }
 
     .sponsor-mini {
       display: inline-flex;
       align-items: center;
       gap: 10px;
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 4px 12px;
+      color: var(--fjord);
     }
 
     .sponsor-mini img {
-      height: 22px;
+      height: 18px;
       width: auto;
       display: block;
-      border-radius: 5px;
+      border-radius: 4px;
     }
 
     .body {
@@ -138,64 +136,98 @@
     }
 
     h1 {
-      font-size: clamp(38px, 5vw, 72px);
+      font-size: clamp(40px, 5vw, 72px);
       line-height: 1.02;
-      letter-spacing: -0.035em;
-      font-weight: 900;
+      letter-spacing: -0.03em;
+      font-weight: 700;
     }
 
     h2 {
-      font-size: clamp(30px, 3.8vw, 54px);
+      font-size: clamp(32px, 3.8vw, 54px);
       line-height: 1.06;
-      letter-spacing: -0.03em;
-      font-weight: 900;
+      letter-spacing: -0.025em;
+      font-weight: 700;
     }
 
-    .hl-creem { color: var(--creem); }
-    .hl-keenable { color: var(--keenable); }
-    .hl-calibre { color: var(--calibre); }
-    .hl-neon {
-      background: linear-gradient(90deg, #ff7b54, #a855f7, #38bdf8);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
+    h1 em, h2 em {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-weight: 500;
+      color: var(--cobalt);
+    }
+
+    .theme-fjord h1 em, .theme-fjord h2 em {
+      color: #60a5fa;
     }
 
     .sub {
-      font-size: clamp(18px, 1.8vw, 26px);
-      line-height: 1.35;
-      color: var(--muted);
-      font-weight: 500;
-      max-width: 58ch;
+      font-size: clamp(17px, 1.65vw, 24px);
+      line-height: 1.4;
+      color: var(--slate);
+      max-width: 60ch;
     }
 
-    .theme-dark .sub, .theme-close .sub { color: #cbd5e1; }
+    .theme-fjord .sub { color: #cbd5e1; }
 
-    /* SLIDE 1: ICE CREAM STANDS */
+    .kicker-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 5px 12px;
+      border-radius: 6px;
+      background: var(--white);
+      border: 1px solid var(--line-strong);
+      color: var(--fjord);
+    }
+
+    .kicker-pill.cobalt {
+      background: var(--cobalt-soft);
+      border-color: #bfdbfe;
+      color: var(--cobalt);
+    }
+
+    .kicker-pill.dark {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.2);
+      color: #e2e8f0;
+    }
+
+    .dot-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #34d399;
+      display: inline-block;
+    }
+
+    /* SLIDE 1: TWO ICE CREAM SELLERS */
     .ice-stage {
       display: grid;
       grid-template-columns: 1fr auto 1fr;
       gap: 24px;
       align-items: center;
-      margin-top: 6px;
     }
 
     .stand {
-      border-radius: 22px;
+      border-radius: 14px;
       padding: 26px 28px;
-      border: 2px solid #e2e8f0;
-      background: #ffffff;
-      box-shadow: 0 14px 40px rgba(15, 23, 42, 0.06);
+      border: 1px solid var(--line-strong);
+      background: var(--white);
+      box-shadow: 0 10px 30px rgba(10, 19, 34, 0.05);
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 16px;
     }
 
     .stand.winner {
-      border: 3px solid var(--creem);
-      background: linear-gradient(180deg, #fff5f2 0%, #ffffff 100%);
-      box-shadow: 0 18px 48px rgba(255, 107, 74, 0.22);
-      transform: scale(1.03);
+      border: 2px solid var(--cobalt);
+      box-shadow: 0 16px 40px rgba(29, 78, 216, 0.14);
     }
 
     .stand-head {
@@ -209,28 +241,30 @@
       align-items: center;
       gap: 12px;
       font-size: 22px;
-      font-weight: 800;
+      font-weight: 700;
     }
 
     .stand-title img {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
     }
 
     .price-badge {
-      font-family: var(--mono);
+      font-family: var(--font-mono);
       font-size: 32px;
-      font-weight: 900;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
       padding: 6px 14px;
-      border-radius: 12px;
-      background: #f1f5f9;
-      color: #64748b;
+      border-radius: 8px;
+      background: var(--ice);
+      color: var(--slate);
     }
 
     .stand.winner .price-badge {
-      background: var(--creem);
-      color: #ffffff;
+      background: var(--fjord);
+      color: var(--white);
     }
 
     .crowd {
@@ -243,20 +277,20 @@
     }
 
     .share-bar {
-      height: 12px;
+      height: 10px;
       border-radius: 999px;
-      background: #e2e8f0;
+      background: var(--ice);
       overflow: hidden;
     }
 
     .share-fill {
       height: 100%;
       border-radius: 999px;
-      background: #94a3b8;
+      background: var(--muted);
     }
 
     .stand.winner .share-fill {
-      background: linear-gradient(90deg, var(--creem), #fb923c);
+      background: var(--cobalt);
     }
 
     .shift-arrow {
@@ -264,10 +298,10 @@
       flex-direction: column;
       align-items: center;
       gap: 6px;
-      font-family: var(--mono);
-      font-weight: 800;
-      color: var(--creem);
-      font-size: 14px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--cobalt);
+      font-size: 13px;
       text-align: center;
     }
 
@@ -276,7 +310,7 @@
       line-height: 1;
     }
 
-    /* SLIDE 2: AGENT CARDS */
+    /* CARDS */
     .cards-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -289,51 +323,32 @@
       gap: 20px;
     }
 
-    .glow-card {
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 20px;
+    .fjord-card {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(214, 224, 236, 0.18);
+      border-radius: 14px;
       padding: 28px;
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
 
-    .glow-card.pop {
-      background: linear-gradient(135deg, rgba(124, 58, 237, 0.28), rgba(0, 102, 255, 0.2));
-      border-color: rgba(167, 139, 250, 0.6);
+    .fjord-card.featured {
+      background: rgba(29, 78, 216, 0.22);
+      border-color: rgba(96, 165, 250, 0.55);
     }
 
-    .glow-card h3 {
-      font-size: clamp(22px, 2.2vw, 32px);
-      font-weight: 800;
+    .fjord-card h3 {
+      font-size: clamp(22px, 2.2vw, 30px);
+      font-weight: 700;
       letter-spacing: -0.02em;
     }
 
-    .glow-card p {
-      font-size: clamp(15px, 1.35vw, 20px);
+    .fjord-card p {
+      font-size: clamp(15px, 1.35vw, 19px);
       color: #cbd5e1;
-      line-height: 1.4;
+      line-height: 1.45;
     }
-
-    .pill-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      width: fit-content;
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      padding: 6px 14px;
-      border-radius: 999px;
-    }
-
-    .pill-creem { background: var(--creem-soft); color: var(--creem); border: 1px solid var(--creem-border); }
-    .pill-keenable { background: var(--keenable-soft); color: var(--keenable); border: 1px solid var(--keenable-border); }
-    .pill-calibre { background: var(--calibre-soft); color: var(--calibre); border: 1px solid var(--calibre-border); }
-    .pill-dark { background: rgba(255, 255, 255, 0.12); color: #f8fafc; border: 1px solid rgba(255, 255, 255, 0.22); }
 
     /* SLIDE 3: ARCHITECTURE DIAGRAM */
     .arch-grid {
@@ -346,30 +361,26 @@
     }
 
     .arch-box {
-      border-radius: 26px;
-      padding: 26px 28px;
+      border-radius: 16px;
+      padding: 24px 26px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 16px;
+      background: var(--white);
+      border: 1.5px solid var(--line-strong);
+      box-shadow: 0 12px 32px rgba(10, 19, 34, 0.06);
     }
 
-    .arch-left {
-      background: #ffffff;
-      border: 3px solid var(--creem);
-      box-shadow: 0 20px 48px rgba(255, 107, 74, 0.16);
-    }
-
-    .arch-right {
-      background: linear-gradient(155deg, #f5f0ff 0%, #eaf3ff 100%);
-      border: 3px solid var(--calibre);
-      box-shadow: 0 20px 48px rgba(124, 58, 237, 0.16);
+    .arch-box.arch-right {
+      background: var(--ice);
+      border: 2px solid var(--fjord);
     }
 
     .node {
-      background: #ffffff;
-      border: 2px solid #cbd5e1;
-      border-radius: 18px;
+      background: var(--white);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
       padding: 22px 24px;
       display: flex;
       flex-direction: column;
@@ -378,37 +389,56 @@
       flex: 1;
     }
 
-    .node.creem-node { border-color: var(--creem); background: var(--creem-soft); }
-    .node.keenable-node { border-color: var(--keenable); background: var(--keenable-soft); }
-    .node.swarm-node { border-color: var(--calibre); background: #ffffff; }
+    .node.creem-node {
+      background: var(--snow);
+      border: 1.5px solid var(--fjord);
+    }
+
+    .node.keenable-node {
+      background: var(--cobalt-soft);
+      border: 1.5px solid var(--cobalt);
+    }
+
+    .node.swarm-node {
+      background: var(--white);
+      border: 1.5px solid var(--fjord);
+    }
+
+    .node.sim-node {
+      background: var(--fjord);
+      color: var(--white);
+      border-color: var(--fjord);
+      flex: 0.65;
+    }
 
     .node-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      font-weight: 900;
+      font-weight: 700;
       font-size: clamp(22px, 2.2vw, 30px);
       letter-spacing: -0.025em;
     }
 
-    .node-head img { height: 34px; width: auto; border-radius: 8px; }
-    .node .mini-tag {
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--muted);
-      letter-spacing: 0.04em;
+    .node-head img { height: 32px; width: auto; border-radius: 6px; }
+
+    .mini-tag {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--slate);
+      letter-spacing: 0.06em;
       text-transform: uppercase;
     }
 
     .v-arrow {
       text-align: center;
-      font-family: var(--mono);
-      font-weight: 900;
-      font-size: 28px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 26px;
       line-height: 1;
-      color: var(--creem);
+      color: var(--fjord);
     }
 
     .h-connector {
@@ -418,11 +448,11 @@
       justify-content: center;
       gap: 12px;
       text-align: center;
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      color: var(--calibre);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--cobalt);
       padding: 0 4px;
     }
 
@@ -430,14 +460,14 @@
       width: 84px;
       height: 84px;
       border-radius: 999px;
-      background: linear-gradient(135deg, var(--calibre), var(--keenable), var(--creem));
-      color: #ffffff;
+      background: var(--cobalt);
+      color: var(--white);
       display: flex;
       align-items: center;
       justify-content: center;
       font-size: 46px;
       line-height: 1;
-      box-shadow: 0 16px 38px rgba(124, 58, 237, 0.35);
+      box-shadow: 0 14px 34px rgba(29, 78, 216, 0.35);
     }
 
     .sub-grid-2 {
@@ -459,25 +489,26 @@
       display: inline-flex;
       align-items: center;
       gap: 14px;
-      margin-bottom: 6px;
+      margin-bottom: 4px;
     }
 
     .logo-lockup img.icon {
-      width: 54px;
-      height: 54px;
-      border-radius: 14px;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+      width: 48px;
+      height: 48px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
     }
 
     .logo-lockup img.wordmark {
-      height: 44px;
+      height: 40px;
       width: auto;
     }
 
     .logo-lockup .name {
-      font-size: 36px;
-      font-weight: 900;
-      letter-spacing: -0.03em;
+      font-size: 34px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--fjord);
     }
 
     .stat-grid {
@@ -487,30 +518,31 @@
     }
 
     .stat-card {
-      background: #ffffff;
-      border: 2px solid var(--keenable-border);
-      border-radius: 16px;
-      padding: 18px;
-      box-shadow: 0 10px 24px rgba(0, 102, 255, 0.08);
+      background: var(--white);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 8px 22px rgba(10, 19, 34, 0.04);
     }
 
     .stat-card .big {
-      font-family: var(--mono);
-      font-size: 36px;
-      font-weight: 900;
-      color: var(--keenable);
+      font-family: var(--font-mono);
+      font-size: 38px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--cobalt);
       line-height: 1;
     }
 
     .stat-card .label {
-      font-weight: 800;
+      font-weight: 700;
       font-size: 16px;
-      margin-top: 6px;
+      margin-top: 8px;
     }
 
     .stat-card .desc {
       font-size: 13px;
-      color: var(--muted);
+      color: var(--slate);
       margin-top: 4px;
     }
 
@@ -522,31 +554,31 @@
     }
 
     .chip {
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 700;
-      padding: 8px 14px;
-      border-radius: 10px;
-      background: #ffffff;
-      border: 1.5px solid var(--keenable-border);
-      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 8px;
+      background: var(--white);
+      border: 1px solid var(--line-strong);
+      color: var(--fjord);
     }
 
     .chip.active {
-      background: var(--keenable);
-      color: #ffffff;
-      border-color: var(--keenable);
+      background: var(--fjord);
+      color: var(--white);
+      border-color: var(--fjord);
     }
 
     .sim2real-box {
-      background: #ffffff;
-      border: 2.5px solid var(--creem);
-      border-radius: 22px;
+      background: var(--white);
+      border: 1.5px solid var(--fjord);
+      border-radius: 14px;
       padding: 26px;
-      box-shadow: 0 16px 40px rgba(255, 107, 74, 0.14);
+      box-shadow: 0 14px 36px rgba(10, 19, 34, 0.08);
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
     }
 
     .eq-row {
@@ -555,23 +587,29 @@
       justify-content: space-between;
       gap: 12px;
       padding: 14px 16px;
-      border-radius: 14px;
-      font-weight: 800;
-      font-size: 18px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 17px;
+      font-family: var(--font-mono);
     }
 
-    .eq-row.old { background: #f1f5f9; color: #64748b; }
-    .eq-row.now { background: var(--creem); color: #ffffff; font-size: 20px; }
+    .eq-row.old { background: var(--ice); color: var(--slate); }
+    .eq-row.now { background: var(--cobalt); color: var(--white); font-size: 19px; }
 
     .footer {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-family: var(--mono);
+      font-family: var(--font-mono);
       font-size: 12px;
-      opacity: 0.7;
+      color: var(--muted);
       padding-top: 10px;
-      border-top: 1px solid rgba(148, 163, 184, 0.25);
+      border-top: 1px solid var(--line);
+    }
+
+    .theme-fjord .footer {
+      border-top-color: rgba(214, 224, 236, 0.16);
+      color: #94a3b8;
     }
 
     /* Presenter HUD (toggle with N) */
@@ -581,10 +619,10 @@
       left: 50%;
       transform: translateX(-50%);
       width: min(960px, 94vw);
-      background: rgba(9, 13, 22, 0.95);
+      background: rgba(10, 19, 34, 0.96);
       color: #f8fafc;
-      border: 1px solid rgba(148, 163, 184, 0.3);
-      border-radius: 14px;
+      border: 1px solid rgba(214, 224, 236, 0.25);
+      border-radius: 12px;
       padding: 12px 18px;
       font-size: 14px;
       line-height: 1.45;
@@ -597,9 +635,9 @@
     .hud-top {
       display: flex;
       justify-content: space-between;
-      font-family: var(--mono);
+      font-family: var(--font-mono);
       font-size: 12px;
-      color: #fb923c;
+      color: #60a5fa;
       margin-bottom: 6px;
     }
 
@@ -607,7 +645,7 @@
       position: fixed;
       top: 10px;
       right: 14px;
-      font-family: var(--mono);
+      font-family: var(--font-mono);
       font-size: 11px;
       color: rgba(255, 255, 255, 0.45);
       z-index: 50;
@@ -615,7 +653,7 @@
     }
 
     @media print {
-      html, body { background: #ffffff; overflow: visible; height: auto; }
+      html, body { background: var(--white); overflow: visible; height: auto; }
       .deck { display: block; height: auto; }
       .deck .slide {
         display: flex;
@@ -634,9 +672,15 @@
 
   <main class="deck">
     <!-- SLIDE 1: HOOK — TWO ICE CREAM SELLERS -->
-    <section class="slide active theme-icecream" data-time="0:00–0:15" data-note="Hook (15s): 'Picture two ice cream sellers on the same beach. Same cones, same sun. Seller B drops the price from €4.50 to €2.20 — and instantly, every customer walks across the street. By the time Seller A notices, the summer is over.'">
+    <section class="slide active" data-time="0:00–0:15" data-note="Hook (15s): 'Picture two ice cream sellers on the same beach. Same cones, same sun. Seller B drops the price from €4.50 to €2.20 — and instantly, every customer walks across the street. By the time Seller A notices, the summer is over.'">
       <div class="topbar">
-        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#0A1322" stroke-width="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+          </svg>
+          CALIBRE
+        </span>
         <span class="sponsor-mini">
           <img src="./assets/creem-logo.svg" alt="Creem" />
           <span>×</span>
@@ -646,21 +690,21 @@
       </div>
 
       <div class="body">
-        <span class="pill-tag pill-creem">01 · THE PROBLEM</span>
-        <h1>Two ice cream sellers.<br />One <span class="hl-creem">drops the price.</span></h1>
+        <span class="kicker-pill cobalt">01 · THE PROBLEM</span>
+        <h1>Two ice cream sellers.<br />One <em>drops the price.</em></h1>
 
         <div class="ice-stage">
           <div class="stand">
             <div class="stand-head">
               <div class="stand-title">
-                <img src="./assets/creem-icon.png" alt="Ice cream stand A" />
+                <img src="./assets/creem-icon.png" alt="Seller A" />
                 <span>Seller A</span>
               </div>
               <span class="price-badge">€4.50</span>
             </div>
             <div class="crowd">🧑 👩</div>
             <div class="share-bar"><div class="share-fill" style="width: 22%;"></div></div>
-            <div style="font-family:var(--mono);font-size:14px;color:#64748b;font-weight:700;">Share drops to 20% — finds out too late</div>
+            <div style="font-family:var(--font-mono);font-size:13px;color:var(--shock);font-weight:600;">20% share — finds out too late</div>
           </div>
 
           <div class="shift-arrow">
@@ -671,14 +715,14 @@
           <div class="stand winner">
             <div class="stand-head">
               <div class="stand-title">
-                <img src="./assets/creem-icon.png" alt="Ice cream stand B" />
+                <img src="./assets/creem-icon.png" alt="Seller B" />
                 <span>Seller B</span>
               </div>
               <span class="price-badge">€2.20</span>
             </div>
             <div class="crowd">🧑 👩 👨 👩‍💻 🧑‍💻 🧔 👩‍🎨 🧑‍🚀</div>
             <div class="share-bar"><div class="share-fill" style="width: 80%;"></div></div>
-            <div style="font-family:var(--mono);font-size:14px;color:var(--creem);font-weight:800;">80% of the beach — instantly</div>
+            <div style="font-family:var(--font-mono);font-size:13px;color:var(--pine);font-weight:600;">80% of the beach — instantly</div>
           </div>
         </div>
       </div>
@@ -690,55 +734,67 @@
     </section>
 
     <!-- SLIDE 2: FUTURE = AI AGENTS (SIMULATABLE & REPLICABLE) -->
-    <section class="slide theme-dark" data-time="0:15–0:30" data-note="The Shift (15s): 'Now fast-forward to tomorrow: your customers aren't beachgoers — they're AI agents buying APIs and software autonomously. They compare every vendor in milliseconds. And here's the unlock: unlike humans, AI agents are simulatable and replicable. Meet Calibre.'">
+    <section class="slide theme-fjord" data-time="0:15–0:30" data-note="The Shift (15s): 'Now fast-forward to tomorrow: your customers aren't beachgoers — they're AI agents buying APIs and software autonomously. They compare every vendor in milliseconds. And here's the unlock: unlike humans, AI agents are simulatable and replicable. Meet Calibre.'">
       <div class="topbar">
-        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#FFFFFF" stroke-width="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#60A5FA" />
+          </svg>
+          CALIBRE
+        </span>
         <span>THE AGENTIC SHIFT</span>
       </div>
 
       <div class="body">
-        <span class="pill-tag pill-dark">02 · THE UNLOCK</span>
-        <h1>Tomorrow’s buyers are <span class="hl-neon">AI agents.</span></h1>
+        <span class="kicker-pill dark">02 · THE UNLOCK</span>
+        <h1>Tomorrow’s buyers are <em>autonomous</em> agents.</h1>
         <p class="sub">
           They search, compare, and pay in milliseconds — and unlike humans, you can clone them before you ever launch.
         </p>
 
         <div class="cards-2">
-          <div class="glow-card">
-            <span class="pill-tag pill-dark">FASTER THAN HUMANS</span>
-            <h3>Zero Loyalty. Pure Math.</h3>
-            <p>Wrong price or wrong billing model (subscription vs. credits) — agents leave on the first API call.</p>
+          <div class="fjord-card">
+            <span class="kicker-pill dark">ZERO LOYALTY</span>
+            <h3>Instant Switching</h3>
+            <p>Wrong price or billing model (monthly vs. credits) — agents walk away on the very first call.</p>
           </div>
-          <div class="glow-card pop">
-            <span class="pill-tag pill-dark">THE SUPERPOWER</span>
+          <div class="fjord-card featured">
+            <span class="kicker-pill dark">THE SUPERPOWER</span>
             <h3>Simulatable &amp; Replicable</h3>
-            <p>You can’t clone 1,000 real human buyers. You <strong>can</strong> spawn a swarm of real AI buyer agents and watch them buy.</p>
+            <p>You can’t clone 1,000 human buyers. You <strong>can</strong> spawn a swarm of real AI agents and watch them buy.</p>
           </div>
         </div>
       </div>
 
       <div class="footer">
-        <span>CALIBRE · Test your price on autonomous buyers before they arrive</span>
+        <span>CALIBRE · Find your clearing price before real agents arrive</span>
         <span>02 / 06</span>
       </div>
     </section>
 
     <!-- SLIDE 3: ARCHITECTURE DIAGRAM -->
-    <section class="slide theme-arch" data-time="0:30–0:52" data-note="Architecture (22s): 'Here is how Calibre works. On the left, your real service — today LumenFrame, our image API — connected to Creem. On the right, Creem powered by Calibre runs two engines: Keenable maps the real market and competitor history, while our Agent Swarm — isolated Boat Ubuntu VMs running Verda open-weight models — searches the web blindly and buys from LumenFrame through real Creem checkouts, believing it is a real task.'">
+    <section class="slide" data-time="0:30–0:52" data-note="Architecture (22s): 'Here is Calibre. On the left, a real service — LumenFrame — connected to Creem. On the right, Calibre combines Keenable for real market intelligence and our Agent Swarm (Boat VMs + Verda models) to run a real simulation where blind agents genuinely buy through Creem.'">
       <div class="topbar">
-        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#0A1322" stroke-width="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+          </svg>
+          CALIBRE
+        </span>
         <span>SYSTEM ARCHITECTURE</span>
       </div>
 
       <div class="body">
         <div style="display:flex;align-items:center;justify-content:space-between;">
-          <h1><span class="hl-calibre">Calibre</span></h1>
-          <span class="pill-tag pill-calibre">03 · ARCHITECTURE</span>
+          <h1><em>Calibre</em></h1>
+          <span class="kicker-pill cobalt">03 · ARCHITECTURE</span>
         </div>
 
         <div class="arch-grid">
           <!-- LEFT: SERVICE + CREEM -->
-          <div class="arch-box arch-left">
+          <div class="arch-box">
             <div class="node">
               <div class="node-head">
                 <span>LumenFrame</span>
@@ -752,7 +808,7 @@
               <div class="node-head">
                 <img src="./assets/creem-logo.svg" alt="Creem" />
               </div>
-              <span class="mini-tag" style="color:var(--creem);">Agentic Checkout</span>
+              <span class="mini-tag">Agentic Checkout</span>
             </div>
           </div>
 
@@ -767,27 +823,29 @@
           <div class="arch-box arch-right">
             <div class="sub-grid-2">
               <div class="node keenable-node">
-                <div class="node-head" style="color:var(--keenable);">
+                <div class="node-head" style="color:var(--cobalt);">
                   <span style="display:inline-flex;align-items:center;gap:10px;">
                     <img src="./assets/keenable-icon.png" alt="Keenable" />
                     Keenable
                   </span>
                 </div>
-                <span class="mini-tag" style="color:var(--keenable);">Market Intel</span>
+                <span class="mini-tag" style="color:var(--cobalt);">Market Intel</span>
               </div>
 
               <div class="node swarm-node">
-                <div class="node-head" style="color:var(--calibre);">
+                <div class="node-head">
                   <span>Agent Swarm</span>
                 </div>
                 <span class="mini-tag">Boat · Verda</span>
               </div>
             </div>
 
-            <div class="node" style="background:var(--ink);color:#ffffff;border-color:var(--ink);flex:0.65;">
-              <div class="node-head" style="font-size:clamp(18px,1.8vw,24px);">
-                <span>Creem × Calibre Engine</span>
-                <span style="font-family:var(--mono);font-size:13px;color:#93c5fd;">OPTIMIZER</span>
+            <div class="node sim-node">
+              <div class="node-head" style="font-size:clamp(20px,2vw,26px);">
+                <span>Real simulation</span>
+                <span class="kicker-pill dark" style="font-size:11px;padding:4px 10px;">
+                  <span class="dot-live"></span>LIVE
+                </span>
               </div>
             </div>
           </div>
@@ -801,9 +859,15 @@
     </section>
 
     <!-- SLIDE 4: KEENABLE — VERTICAL PRECISION = GENERALIZABILITY -->
-    <section class="slide theme-keenable" data-time="0:52–1:08" data-note="Keenable (16s): 'Why Keenable? Its superpower is hyper-vertical, surgical web search. That is what makes Calibre 100% generalizable: today we demo image generation, tomorrow any developer API, dataset, or MCP server. All four Keenable products are running live right now in our D1 database.'">
+    <section class="slide" data-time="0:52–1:08" data-note="Keenable (16s): 'Why Keenable? Its superpower is hyper-vertical, surgical web search. That is what makes Calibre 100% generalizable: today we demo image generation, tomorrow any developer API, dataset, or MCP server. All four Keenable products are running live right now in our D1 database.'">
       <div class="topbar">
-        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#0A1322" stroke-width="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+          </svg>
+          CALIBRE
+        </span>
         <span>SPONSOR DEEP DIVE · KEENABLE</span>
       </div>
 
@@ -812,11 +876,11 @@
           <div style="display:flex;flex-direction:column;gap:16px;">
             <div class="logo-lockup">
               <img class="icon" src="./assets/keenable-icon.png" alt="Keenable" />
-              <span class="name hl-keenable">Keenable</span>
+              <span class="name">Keenable</span>
             </div>
-            <h2>Hyper-vertical search = <span class="hl-keenable">any product.</span></h2>
-            <p class="sub" style="font-size:clamp(16px,1.45vw,21px);">
-              We demoed <strong>image generation</strong> today — but Keenable’s vertical search, structured fetch, and history let Calibre drop into <strong>any niche</strong> in minutes.
+            <h2>Vertical search = <em>any product.</em></h2>
+            <p class="sub" style="font-size:clamp(16px,1.45vw,20px);">
+              We demoed <strong>image generation</strong> today — Keenable’s surgical vertical search lets Calibre generalize to <strong>any niche</strong> in minutes.
             </p>
             <div class="niche-chips">
               <span class="chip active">Image APIs (Demo)</span>
@@ -859,9 +923,15 @@
     </section>
 
     <!-- SLIDE 5: CREEM — AGENTIC SHOP = ZERO SIM2REAL GAP -->
-    <section class="slide theme-creem" data-time="1:08–1:22" data-note="Creem (14s): 'And why Creem? Because Creem is the agentic shop. With human surveys, simulation never matches reality. Here, simulated agents ARE the real buyers, paying through the exact same Creem checkout and HMAC webhooks. The gap between simulation and reality is literally zero.'">
+    <section class="slide" data-time="1:08–1:22" data-note="Creem (14s): 'And why Creem? Because Creem is the agentic shop. With human surveys, simulation never matches reality. Here, simulated agents ARE the real buyers, paying through the exact same Creem checkout and HMAC webhooks. The gap between simulation and reality is literally zero.'">
       <div class="topbar">
-        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#0A1322" stroke-width="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+          </svg>
+          CALIBRE
+        </span>
         <span>SPONSOR DEEP DIVE · CREEM</span>
       </div>
 
@@ -871,22 +941,22 @@
             <div class="logo-lockup">
               <img class="wordmark" src="./assets/creem-logo.svg" alt="Creem" />
             </div>
-            <h2>The Agentic Shop.<br /><span class="hl-creem">Zero Sim2Real gap.</span></h2>
-            <p class="sub" style="font-size:clamp(16px,1.45vw,21px);">
-              In an agent economy, <strong>simulation IS reality</strong>. Our test swarm buys through the exact same Creem checkout your real agent customers will hit tomorrow.
+            <h2>The Agentic Shop.<br /><em>Zero Sim2Real gap.</em></h2>
+            <p class="sub" style="font-size:clamp(16px,1.45vw,20px);">
+              In an agent economy, <strong>simulation IS reality</strong>. Our swarm buys through the exact same Creem checkout real agents hit in production.
             </p>
           </div>
 
           <div class="sim2real-box">
             <div class="eq-row old">
               <span>Human A/B &amp; Surveys</span>
-              <span>Simulation ≠ Reality</span>
+              <span>Sim ≠ Real</span>
             </div>
             <div class="eq-row now">
               <span>Calibre × Creem</span>
-              <span>Simulation = Reality</span>
+              <span>Sim = Real</span>
             </div>
-            <div style="display:flex;flex-direction:column;gap:8px;font-size:15px;color:var(--ink);font-weight:600;padding-top:4px;">
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:15px;color:var(--fjord);font-weight:500;padding-top:4px;">
               <div>✓ Real Creem test products per fixed-price variant</div>
               <div>✓ Real autonomous checkouts &amp; signed HMAC webhooks</div>
               <div>✓ Winning variant goes live on Creem in one click</div>
@@ -902,46 +972,52 @@
     </section>
 
     <!-- SLIDE 6: BUSINESS MODEL & DEMO HANDOFF -->
-    <section class="slide theme-close" data-time="1:22–1:30" data-note="Close (8s): 'Founders pay in simulation credits or Autopilot on Creem — recurring every time a new LLM drops. Your next customers are agents: test on agents first. Let's look at the live demo!'">
+    <section class="slide theme-fjord" data-time="1:22–1:30" data-note="Close (8s): 'Founders pay in simulation credits or Autopilot on Creem — recurring every time a new LLM drops. Your next customers are agents: test on agents first. Let's look at the live demo!'">
       <div class="topbar">
-        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#FFFFFF" stroke-width="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#60A5FA" />
+          </svg>
+          CALIBRE
+        </span>
         <span>BUSINESS MODEL &amp; LIVE DEMO</span>
       </div>
 
       <div class="body">
-        <span class="pill-tag pill-dark">06 · WHY IT WINS</span>
-        <h1>Price for <span class="hl-neon">autonomous buyers.</span></h1>
+        <span class="kicker-pill dark">06 · WHY IT WINS</span>
+        <h1>Price for <em>autonomous</em> buyers.</h1>
 
         <div class="cards-3">
-          <div class="glow-card">
-            <span class="pill-tag pill-dark">MONETIZATION</span>
+          <div class="fjord-card">
+            <span class="kicker-pill dark">MONETIZATION</span>
             <h3>Credits + Autopilot</h3>
             <p>Billed via <strong>Creem</strong> Merchant of Record. Every Creem merchant is a direct customer.</p>
           </div>
-          <div class="glow-card pop">
-            <span class="pill-tag pill-dark">RECURRING</span>
+          <div class="fjord-card featured">
+            <span class="kicker-pill dark">RECURRING</span>
             <h3>Every Model Release</h3>
-            <p>Every new Claude, GPT, or open-weight LLM changes how agents buy → sellers re-test continuously.</p>
+            <p>Every new frontier LLM shifts how agents buy → sellers re-test continuously.</p>
           </div>
-          <div class="glow-card">
-            <span class="pill-tag pill-dark">THE MOAT</span>
+          <div class="fjord-card">
+            <span class="kicker-pill dark">THE MOAT</span>
             <h3>Agent-Pricing Data</h3>
-            <p>The first real dataset of autonomous willingness-to-pay across models, billing tiers &amp; verticals.</p>
+            <p>The first real dataset of autonomous willingness-to-pay across models &amp; verticals.</p>
           </div>
         </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:14px;background:rgba(255,255,255,0.95);padding:10px 18px;border-radius:14px;color:var(--ink);font-family:var(--mono);font-size:13px;font-weight:800;">
-            <img src="./assets/creem-logo.svg" alt="Creem" style="height:22px;" />
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+          <div style="display:flex;align-items:center;gap:14px;background:var(--white);padding:10px 18px;border-radius:10px;color:var(--fjord);font-family:var(--font-mono);font-size:12.5px;font-weight:700;">
+            <img src="./assets/creem-logo.svg" alt="Creem" style="height:20px;" />
             <span>×</span>
-            <img src="./assets/keenable-icon.png" alt="Keenable" style="height:22px;border-radius:5px;" />
+            <img src="./assets/keenable-icon.png" alt="Keenable" style="height:20px;border-radius:4px;" />
             <span>KEENABLE</span>
-            <span style="opacity:0.35;">|</span>
+            <span style="opacity:0.3;">|</span>
             <span>BOAT</span>
-            <span style="opacity:0.35;">|</span>
+            <span style="opacity:0.3;">|</span>
             <span>VERDA</span>
           </div>
-          <div style="font-family:var(--mono);font-size:18px;font-weight:800;color:#fb923c;">
+          <div style="font-family:var(--font-mono);font-size:17px;font-weight:700;color:#60a5fa;">
             NOW LIVE DEMO ⟶
           </div>
         </div>
