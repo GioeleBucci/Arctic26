@@ -57,6 +57,8 @@ export interface PlanAssignmentsOptions {
   models?: readonly VerdaModelSpec[];
   personas?: readonly PersonaTemplate[];
   missions?: readonly string[];
+  promptVariant?: number;
+  budgetCentsOverride?: number;
   verdaBaseUrl?: string;
   maxSteps?: number;
   timeoutMs?: number;
@@ -219,7 +221,15 @@ export function planAgentAssignments(
   for (let i = 0; i < options.agentCount; i += 1) {
     const variant = prng.pick(experiment.variants);
     const persona = prng.pick(personas);
-    const promptVariant = prng.nextInt(MASTER_PROMPT_PARAPHRASES.length);
+    const sampledPromptVariant = prng.nextInt(MASTER_PROMPT_PARAPHRASES.length);
+    const promptVariant =
+      options.promptVariant !== undefined
+        ? ((Math.floor(options.promptVariant) % MASTER_PROMPT_PARAPHRASES.length) +
+            MASTER_PROMPT_PARAPHRASES.length) %
+          MASTER_PROMPT_PARAPHRASES.length
+        : sampledPromptVariant;
+    const budgetCents =
+      options.budgetCentsOverride !== undefined ? options.budgetCentsOverride : persona.budget_cents;
     const model = prng.pick(models);
     const mission = prng.pick(missions);
     const runSeed = prng.nextInt(0x7fffffff);
@@ -251,7 +261,7 @@ export function planAgentAssignments(
         persona_id: persona.persona_id,
         persona_label: persona.persona_label,
         prompt_variant: promptVariant,
-        budget_cents: persona.budget_cents,
+        budget_cents: budgetCents,
         currency: persona.currency,
         system_instructions: buildPersonaSystemInstructions(promptVariant, persona),
         buyer_name: persona.buyer_name,

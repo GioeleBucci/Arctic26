@@ -1,8 +1,17 @@
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Experiment } from "@arctic/contracts";
-import { BoatClient, type BoatVmType } from "../boat/client.ts";
-import { DEFAULT_VERDA_MODELS, type VerdaModelSpec } from "../orchestrator/prompts.ts";
+import { BoatClient, type BoatLimits, type BoatVmType, type FetchLike } from "../boat/client.ts";
+import { type BuildSnapshotResult, buildGoldenSnapshot } from "../boat/snapshot.ts";
+import {
+  DEFAULT_MISSIONS,
+  DEFAULT_PERSONAS,
+  DEFAULT_VERDA_BASE_URL,
+  DEFAULT_VERDA_MODELS,
+  MASTER_PROMPT_PARAPHRASES,
+  type VerdaModelSpec,
+} from "../orchestrator/prompts.ts";
 import {
   createExperiment,
   type RunExperimentOptions,
@@ -10,15 +19,21 @@ import {
   type VariantDraft,
 } from "../orchestrator/scheduler.ts";
 import { SwarmStore } from "./store.ts";
+import { renderWorkbenchHtml } from "./workbench.ts";
 
 export interface SwarmServerOptions {
   store?: SwarmStore;
   port?: number;
   host?: string;
   publicBaseUrl?: string;
+  envFilePath?: string;
+  envOverrides?: Record<string, string | undefined>;
+  fetchImpl?: FetchLike;
   executeExperiment?: (options: RunExperimentOptions) => ReturnType<typeof runExperiment>;
+  buildSnapshot?: typeof buildGoldenSnapshot;
 }
 
+const DEFAULT_REPO_ENV_PATH = fileURLToPath(new URL("../../../.env", import.meta.url));
 const EXP_ID_RE = /^exp_[A-Za-z0-9]+$/;
 const RUN_ID_RE = /^run_[A-Za-z0-9]+$/;
 const MAX_BODY_BYTES = 256 * 1024;
@@ -37,6 +52,89 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
     "Content-Length": Buffer.byteLength(body),
   });
   res.end(body);
+}
+
+function sendHtml(res: ServerResponse, status: number, html: string): void {
+  res.writeHead(status, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+  });
+  res.end(html);
+}
+
+function parseDotEnv(content: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let value = line.slice(eqIdx + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function resolveRuntimeEnv(options: SwarmServerOptions): Record<string, string> {
+  const filePath = options.envFilePath ?? DEFAULT_REPO_ENV_PATH;
+  const fromFile = existsSync(filePath) ? parseDotEnv(readFileSync(filePath, "utf8")) : {};
+  const resolved: Record<string, string> = {};
+  for (const [key, value] of Object.entries(fromFile)) {
+    if (value) resolved[key] = value;
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value) resolved[key] = value;
+  }
+  if (options.envOverrides) {
+    for (const [key, value] of Object.entries(options.envOverrides)) {
+      if (value === undefined) {
+        delete resolved[key];
+      } else {
+        resolved[key] = value;
+      }
+    }
+  }
+  return resolved;
+}
+
+async function fetchVerdaModels(
+  baseUrl: string,
+  apiKey: string,
+  fetchImpl: FetchLike,
+): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/models`;
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(12_000),
+    });
+    const rawText = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: `Verda GET /models failed with HTTP ${response.status}: ${rawText.slice(0, 300)}`,
+      };
+    }
+    const parsed: unknown = JSON.parse(rawText);
+    const list = isRecord(parsed) && Array.isArray(parsed.data) ? parsed.data : [];
+    const ids = list
+      .map((item) => (isRecord(item) && typeof item.id === "string" ? item.id.trim() : ""))
+      .filter(Boolean);
+    return { ok: true, models: ids };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -95,7 +193,21 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
 } {
   const store = options.store ?? new SwarmStore();
   const executeExperiment = options.executeExperiment ?? runExperiment;
+  const runBuildSnapshot = options.buildSnapshot ?? buildGoldenSnapshot;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const activeJobs = new Map<string, Promise<void>>();
+  let lastBuiltSnapshot: string | undefined;
+  let snapshotJob: {
+    status: "idle" | "running" | "done" | "error";
+    logs: string[];
+    result: BuildSnapshotResult | null;
+    error: string | null;
+  } = {
+    status: "idle",
+    logs: [],
+    result: null,
+    error: null,
+  };
 
   const server = createServer(async (req, res) => {
     try {
@@ -113,6 +225,139 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
       const hostHeader = req.headers.host ?? "127.0.0.1:4002";
       const parsedUrl = new URL(req.url ?? "/", `http://${hostHeader}`);
       const pathname = parsedUrl.pathname.replace(/\/+$/, "") || "/";
+
+      if (method === "GET" && pathname === "/") {
+        sendHtml(res, 200, renderWorkbenchHtml());
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/preflight") {
+        const env = resolveRuntimeEnv(options);
+        const boatApiKey = env.BOAT_API_KEY ?? "";
+        const verdaApiKey = env.VERDA_API_KEY ?? "";
+        const verdaBaseUrl = env.VERDA_BASE_URL ?? DEFAULT_VERDA_BASE_URL;
+        const boatSnapshot = env.BOAT_SNAPSHOT || lastBuiltSnapshot || null;
+
+        let boatStatus: { ok: true; limits: Omit<BoatLimits, "raw"> } | { ok: false; error: string };
+        if (!boatApiKey) {
+          boatStatus = { ok: false, error: "BOAT_API_KEY is missing in .env." };
+        } else {
+          try {
+            const client = new BoatClient({ apiKey: boatApiKey, fetchImpl });
+            const limits = await client.getLimits();
+            boatStatus = {
+              ok: true,
+              limits: {
+                canStart: limits.canStart,
+                maxConcurrent: limits.maxConcurrent,
+                currentSandboxes: limits.currentSandboxes,
+                startsPerMinute: limits.startsPerMinute,
+                minuteRemaining: limits.minuteRemaining,
+                hourLimit: limits.hourLimit,
+                dayLimit: limits.dayLimit,
+                walletBalanceDollars: limits.walletBalanceDollars,
+              },
+            };
+          } catch (err) {
+            boatStatus = {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
+
+        const verdaStatus = verdaApiKey
+          ? await fetchVerdaModels(verdaBaseUrl, verdaApiKey, fetchImpl)
+          : { ok: false as const, error: "VERDA_API_KEY is missing in .env." };
+
+        sendJson(res, 200, {
+          env: {
+            boat_api_key_set: Boolean(boatApiKey),
+            boat_snapshot: boatSnapshot,
+            verda_api_key_set: Boolean(verdaApiKey),
+            verda_base_url: verdaBaseUrl,
+          },
+          boat: boatStatus,
+          verda: verdaStatus,
+          default_models: DEFAULT_VERDA_MODELS,
+          personas: DEFAULT_PERSONAS,
+          default_missions: DEFAULT_MISSIONS,
+          prompt_count: MASTER_PROMPT_PARAPHRASES.length,
+        });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/snapshot/status") {
+        sendJson(res, 200, snapshotJob);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/snapshot/build") {
+        if (snapshotJob.status === "running") {
+          sendJson(res, 409, { error: "A snapshot build is already running." });
+          return;
+        }
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "Invalid JSON body." });
+          return;
+        }
+        const env = resolveRuntimeEnv(options);
+        const boatApiKey = env.BOAT_API_KEY ?? "";
+        if (!boatApiKey) {
+          sendJson(res, 400, { error: "Missing BOAT_API_KEY in .env." });
+          return;
+        }
+        const snapshotName =
+          typeof body.name === "string" && body.name.trim()
+            ? body.name.trim()
+            : env.BOAT_SNAPSHOT || "shadow-market-buyer-v1";
+        const vmTypeRaw = body.vm_type;
+        if (
+          vmTypeRaw !== undefined &&
+          vmTypeRaw !== "small" &&
+          vmTypeRaw !== "default" &&
+          vmTypeRaw !== "large" &&
+          vmTypeRaw !== "xlarge"
+        ) {
+          sendJson(res, 400, { error: "vm_type must be one of small, default, large, or xlarge." });
+          return;
+        }
+        const vmType: BoatVmType = vmTypeRaw ?? "small";
+
+        snapshotJob = { status: "running", logs: [], result: null, error: null };
+        const client = new BoatClient({ apiKey: boatApiKey, fetchImpl });
+        void runBuildSnapshot({
+          client,
+          snapshotName,
+          vmType,
+          log: (line) => {
+            snapshotJob.logs.push(line);
+          },
+        })
+          .then((result) => {
+            lastBuiltSnapshot = result.snapshotName;
+            snapshotJob = {
+              status: "done",
+              logs: [...snapshotJob.logs, `Golden snapshot ready: ${result.snapshotName}`],
+              result,
+              error: null,
+            };
+          })
+          .catch((err) => {
+            snapshotJob = {
+              status: "error",
+              logs: snapshotJob.logs,
+              result: null,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          });
+
+        sendJson(res, 202, { status: "running", name: snapshotName, vm_type: vmType });
+        return;
+      }
 
       if (method === "GET" && pathname === "/health") {
         sendJson(res, 200, {
@@ -268,7 +513,9 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           }
         }
 
-        const verdaApiKey = process.env.VERDA_API_KEY ?? "";
+        const env = resolveRuntimeEnv(options);
+        const verdaApiKey = env.VERDA_API_KEY ?? "";
+        const verdaBaseUrl = env.VERDA_BASE_URL ?? DEFAULT_VERDA_BASE_URL;
         if (!verdaApiKey && !options.executeExperiment) {
           sendJson(res, 400, {
             error: "Missing VERDA_API_KEY in server environment. Add VERDA_API_KEY to .env.",
@@ -276,14 +523,68 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           return;
         }
 
+        let personasOverride: typeof DEFAULT_PERSONAS | undefined;
+        if (body.persona_id !== undefined) {
+          if (typeof body.persona_id !== "string") {
+            sendJson(res, 400, { error: "persona_id must be a string." });
+            return;
+          }
+          const matchedPersona = DEFAULT_PERSONAS.find((p) => p.persona_id === body.persona_id);
+          if (!matchedPersona) {
+            sendJson(res, 400, { error: `Unknown persona_id '${body.persona_id}'.` });
+            return;
+          }
+          personasOverride = [matchedPersona];
+        }
+
+        let budgetCentsOverride: number | undefined;
+        if (body.budget_cents !== undefined) {
+          if (
+            typeof body.budget_cents !== "number" ||
+            !Number.isInteger(body.budget_cents) ||
+            body.budget_cents < 0
+          ) {
+            sendJson(res, 400, { error: "budget_cents must be a non-negative integer." });
+            return;
+          }
+          budgetCentsOverride = body.budget_cents;
+        }
+
+        let promptVariantOverride: number | undefined;
+        if (body.prompt_variant !== undefined) {
+          if (
+            typeof body.prompt_variant !== "number" ||
+            !Number.isInteger(body.prompt_variant) ||
+            body.prompt_variant < 0
+          ) {
+            sendJson(res, 400, { error: "prompt_variant must be a non-negative integer." });
+            return;
+          }
+          promptVariantOverride = body.prompt_variant;
+        }
+
+        let maxStepsOverride: number | undefined;
+        if (body.max_steps !== undefined) {
+          if (
+            typeof body.max_steps !== "number" ||
+            !Number.isInteger(body.max_steps) ||
+            body.max_steps < 1 ||
+            body.max_steps > 30
+          ) {
+            sendJson(res, 400, { error: "max_steps must be an integer between 1 and 30." });
+            return;
+          }
+          maxStepsOverride = body.max_steps;
+        }
+
         let boatClient: BoatClient | undefined;
         let boatSnapshot: string | undefined;
         if (mode === "boat" && !options.executeExperiment) {
-          const boatApiKey = process.env.BOAT_API_KEY ?? "";
+          const boatApiKey = env.BOAT_API_KEY ?? "";
           boatSnapshot =
             typeof body.boat_snapshot === "string" && body.boat_snapshot.trim()
               ? body.boat_snapshot.trim()
-              : process.env.BOAT_SNAPSHOT?.trim() || undefined;
+              : env.BOAT_SNAPSHOT?.trim() || lastBuiltSnapshot || undefined;
           if (!boatApiKey) {
             sendJson(res, 400, {
               error: "Missing BOAT_API_KEY in server environment. Use mode='local' or set BOAT_API_KEY.",
@@ -297,7 +598,7 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
             });
             return;
           }
-          boatClient = new BoatClient({ apiKey: boatApiKey });
+          boatClient = new BoatClient({ apiKey: boatApiKey, fetchImpl });
         }
 
         let experiment: Experiment;
@@ -325,6 +626,11 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           mode,
           agentCount,
           models: resolveModels(body.models),
+          personas: personasOverride,
+          promptVariant: promptVariantOverride,
+          budgetCentsOverride,
+          maxSteps: maxStepsOverride,
+          verdaBaseUrl,
           missions: Array.isArray(body.missions)
             ? body.missions.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
             : undefined,

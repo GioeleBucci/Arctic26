@@ -275,20 +275,33 @@ export class BoatClient {
   async getLimits(): Promise<BoatLimits> {
     const { data } = await this.requestJson("GET", "/limits");
     const concurrency = isRecord(data.concurrency) ? data.concurrency : {};
+    const currentLimits = isRecord(data.currentLimits) ? data.currentLimits : {};
     const starts = isRecord(data.starts) ? data.starts : {};
+    const startLimits = isRecord(data.startLimits) ? data.startLimits : {};
     const minute = isRecord(starts.minute) ? starts.minute : {};
     const hour = isRecord(starts.hour) ? starts.hour : {};
     const day = isRecord(starts.day) ? starts.day : {};
     const wallet = isRecord(data.wallet) ? data.wallet : {};
 
     const maxConcurrent =
+      readNumber(data.maxActiveSandboxes) ??
+      readNumber(currentLimits.activeSandboxes) ??
       readNumber(concurrency.maxSandboxes) ??
       readNumber(concurrency.limit) ??
       readNumber(data.maxConcurrent) ??
       2;
-    const currentSandboxes = readNumber(concurrency.currentSandboxes) ?? readNumber(concurrency.current) ?? 0;
+    const currentSandboxes =
+      readNumber(data.activeSandboxes) ??
+      readNumber(concurrency.currentSandboxes) ??
+      readNumber(concurrency.current) ??
+      0;
     const startsPerMinute =
-      readNumber(minute.perMinute) ?? readNumber(minute.limit) ?? readNumber(starts.perMinute) ?? 5;
+      readNumber(minute.limit) ??
+      readNumber(minute.perMinute) ??
+      readNumber(data.maxCreationRequestsPerMinute) ??
+      readNumber(startLimits.perMinute) ??
+      readNumber(starts.perMinute) ??
+      5;
     const minuteRemaining = readNumber(minute.remaining) ?? startsPerMinute;
 
     return {
