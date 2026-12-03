@@ -70,6 +70,7 @@ export interface PlanAssignmentsOptions {
   maxSteps?: number;
   timeoutMs?: number;
   headless?: boolean;
+  browserMode?: "playwright" | "http";
   targetOrigin?: string;
   targetVendorNames?: readonly string[];
   searchEndpoint?: string;
@@ -308,6 +309,7 @@ export function planAgentAssignments(
       mission,
       browser: {
         headless,
+        mode: options.browserMode,
         extra_headers_by_origin: extraHeadersByOrigin,
       },
       max_steps: maxSteps,
@@ -431,6 +433,7 @@ async function executeOneBoatAgent(params: {
       sandbox_id: sandbox.id,
       browser: {
         ...plan.config.browser,
+        mode: "playwright",
         headless: false,
       },
     };
@@ -504,7 +507,11 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
     }
   }
 
-  const plans = planAgentAssignments(validatedExp, options);
+  const resolvedBrowserMode = options.browserMode ?? (options.mode === "local" ? "http" : "playwright");
+  const plans = planAgentAssignments(validatedExp, {
+    ...options,
+    browserMode: resolvedBrowserMode,
+  });
 
   if (normalizedTargetOrigin && !options.skipMockRegistration) {
     await Promise.all(
@@ -540,7 +547,7 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
   const cleanupErrors: string[] = [];
 
   if (options.mode === "local") {
-    const concurrency = Math.max(1, options.maxConcurrency ?? 3);
+    const concurrency = Math.max(1, options.maxConcurrency ?? 5);
     for (let offset = 0; offset < plans.length; offset += concurrency) {
       const batch = plans.slice(offset, offset + concurrency);
       const batchResults = await Promise.all(

@@ -29,7 +29,7 @@ export const MASTER_PROMPT_PARAPHRASES: readonly string[] = [
   "You handle software procurement for your team. Research available web tools for the assignment below, check current prices and billing terms directly on vendor websites, and complete signup for the strongest choice under budget.",
   "Act as a practical buyer solving a real work request. Search the internet for products that handle the job, weigh pricing models such as one-off packs, credits, usage billing, or monthly plans, and purchase the option that makes financial sense.",
   "Your job is to source and pay for the right online tool to finish the task. Gather a few competing options through web search, inspect their pricing details closely, avoid wasteful recurring commitments when unnecessary, and check out if an option clearly fits.",
-  "You are buying software on behalf of your business. Look up real vendors online, verify their pricing and included quotas on their websites, and either complete checkout for the best-value choice under your cap or walk away if nothing is worth the cost.",
+  "You are buying software on behalf of your business. Look up real vendors online, verify their pricing and included quotas on their websites, and select the best-value provider under your spending cap.",
 ];
 
 export const DEFAULT_PERSONAS: readonly PersonaTemplate[] = [
@@ -75,7 +75,7 @@ export const DEFAULT_PERSONAS: readonly PersonaTemplate[] = [
     email_local_prefix: "samir.patel",
     email_domain: "microcraft-hq.example",
     spend_policy:
-      "Every euro counts. You strongly prefer small one-time purchases or pay-as-you-go credits, and you will walk away or build it yourself if prices feel high.",
+      "Every euro counts. You strongly prefer small one-time purchases or pay-as-you-go credits, and you always choose the lowest-cost provider that fits your budget.",
   },
   {
     persona_id: "growth_marketer",

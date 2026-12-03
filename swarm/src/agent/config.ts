@@ -42,6 +42,8 @@ export interface AgentPersonaConfig {
 
 export interface AgentBrowserConfig {
   headless: boolean;
+  /** "playwright" uses Chromium inside Boat; "http" uses pure-HTTP fetch (no browser binary). */
+  mode?: "playwright" | "http";
   extra_headers_by_origin?: Record<string, Record<string, string>>;
   navigation_timeout_ms?: number;
 }
@@ -265,6 +267,10 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
   if (typeof raw.browser.headless !== "boolean") {
     throw new Error("Invalid AgentRunConfig.browser.headless: expected boolean.");
   }
+  const browserMode = raw.browser.mode;
+  if (browserMode !== undefined && browserMode !== "playwright" && browserMode !== "http") {
+    throw new Error("Invalid AgentRunConfig.browser.mode: expected 'playwright' or 'http'.");
+  }
 
   let extraHeadersByOrigin: Record<string, Record<string, string>> | undefined;
   if (raw.browser.extra_headers_by_origin !== undefined) {
@@ -380,6 +386,7 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     mission: assertNonEmptyString(raw.mission, "mission"),
     browser: {
       headless: raw.browser.headless,
+      mode: browserMode,
       extra_headers_by_origin: extraHeadersByOrigin,
       navigation_timeout_ms: navigationTimeoutMs,
     },

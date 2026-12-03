@@ -317,10 +317,10 @@ describe("BoatClient and Boat experiment scheduler", () => {
                   function: {
                     name: "finish_mission",
                     arguments: JSON.stringify({
-                      decision: "gave_up",
-                      chosen_vendor: null,
-                      reason: "Nothing under cap.",
-                      vendors_seen: [],
+                      decision: "selected_vendor",
+                      chosen_vendor: "fal.ai",
+                      reason: "Lowest per-image rate under cap.",
+                      vendors_seen: ["fal.ai"],
                     }),
                   },
                 },
@@ -344,6 +344,10 @@ describe("BoatClient and Boat experiment scheduler", () => {
 
     expect(result.experiment.status).toBe("done");
     expect(result.runs).toHaveLength(2);
-    expect(result.runs.every((r) => r.sandbox_id === null && r.outcome === "gave_up")).toBe(true);
+    expect(
+      result.runs.every(
+        (r) => r.sandbox_id === null && r.outcome === "bought_competitor" && r.chosen_vendor === "fal.ai",
+      ),
+    ).toBe(true);
   });
 });

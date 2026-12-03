@@ -463,7 +463,12 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           sendJson(res, 400, { error: "mode must be 'boat' or 'local'." });
           return;
         }
-        const mode: "boat" | "local" = rawMode ?? "boat";
+        const rawSandboxInBoat = body.sandbox_in_boat;
+        if (rawSandboxInBoat !== undefined && typeof rawSandboxInBoat !== "boolean") {
+          sendJson(res, 400, { error: "sandbox_in_boat must be a boolean." });
+          return;
+        }
+        const mode: "boat" | "local" = rawMode ?? (rawSandboxInBoat === true ? "boat" : "local");
         const agentCount = typeof body.agent_count === "number" ? body.agent_count : 3;
         if (!Number.isInteger(agentCount) || agentCount < 1 || agentCount > 200) {
           sendJson(res, 400, { error: "agent_count must be an integer between 1 and 200." });

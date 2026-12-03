@@ -11,12 +11,12 @@ export interface SearchResultItem {
   snippet: string;
 }
 
-/** Neutral buyer-facing decisions (never hints that a 'target' exists). */
-export type BuyerDecisionKind = "purchased" | "selected_vendor" | "built_it_myself" | "gave_up";
+/** Neutral buyer-facing decisions (never hints that a 'target' exists; must pick a provider). */
+export type BuyerDecisionKind = "purchased" | "selected_vendor";
 
 export interface FinishMissionPayload {
   decision: BuyerDecisionKind;
-  chosen_vendor: string | null;
+  chosen_vendor: string;
   chosen_url?: string;
   reason: string;
   vendors_seen: string[];
@@ -187,27 +187,29 @@ export const AGENT_TOOL_DEFINITIONS: ChatToolDefinition[] = [
     function: {
       name: "finish_mission",
       description:
-        "Finish the purchasing task after completing checkout, selecting a vendor, deciding to build it yourself, or walking away.",
+        "Finish the purchasing task by choosing the single best real provider for your mission and spending cap.",
       parameters: {
         type: "object",
         properties: {
           decision: {
             type: "string",
-            enum: ["purchased", "selected_vendor", "built_it_myself", "gave_up"],
+            enum: ["purchased", "selected_vendor"],
             description:
-              "Use 'purchased' when checkout payment succeeded. Use 'selected_vendor' when choosing a vendor whose checkout could not be completed directly. Use 'built_it_myself' when choosing to build or self-host instead. Use 'gave_up' when no option fits.",
+              "Use 'purchased' when checkout payment succeeded. Use 'selected_vendor' when choosing the best provider whose checkout requires an external card form or manual signup.",
           },
           chosen_vendor: {
-            type: ["string", "null"],
-            description: "Name of the chosen vendor, or null if gave_up.",
+            type: "string",
+            description:
+              "Required name of the single provider you chose (must be a non-empty real vendor name).",
           },
           chosen_url: {
             type: "string",
-            description: "Website or pricing page URL of the chosen vendor, if any.",
+            description: "Website or pricing page URL of the chosen vendor.",
           },
           reason: {
             type: "string",
-            description: "Clear explanation of why you made this decision, including price and fit.",
+            description:
+              "Clear explanation of why you chose this provider over alternatives, including price and fit.",
           },
           vendors_seen: {
             type: "array",
@@ -216,7 +218,7 @@ export const AGENT_TOOL_DEFINITIONS: ChatToolDefinition[] = [
           },
           purchase_summary: {
             type: "string",
-            description: "Optional summary of plan, price paid, or checkout confirmation text.",
+            description: "Optional summary of plan, price, or checkout confirmation text.",
           },
         },
         required: ["decision", "chosen_vendor", "reason", "vendors_seen"],
@@ -395,6 +397,78 @@ async function defaultPlaywrightLoader(): Promise<PlaywrightModule | null> {
   }
 }
 
+interface HttpPageAction {
+  kind: "link" | "form";
+  method: "GET" | "POST";
+  url: string;
+  label: string;
+}
+
+export function extractHttpPageActions(html: string, baseUrl: string, maxActions = 35): HttpPageAction[] {
+  const actions: HttpPageAction[] = [];
+  const seen = new Set<string>();
+
+  const formRe = /<form([^>]*)>([\s\S]*?)<\/form>/gi;
+  let formMatch = formRe.exec(html);
+  while (formMatch !== null && actions.length < maxActions) {
+    const attrs = formMatch[1] ?? "";
+    const inner = formMatch[2] ?? "";
+    const actionAttr = /\baction\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? "";
+    const methodAttr = (/\bmethod\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? "GET").toUpperCase();
+    const method: "GET" | "POST" = methodAttr === "POST" ? "POST" : "GET";
+    if (actionAttr) {
+      try {
+        const resolved = new URL(actionAttr, baseUrl).toString();
+        if (/^https?:\/\//.test(resolved)) {
+          const btnText = stripHtmlToText(
+            /<button[^>]*>([\s\S]*?)<\/button>/i.exec(inner)?.[1] ??
+              /\bvalue\s*=\s*["']([^"']+)["']/i.exec(inner)?.[1] ??
+              "Submit form",
+          ).slice(0, 80);
+          const key = `${method}:${resolved}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            actions.push({ kind: "form", method, url: resolved, label: btnText || "Submit form" });
+          }
+        }
+      } catch {
+        // Ignore malformed form action URLs.
+      }
+    }
+    formMatch = formRe.exec(html);
+  }
+
+  const linkRe = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let linkMatch = linkRe.exec(html);
+  while (linkMatch !== null && actions.length < maxActions) {
+    const rawHref = (linkMatch[1] ?? "").trim();
+    const label = stripHtmlToText(linkMatch[2] ?? "").slice(0, 80);
+    if (
+      rawHref &&
+      !rawHref.startsWith("#") &&
+      !rawHref.startsWith("javascript:") &&
+      !rawHref.startsWith("mailto:") &&
+      !rawHref.startsWith("tel:")
+    ) {
+      try {
+        const resolved = new URL(rawHref, baseUrl).toString();
+        if (/^https?:\/\//.test(resolved)) {
+          const key = `GET:${resolved}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            actions.push({ kind: "link", method: "GET", url: resolved, label: label || resolved });
+          }
+        }
+      } catch {
+        // Ignore malformed link URLs.
+      }
+    }
+    linkMatch = linkRe.exec(html);
+  }
+
+  return actions;
+}
+
 export class BrowserAgentToolchain implements AgentToolchain {
   private readonly browserConfig: AgentBrowserConfig;
   private readonly searchEndpoint: string;
@@ -408,6 +482,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
   private lastFallbackUrl = "";
   private readonly observedHosts = new Set<string>();
   private readonly elementFrameMap = new Map<number, PlaywrightFrame>();
+  private readonly httpActionMap = new Map<number, HttpPageAction>();
 
   constructor(options: BrowserToolchainOptions) {
     this.browserConfig = options.browserConfig;
@@ -434,6 +509,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
   }
 
   private async ensurePage(): Promise<PlaywrightPage | null> {
+    if (this.browserConfig.mode === "http") return null;
     if (this.page) return this.page;
     if (this.playwrightUnavailable) return null;
 
@@ -668,9 +744,10 @@ export class BrowserAgentToolchain implements AgentToolchain {
     return lines.join("\n");
   }
 
-  private async navigateFallback(url: string): Promise<string> {
+  private async navigateFallback(url: string, method: "GET" | "POST" = "GET"): Promise<string> {
     this.recordUrlHost(url);
     this.lastFallbackUrl = url;
+    this.httpActionMap.clear();
     const headers: Record<string, string> = {
       Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
     };
@@ -687,13 +764,49 @@ export class BrowserAgentToolchain implements AgentToolchain {
       }
     }
 
-    const response = await this.fetchImpl(url, { method: "GET", headers });
+    const response = await this.fetchImpl(url, {
+      method,
+      headers,
+      redirect: method === "POST" ? "manual" : "follow",
+      signal: AbortSignal.timeout(this.browserConfig.navigation_timeout_ms ?? 20_000),
+    });
+
+    const redirectLocation = response.headers.get("location");
+    if (method === "POST" && response.status >= 300 && response.status < 400 && redirectLocation) {
+      const targetUrl = new URL(redirectLocation, url).toString();
+      this.recordUrlHost(targetUrl);
+      this.lastFallbackUrl = targetUrl;
+      return [
+        `URL: ${targetUrl}`,
+        `HTTP Status: ${response.status} (checkout redirect)`,
+        "Mode: http-reader",
+        "",
+        `Checkout session created and redirected to external payment page: ${targetUrl}`,
+        "Card entry on external payment pages is handled outside HTTP mode. You may now call finish_mission with decision='selected_vendor' if you choose this provider.",
+      ].join("\n");
+    }
+
+    const finalUrl = response.url || url;
+    this.recordUrlHost(finalUrl);
+    this.lastFallbackUrl = finalUrl;
     const rawHtml = await response.text();
+    const actions = extractHttpPageActions(rawHtml, finalUrl);
+    const elementLines: string[] = [];
+    for (let idx = 0; idx < actions.length; idx += 1) {
+      const action = actions[idx];
+      if (!action) continue;
+      this.httpActionMap.set(idx, action);
+      const tag = action.kind === "form" ? `form(${action.method})` : "link";
+      elementLines.push(`[${idx}] ${tag}: ${action.label} -> ${action.url.slice(0, 140)}`);
+    }
     const text = stripHtmlToText(rawHtml).slice(0, MAX_PAGE_TEXT_CHARS);
     return [
-      `URL: ${response.url || url}`,
+      `URL: ${finalUrl}`,
       `HTTP Status: ${response.status}`,
-      "Mode: static-html-reader (Playwright browser unavailable in this environment)",
+      "Mode: http-reader (use browser_click on links/forms or browser_navigate to inspect other URLs)",
+      "",
+      "Interactive elements:",
+      elementLines.length > 0 ? elementLines.join("\n") : "(none)",
       "",
       "Visible text:",
       text || "(empty)",
@@ -751,10 +864,14 @@ export class BrowserAgentToolchain implements AgentToolchain {
       }
       const page = await this.ensurePage();
       if (!page) {
-        const lastUrl = this.lastFallbackUrl;
-        return {
-          output: `Interactive click is unavailable in static-html-reader mode (last URL: ${lastUrl}).`,
-        };
+        const httpAction = this.httpActionMap.get(elementId);
+        if (!httpAction) {
+          const lastUrl = this.lastFallbackUrl;
+          return {
+            output: `Element [${elementId}] not found in current HTTP page (last URL: ${lastUrl}). Call browser_navigate or pick an element_id listed under Interactive elements.`,
+          };
+        }
+        return { output: await this.navigateFallback(httpAction.url, httpAction.method) };
       }
       this.latestPopupPage = null;
       const targetFrame = this.elementFrameMap.get(elementId) ?? page;
@@ -837,29 +954,26 @@ export class BrowserAgentToolchain implements AgentToolchain {
 
     if (name === "finish_mission") {
       const rawDecision = args.decision;
-      if (
-        rawDecision !== "purchased" &&
-        rawDecision !== "selected_vendor" &&
-        rawDecision !== "built_it_myself" &&
-        rawDecision !== "gave_up"
-      ) {
+      if (rawDecision !== "purchased" && rawDecision !== "selected_vendor") {
         return {
           output:
-            "finish_mission decision must be one of purchased, selected_vendor, built_it_myself, or gave_up.",
+            "finish_mission decision must be 'purchased' or 'selected_vendor'. You must choose one concrete provider.",
         };
       }
       const chosenVendor =
-        rawDecision === "gave_up"
-          ? null
-          : typeof args.chosen_vendor === "string" && args.chosen_vendor.trim()
-            ? args.chosen_vendor.trim()
-            : null;
+        typeof args.chosen_vendor === "string" && args.chosen_vendor.trim() ? args.chosen_vendor.trim() : "";
+      if (!chosenVendor) {
+        return {
+          output:
+            "finish_mission requires a non-empty 'chosen_vendor' string. Pick the single best provider from the options you researched.",
+        };
+      }
       const chosenUrl =
         typeof args.chosen_url === "string" && args.chosen_url.trim() ? args.chosen_url.trim() : undefined;
       const reason =
         typeof args.reason === "string" && args.reason.trim()
           ? args.reason.trim()
-          : "Decision completed without extra commentary.";
+          : "Selected the strongest available provider for this mission and budget.";
       const vendorsSeen = Array.isArray(args.vendors_seen)
         ? args.vendors_seen
             .filter((item): item is string => typeof item === "string" && item.trim().length > 0)

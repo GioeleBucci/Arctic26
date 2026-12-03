@@ -208,18 +208,28 @@ export function renderWorkbenchHtml(): string {
 
       <section class="card">
         <h2>2. Configure &amp; Run Buyer Agents</h2>
-        <div class="grid-3">
-          <label>
-            Mode
-            <select id="modeInput">
-              <option value="boat">boat (isolated Boat VM)</option>
-              <option value="local">local (this machine)</option>
-            </select>
+        <div class="row" style="margin-bottom: 12px">
+          <label class="inline-check" style="margin-top: 0; font-size: 13px; color: var(--text)">
+            <input id="sandboxInBoatInput" type="checkbox" />
+            Sandbox within Boat VM (slower boot, full Chromium + verified Creem card checkout)
           </label>
+        </div>
+        <div class="grid-3">
           <label>
             Agents
             <input id="agentCountInput" type="number" min="1" max="50" value="1" />
           </label>
+          <label>
+            Max Steps
+            <input id="maxStepsInput" type="number" min="1" max="30" value="15" />
+          </label>
+          <label>
+            Seed
+            <input id="seedInput" type="number" value="42" />
+          </label>
+        </div>
+
+        <div id="boatOptionsRow" class="grid-3" style="margin-top: 12px; display: none">
           <label>
             VM Size (Boat)
             <select id="vmTypeInput">
@@ -233,13 +243,9 @@ export function renderWorkbenchHtml(): string {
             Boat Snapshot
             <input id="runSnapshotInput" placeholder="BOAT_SNAPSHOT from .env" />
           </label>
-          <label>
-            Max Steps
-            <input id="maxStepsInput" type="number" min="1" max="30" value="15" />
-          </label>
-          <label>
-            Seed
-            <input id="seedInput" type="number" value="42" />
+          <label class="inline-check">
+            <input id="allowBaseImageInput" type="checkbox" />
+            Allow base Boat image (skip snapshot check)
           </label>
         </div>
 
@@ -281,10 +287,6 @@ export function renderWorkbenchHtml(): string {
           </label>
           <div class="row" style="margin-top: 8px">
             <input id="customModelInput" placeholder="Optional extra Verda model ID (comma-separated)" style="flex: 1; min-width: 240px" />
-            <label class="inline-check" style="margin-top: 0">
-              <input id="allowBaseImageInput" type="checkbox" />
-              Allow base Boat image (skip snapshot check)
-            </label>
           </div>
         </div>
 
@@ -594,7 +596,7 @@ export function renderWorkbenchHtml(): string {
           '<div><strong class="mono">' + esc(run.id) + '</strong> <span class="muted mono">(' + esc(run.agent.model) + ")</span></div>" +
           '<div class="row">' +
           '<span class="pill ' + outcomeClass(run.outcome) + '">' + esc(run.outcome || "pending") + "</span>" +
-          (run.sandbox_id ? '<span class="pill mono">VM: ' + esc(run.sandbox_id) + "</span>" : '<span class="pill">local</span>') +
+          (run.sandbox_id ? '<span class="pill mono">VM: ' + esc(run.sandbox_id) + "</span>" : '<span class="pill">HTTP (no VM)</span>') +
           (run.mentions_test ? '<span class="pill err">mentions_test=true</span>' : '<span class="pill ok">mentions_test=false</span>') +
           "</div>" +
           "</div>" +
@@ -661,9 +663,11 @@ export function renderWorkbenchHtml(): string {
           .filter(Boolean);
         const models = [...new Set([...checkedModels, ...customModels])];
 
+        const sandboxInBoat = el("sandboxInBoatInput").checked;
         const payload = {
-          name: "Workbench test (" + el("modeInput").value + ")",
-          mode: el("modeInput").value,
+          name: "Workbench test (" + (sandboxInBoat ? "boat" : "http") + ")",
+          sandbox_in_boat: sandboxInBoat,
+          mode: sandboxInBoat ? "boat" : "local",
           agent_count: Number(el("agentCountInput").value || 1),
           vm_type: el("vmTypeInput").value,
           max_steps: Number(el("maxStepsInput").value || 15),
@@ -674,8 +678,10 @@ export function renderWorkbenchHtml(): string {
           sync: false,
         };
         if (models.length > 0) payload.models = models;
-        const snap = el("runSnapshotInput").value.trim();
-        if (snap) payload.boat_snapshot = snap;
+        if (sandboxInBoat) {
+          const snap = el("runSnapshotInput").value.trim();
+          if (snap) payload.boat_snapshot = snap;
+        }
         const personaId = el("personaInput").value;
         if (personaId) payload.persona_id = personaId;
         const budgetRaw = el("budgetInput").value.trim();
@@ -708,11 +714,18 @@ export function renderWorkbenchHtml(): string {
         }
       }
 
+      function syncBoatOptionsVisibility() {
+        const showBoat = el("sandboxInBoatInput").checked;
+        el("boatOptionsRow").style.display = showBoat ? "grid" : "none";
+      }
+
+      el("sandboxInBoatInput").addEventListener("change", syncBoatOptionsVisibility);
       el("btnPreflight").addEventListener("click", runPreflight);
       el("btnBuildSnapshot").addEventListener("click", buildSnapshot);
       el("btnRun").addEventListener("click", startRun);
       el("btnRefreshHistory").addEventListener("click", () => refreshHistory());
       el("historySelect").addEventListener("change", (e) => loadExperiment(e.target.value));
+      syncBoatOptionsVisibility();
       el("runsContainer").addEventListener(
         "toggle",
         (e) => {

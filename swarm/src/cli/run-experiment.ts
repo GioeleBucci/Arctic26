@@ -42,7 +42,7 @@ function parseModelsFlag(raw: string | undefined): readonly VerdaModelSpec[] | u
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const modeArg = getFlag(args, "--mode") ?? "boat";
+  const modeArg = getFlag(args, "--mode") ?? (args.includes("--boat") ? "boat" : "local");
   if (modeArg !== "boat" && modeArg !== "local") {
     console.error(`Invalid --mode '${modeArg}'. Expected boat or local.`);
     process.exitCode = 1;

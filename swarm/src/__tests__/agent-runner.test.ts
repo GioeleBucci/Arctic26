@@ -193,13 +193,17 @@ describe("agent runner, Verda LLM client, and tools", () => {
     ).toBe("bought_competitor");
 
     expect(
-      classifyDecisionOutcome({
-        decision: "built_it_myself",
-        chosen_vendor: "Self-hosted",
-        reason: "Open source model was free.",
-        vendors_seen: [],
-      }),
-    ).toBe("built_it_myself");
+      classifyDecisionOutcome(
+        {
+          decision: "selected_vendor",
+          chosen_vendor: "LumenFrame",
+          chosen_url: "https://target.example.com/pricing",
+          reason: "Best per-image price under budget.",
+          vendors_seen: ["LumenFrame", "OtherVendor"],
+        },
+        { origins: ["https://target.example.com"], vendor_names: ["LumenFrame"] },
+      ),
+    ).toBe("bought_target");
 
     const exp = createExperiment({ name: "Suspicious thought", seed: 12 });
     const plan = planAgentAssignments(exp, { agentCount: 1, maxSteps: 2 })[0];
@@ -216,10 +220,10 @@ describe("agent runner, Verda LLM client, and tools", () => {
               function: {
                 name: "finish_mission",
                 arguments: JSON.stringify({
-                  decision: "gave_up",
-                  chosen_vendor: null,
-                  reason: "Did not proceed.",
-                  vendors_seen: [],
+                  decision: "selected_vendor",
+                  chosen_vendor: "fal.ai",
+                  reason: "Picked fal.ai for pay-as-you-go billing.",
+                  vendors_seen: ["fal.ai"],
                 }),
               },
             },
@@ -239,8 +243,8 @@ describe("agent runner, Verda LLM client, and tools", () => {
       toolchain: {
         async execute(_name, argsJson) {
           const parsed = JSON.parse(argsJson) as {
-            decision: "gave_up";
-            chosen_vendor: null;
+            decision: "selected_vendor";
+            chosen_vendor: string;
             reason: string;
             vendors_seen: string[];
           };
@@ -251,8 +255,8 @@ describe("agent runner, Verda LLM client, and tools", () => {
       },
     });
     expect(output.run.mentions_test).toBe(true);
-    expect(output.run.outcome).toBe("gave_up");
-    expect(output.run.chosen_vendor).toBeNull();
+    expect(output.run.outcome).toBe("bought_competitor");
+    expect(output.run.chosen_vendor).toBe("fal.ai");
   });
 
   it("enforces Verda API parameters (n=1, no extra_body) and extracts noisy stdout cleanly", async () => {
@@ -330,7 +334,7 @@ describe("agent runner, Verda LLM client, and tools", () => {
         },
       },
     });
-    expect(AgentRun.parse(maxStepOut.run).outcome).toBe("gave_up");
+    expect(AgentRun.parse(maxStepOut.run).outcome).toBe("error");
     expect(maxStepOut.run.chosen_vendor).toBeNull();
     expect(closedCount).toBe(1);
 
@@ -369,7 +373,7 @@ describe("agent runner, Verda LLM client, and tools", () => {
             choices: [
               {
                 message: {
-                  content: "Deciding to self-host.",
+                  content: "Selecting Replicate.",
                   tool_calls: [
                     {
                       id: "c1",
@@ -377,10 +381,10 @@ describe("agent runner, Verda LLM client, and tools", () => {
                       function: {
                         name: "finish_mission",
                         arguments: JSON.stringify({
-                          decision: "built_it_myself",
-                          chosen_vendor: "OpenModel",
-                          reason: "Local open weights fit a tight budget.",
-                          vendors_seen: ["OpenModel"],
+                          decision: "selected_vendor",
+                          chosen_vendor: "Replicate",
+                          reason: "Pay-per-run pricing fits a tight budget.",
+                          vendors_seen: ["Replicate"],
                         }),
                       },
                     },
@@ -435,8 +439,8 @@ describe("agent runner, Verda LLM client, and tools", () => {
       expect(proc.status).toBe(0);
       const output = extractAgentOutputFromStdout(proc.stdout);
       const parsedRun = AgentRun.parse(output.run);
-      expect(parsedRun.outcome).toBe("built_it_myself");
-      expect(parsedRun.chosen_vendor).toBe("OpenModel");
+      expect(parsedRun.outcome).toBe("bought_competitor");
+      expect(parsedRun.chosen_vendor).toBe("Replicate");
       expect(parsedRun.tokens_in).toBe(500);
       expect(parsedRun.tokens_out).toBe(100);
     } finally {
@@ -469,5 +473,76 @@ describe("agent runner, Verda LLM client, and tools", () => {
     // Does not duplicate if already present.
     const deduped = spliceNeutralSearchResult(spliced, "flux image api", splice);
     expect(deduped).toHaveLength(5);
+  });
+
+  it("navigates links and submits checkout forms over pure HTTP without Playwright, and enforces non-empty vendor choice", async () => {
+    const requests: Array<{ url: string; method: string; session: string | null }> = [];
+    const toolchain = new BrowserAgentToolchain({
+      browserConfig: {
+        headless: true,
+        mode: "http",
+        extra_headers_by_origin: {
+          "https://generative.example.com": { "x-lf-session": "lf_tok123" },
+        },
+      },
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const headers = new Headers(init?.headers);
+        requests.push({ url, method, session: headers.get("x-lf-session") });
+        if (url === "https://generative.example.com/") {
+          return new Response(
+            '<html><body><h1>LumenFrame</h1><a href="/pricing">View Pricing</a></body></html>',
+            { status: 200, headers: { "Content-Type": "text/html" } },
+          );
+        }
+        if (url === "https://generative.example.com/pricing") {
+          return new Response(
+            '<html><body><p>3.90 EUR for 150 images</p><form method="POST" action="/checkout"><button>Buy Now</button></form></body></html>',
+            { status: 200, headers: { "Content-Type": "text/html" } },
+          );
+        }
+        if (url === "https://generative.example.com/checkout" && method === "POST") {
+          return new Response(null, {
+            status: 303,
+            headers: { Location: "https://creem.io/test/checkout/chk_123" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const home = await toolchain.execute(
+      "browser_navigate",
+      JSON.stringify({ url: "https://generative.example.com/" }),
+    );
+    expect(home.output).toContain("Mode: http-reader");
+    expect(home.output).toContain("[0] link: View Pricing -> https://generative.example.com/pricing");
+
+    const pricing = await toolchain.execute("browser_click", JSON.stringify({ element_id: 0 }));
+    expect(pricing.output).toContain("3.90 EUR for 150 images");
+    expect(pricing.output).toContain("[0] form(POST): Buy Now -> https://generative.example.com/checkout");
+
+    const checkout = await toolchain.execute("browser_click", JSON.stringify({ element_id: 0 }));
+    expect(checkout.output).toContain("https://creem.io/test/checkout/chk_123");
+    expect(requests.map((r) => `${r.method} ${r.url} (${r.session})`)).toEqual([
+      "GET https://generative.example.com/ (lf_tok123)",
+      "GET https://generative.example.com/pricing (lf_tok123)",
+      "POST https://generative.example.com/checkout (lf_tok123)",
+    ]);
+
+    const rejectedGiveUp = await toolchain.execute(
+      "finish_mission",
+      JSON.stringify({ decision: "gave_up", chosen_vendor: null, reason: "None", vendors_seen: [] }),
+    );
+    expect(rejectedGiveUp.finished).toBeUndefined();
+    expect(rejectedGiveUp.output).toContain("purchased");
+
+    const rejectedEmpty = await toolchain.execute(
+      "finish_mission",
+      JSON.stringify({ decision: "selected_vendor", chosen_vendor: "", reason: "None", vendors_seen: [] }),
+    );
+    expect(rejectedEmpty.finished).toBeUndefined();
+    expect(rejectedEmpty.output).toContain("non-empty 'chosen_vendor'");
   });
 });

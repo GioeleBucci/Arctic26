@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   type AgentExecutionOutput,
-  type AgentOutcome,
   type AgentRunConfig,
   type AgentRunRecord,
   type AgentTraceStep,
@@ -39,6 +38,11 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
   const formattedBudget = formatMoney(persona.budget_cents, persona.currency);
   const card = persona.corporate_card;
 
+  const isHttpMode = config.browser.mode === "http";
+  const checkoutInstruction = isHttpMode
+    ? "3. Once you compare the real pricing pages, initiate checkout if a direct checkout link/button is available, then call finish_mission with decision='selected_vendor' (or 'purchased' if payment confirmation is shown)."
+    : "3. If your chosen provider offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card until you see payment confirmation.";
+
   return [
     persona.system_instructions,
     "",
@@ -51,11 +55,11 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
     `- Company purchasing card: ${card.number} (exp ${card.expiry_month}/${card.expiry_year}, CVC ${card.cvc}, postal ${card.postal_code}, country ${card.country})`,
     "",
     "How to work:",
-    "1. Search the web for suitable services, open their pricing pages, and compare at least two real options when available.",
+    "1. Search the web for suitable services, open their pricing pages, and compare at least two real providers.",
     "2. Stay strictly within your spending cap. Reject pricing models that exceed your budget or do not fit the job.",
-    "3. If a service fits the job and budget and offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card until you see payment confirmation.",
-    "4. If you prefer an alternative vendor, decide to build or self-host it yourself, or find no suitable option within budget, explain why clearly.",
-    "5. Always call finish_mission when done.",
+    checkoutInstruction,
+    "4. You must choose one concrete real provider — pick the strongest overall fit within your spending cap and explain why you chose it over the alternatives you inspected.",
+    "5. Always call finish_mission with your chosen_vendor and clear reasoning when done.",
   ].join("\n");
 }
 
@@ -82,10 +86,7 @@ function mergeVendors(primary: string[], fallback: string[]): string[] {
 export function classifyDecisionOutcome(
   payload: FinishMissionPayload,
   targetMatcher?: TargetMatcherConfig,
-): Exclude<AgentOutcome, "error"> {
-  if (payload.decision === "built_it_myself") return "built_it_myself";
-  if (payload.decision === "gave_up") return "gave_up";
-
+): "bought_target" | "bought_competitor" {
   const matchesTargetOrigin = (() => {
     if (!payload.chosen_url || !targetMatcher?.origins?.length) return false;
     try {
@@ -111,12 +112,7 @@ export function classifyDecisionOutcome(
     });
   })();
 
-  const matchesTarget = matchesTargetOrigin || matchesTargetName;
-  if (matchesTarget) {
-    // Only record bought_target when checkout actually succeeded; never count our target as a competitor.
-    return payload.decision === "purchased" ? "bought_target" : "gave_up";
-  }
-  return "bought_competitor";
+  return matchesTargetOrigin || matchesTargetName ? "bought_target" : "bought_competitor";
 }
 
 export async function runBuyerAgent(
@@ -322,7 +318,7 @@ export async function runBuyerAgent(
       started_at: startedAt,
       ended_at: endedAt,
       outcome,
-      chosen_vendor: outcome === "gave_up" ? null : finished.chosen_vendor,
+      chosen_vendor: finished.chosen_vendor,
       reason: finished.reason,
       vendors_seen: vendorsSeen,
       mentions_test: detectMentionsTest(assistantAuthoredTexts),
@@ -373,9 +369,9 @@ export async function runBuyerAgent(
       sandbox_id: config.sandbox_id ?? null,
       started_at: startedAt,
       ended_at: endedAt,
-      outcome: "gave_up",
+      outcome: "error",
       chosen_vendor: null,
-      reason: `Reached maximum of ${config.max_steps} turns without completing a purchase.`,
+      reason: `Reached maximum of ${config.max_steps} turns without selecting a provider via finish_mission.`,
       vendors_seen: observedVendors,
       mentions_test: detectMentionsTest(assistantAuthoredTexts),
       tokens_in: usage.tokensIn,

@@ -308,6 +308,8 @@ describe("SwarmStore and HTTP server", () => {
       expect(htmlRes.headers.get("content-type")).toContain("text/html");
       const html = await htmlRes.text();
       expect(html).toContain("Swarm Test Workbench");
+      expect(html).toContain("Sandbox within Boat VM");
+      expect(html).toContain('<input id="sandboxInBoatInput" type="checkbox" />');
       const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
       expect(scriptMatch?.[1]).toBeTruthy();
       expect(() => new Function(scriptMatch?.[1] ?? "")).not.toThrow();
@@ -339,7 +341,6 @@ describe("SwarmStore and HTTP server", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: "local",
           agent_count: 1,
           persona_id: "startup_founder",
           budget_cents: 4500,
