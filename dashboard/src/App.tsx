@@ -50,8 +50,7 @@ const START_MOCK_OFFER: OfferPosition = {
   billingMode: "credits",
 };
 
-const BASE_AGENT_COUNTS = [50, 100, 300] as const;
-const AGENT_SCALES = [1, 10, 100] as const;
+const AGENT_COUNTS = [1, 25, 50] as const;
 const MAX_BOAT_AGENTS = 50;
 
 function formatAgentCount(n: number): string {
@@ -73,9 +72,7 @@ function nowClock(): string {
 export function App() {
   const [started, setStarted] = useState<boolean>(false);
   const [dataMode, setDataMode] = useState<DataMode>("market");
-  const [baseAgentCount, setBaseAgentCount] = useState<number>(100);
-  const [agentScale, setAgentScale] = useState<(typeof AGENT_SCALES)[number]>(10);
-  const agentTarget = baseAgentCount * agentScale;
+  const [agentTarget, setAgentTarget] = useState<number>(25);
 
   const swarm = useSwarmRunner();
 
@@ -317,7 +314,7 @@ export function App() {
   }
 
   function computeBoatBatchSize(): number {
-    return Math.min(MAX_BOAT_AGENTS, Math.max(10, Math.round(agentTarget / 20)));
+    return Math.min(MAX_BOAT_AGENTS, Math.max(1, agentTarget));
   }
 
   function startSwarmRun(customStart?: OfferPosition, launchBoat = false) {
@@ -529,30 +526,14 @@ export function App() {
 
           <div className="hero-controls">
             <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
-              {BASE_AGENT_COUNTS.map((n) => {
-                const scaled = n * agentScale;
-                return (
-                  <button
-                    key={n}
-                    type="button"
-                    className={baseAgentCount === n ? "hero-chip active" : "hero-chip"}
-                    onClick={() => setBaseAgentCount(n)}
-                  >
-                    {formatAgentCount(scaled)} agents
-                  </button>
-                );
-              })}
-            </fieldset>
-
-            <fieldset className="hero-agent-pick mono" aria-label="Swarm scale multiplier">
-              {AGENT_SCALES.map((s) => (
+              {AGENT_COUNTS.map((n) => (
                 <button
-                  key={s}
+                  key={n}
                   type="button"
-                  className={agentScale === s ? "hero-chip active" : "hero-chip"}
-                  onClick={() => setAgentScale(s)}
+                  className={agentTarget === n ? "hero-chip active" : "hero-chip"}
+                  onClick={() => setAgentTarget(n)}
                 >
-                  ×{s}
+                  {n} {n === 1 ? "agent" : "agents"}
                 </button>
               ))}
             </fieldset>
