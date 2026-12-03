@@ -63,181 +63,71 @@ function describePlan(variant: Variant): {
     case "credits":
       return {
         planName: "API Credit Pack",
-        tagline: "Prepaid credits that never expire — zero monthly lock-in.",
+        tagline: "Prepaid image balance that does not expire. Pay once, use whenever you ship.",
         cadence: `one-time · ${variant.unit}`,
         unitBadge: unitRate,
-        headlineDetail: `${includedText} ready right after checkout`,
+        headlineDetail: `${includedText} available immediately after checkout`,
         bullets: [
-          `${includedText} at ${unitRate}`,
-          "Credits never expire — spend across any project or workflow",
-          "No recurring subscription, seat fees, or hidden overages",
-          "Instant Bearer API key delivered automatically via Creem",
-          "Full commercial ownership with crisp 1536×1024 output",
+          `${includedText} (${unitRate})`,
+          "Credits never expire across projects or environments",
+          "No monthly subscription, seat fees, or automatic renewal",
+          "Bearer API key issued immediately after Creem payment",
+          "Full commercial usage rights with no watermarks",
         ],
       };
     case "subscription":
       return {
         planName: variant.billing_period === "year" ? "Pro Annual API" : "Pro Monthly API",
-        tagline: "Lowest per-image rate for continuous production and high-volume pipelines.",
+        tagline: "Predictable monthly allocation at our lowest per-image rate.",
         cadence: variant.billing_period === "year" ? "per year" : "per month",
         unitBadge: unitRate,
-        headlineDetail: `${includedText} refreshed every ${variant.billing_period ?? "month"}`,
+        headlineDetail: `${includedText} renewed every ${variant.billing_period ?? "month"}`,
         bullets: [
           `${includedText} every ${variant.billing_period ?? "month"} (${unitRate})`,
-          "Priority GPU queue with 1.2s median generation latency",
-          "Cancel or pause anytime in one click from your billing portal",
-          "Instant Bearer API key delivered automatically via Creem",
-          "Full commercial ownership with crisp 1536×1024 output",
+          "Priority inference queue with 1.2s median latency",
+          "Cancel anytime from your Creem billing portal",
+          "Bearer API key issued immediately after Creem payment",
+          "Full commercial usage rights with no watermarks",
         ],
       };
     case "one_time":
       return {
         planName: "Starter Launch Pack",
-        tagline: "Compact one-off bundle built for a landing page, campaign, or product drop.",
+        tagline: "A single compact bundle for one landing page, catalog update, or campaign.",
         cadence: `one-time · ${variant.unit}`,
         unitBadge: unitRate,
-        headlineDetail: `${includedText} in a single friction-free purchase`,
+        headlineDetail: `${includedText} in a single purchase`,
         bullets: [
-          `${includedText} at ${unitRate}`,
-          "Zero recurring charges or monthly commitment",
-          "Enough assets for multiple hero banners, icons, and social cards",
-          "Instant Bearer API key delivered automatically via Creem",
-          "Full commercial ownership with crisp 1536×1024 output",
+          `${includedText} (${unitRate})`,
+          "Zero recurring charges or subscription lock-in",
+          "Covers hero banners, product shots, and social assets",
+          "Bearer API key issued immediately after Creem payment",
+          "Full commercial usage rights with no watermarks",
         ],
       };
     case "usage":
       return {
         planName: "Pay-As-You-Go Meter",
-        tagline: "Pure usage-based billing — pay strictly for the images your pipeline renders.",
+        tagline: "Metered API billing — pay strictly for the assets your pipeline renders.",
         cadence: `metered · ${variant.unit}`,
         unitBadge: unitRate,
-        headlineDetail: `${includedText} tracked transparently per API call`,
+        headlineDetail: `${includedText} tracked per generation call`,
         bullets: [
-          `Transparent metered rate (${unitRate})`,
-          "Real-time remaining balance via GET /v1/account",
-          "No recurring monthly commitment or unused seat charges",
-          "Instant Bearer API key delivered automatically via Creem",
-          "Full commercial ownership with crisp 1536×1024 output",
+          `Straightforward metered rate (${unitRate})`,
+          "Live remaining balance exposed at GET /v1/account",
+          "No recurring commitment or unused monthly allowance",
+          "Bearer API key issued immediately after Creem payment",
+          "Full commercial usage rights with no watermarks",
         ],
       };
   }
-}
-
-function renderArtworkAlpine(): string {
-  return `<svg viewBox="0 0 640 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Alpine sunrise editorial hero banner">
-  <defs>
-    <linearGradient id="skyA" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="48%" stop-color="#1e293b"/>
-      <stop offset="82%" stop-color="#c2410c"/>
-      <stop offset="100%" stop-color="#fbbf24"/>
-    </linearGradient>
-    <radialGradient id="sunA" cx="76%" cy="56%" r="36%">
-      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.95"/>
-      <stop offset="45%" stop-color="#fb923c" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#fb923c" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="mt1" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#334155"/>
-      <stop offset="100%" stop-color="#0f172a"/>
-    </linearGradient>
-    <linearGradient id="mt2" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#1e293b"/>
-      <stop offset="100%" stop-color="#020617"/>
-    </linearGradient>
-  </defs>
-  <rect width="640" height="400" fill="url(#skyA)"/>
-  <rect width="640" height="400" fill="url(#sunA)"/>
-  <circle cx="486" cy="218" r="34" fill="#fef9c3" opacity="0.92"/>
-  <path d="M0 285 L125 170 L238 242 L370 135 L505 235 L640 165 L640 400 L0 400 Z" fill="url(#mt1)" opacity="0.88"/>
-  <path d="M370 135 L418 198 L368 188 L330 212 Z" fill="#fde68a" opacity="0.28"/>
-  <path d="M0 325 L165 215 L292 288 L435 195 L575 292 L640 250 L640 400 L0 400 Z" fill="url(#mt2)"/>
-  <path d="M0 358 Q190 326 350 356 T640 340 L640 400 L0 400 Z" fill="#030712"/>
-</svg>`;
-}
-
-function renderArtworkProduct(): string {
-  return `<svg viewBox="0 0 480 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Minimalist ceramic product photography">
-  <defs>
-    <linearGradient id="bgP" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1f1a17"/>
-      <stop offset="100%" stop-color="#3b2f26"/>
-    </linearGradient>
-    <radialGradient id="spotP" cx="50%" cy="38%" r="55%">
-      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#fde68a" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="bottleP" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#e7e5e4"/>
-      <stop offset="45%" stop-color="#fafaf9"/>
-      <stop offset="100%" stop-color="#a8a29e"/>
-    </linearGradient>
-  </defs>
-  <rect width="480" height="320" fill="url(#bgP)"/>
-  <rect width="480" height="320" fill="url(#spotP)"/>
-  <ellipse cx="240" cy="256" rx="130" ry="22" fill="#0c0a09" opacity="0.55"/>
-  <rect x="192" y="108" width="96" height="142" rx="22" fill="url(#bottleP)"/>
-  <rect x="218" y="76" width="44" height="36" rx="8" fill="#1c1917"/>
-  <rect x="206" y="148" width="68" height="58" rx="6" fill="#1c1917"/>
-  <line x1="218" y1="168" x2="262" y2="168" stroke="#f59e0b" stroke-width="3" stroke-linecap="round"/>
-  <line x1="218" y1="184" x2="250" y2="184" stroke="#a8a29e" stroke-width="2" stroke-linecap="round"/>
-</svg>`;
-}
-
-function renderArtworkArchitecture(): string {
-  return `<svg viewBox="0 0 480 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nordic brutalist architecture at blue hour">
-  <defs>
-    <linearGradient id="bgAr" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#09152b"/>
-      <stop offset="65%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
-    </linearGradient>
-    <linearGradient id="wallAr" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#e2e8f0"/>
-      <stop offset="100%" stop-color="#94a3b8"/>
-    </linearGradient>
-  </defs>
-  <rect width="480" height="320" fill="url(#bgAr)"/>
-  <polygon points="75,320 75,118 245,62 245,320" fill="url(#wallAr)"/>
-  <polygon points="245,62 405,112 405,320 245,320" fill="#1e293b"/>
-  <rect x="112" y="138" width="42" height="72" fill="#0f172a"/>
-  <rect x="172" y="118" width="42" height="92" fill="#0f172a"/>
-  <rect x="275" y="144" width="96" height="54" fill="#fbbf24" opacity="0.88"/>
-  <rect x="275" y="218" width="96" height="54" fill="#38bdf8" opacity="0.35"/>
-</svg>`;
-}
-
-function renderArtworkAbstract(): string {
-  return `<svg viewBox="0 0 480 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Iridescent SaaS abstract 3D glass ribbons">
-  <defs>
-    <linearGradient id="bgAb" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#09071a"/>
-      <stop offset="55%" stop-color="#1e1b4b"/>
-      <stop offset="100%" stop-color="#0f172a"/>
-    </linearGradient>
-    <linearGradient id="rib1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="50%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#f472b6"/>
-    </linearGradient>
-    <linearGradient id="rib2" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#34d399"/>
-      <stop offset="100%" stop-color="#6366f1"/>
-    </linearGradient>
-  </defs>
-  <rect width="480" height="320" fill="url(#bgAb)"/>
-  <circle cx="155" cy="145" r="95" fill="url(#rib1)" opacity="0.35"/>
-  <circle cx="330" cy="180" r="88" fill="url(#rib2)" opacity="0.32"/>
-  <path d="M40 230 C130 60, 260 270, 440 86" fill="none" stroke="url(#rib1)" stroke-width="34" stroke-linecap="round" opacity="0.88"/>
-  <path d="M60 110 C190 250, 310 55, 435 220" fill="none" stroke="url(#rib2)" stroke-width="22" stroke-linecap="round" opacity="0.72"/>
-</svg>`;
 }
 
 function layout(brandName: string, title: string, activeNav: string, ctaLabel: string, body: string): string {
   const safeBrand = escapeHtml(brandName);
   const safeTitle = escapeHtml(title);
   const navItem = (href: string, label: string, key: string) =>
-    `<a href="${href}" class="nav-link${activeNav === key ? " active" : ""}">${label}</a>`;
+    `<a href="${href}" class="nav-link${activeNav === key ? " is-active" : ""}">${label}</a>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -245,387 +135,551 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${safeTitle} — ${safeBrand}</title>
-  <meta name="description" content="${safeBrand} is a fast, transparent AI image generation API for developers, design teams, and autonomous agents." />
+  <meta name="description" content="${safeBrand} is a fast, plainly priced REST API for generating production images and brand assets." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
   <style>
+    /* 1. Primitive Tokens (8pt spacing scale, closed type scale, warm paper palette) */
     :root {
-      --bg: #06080f;
-      --bg-elev: #0c101b;
-      --bg-card: #101626;
-      --bg-code: #080b13;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --soft: #cbd5e1;
-      --accent: #38bdf8;
-      --accent-2: #818cf8;
-      --warm: #f59e0b;
-      --ok: #34d399;
-      --radius: 16px;
+      --stone-50: #faf9f5;
+      --stone-100: #f2f0e9;
+      --stone-200: #e4e0d5;
+      --stone-300: #d1cbbd;
+      --ink-950: #141413;
+      --ink-700: #3d3c38;
+      --ink-500: #6b6860;
+      --accent-600: #b84223;
+      --accent-700: #993419;
+      --green-700: #1f6b47;
+      --green-50: #edf6f1;
+      --white: #ffffff;
+
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-6: 24px;
+      --space-8: 32px;
+      --space-12: 48px;
+      --space-16: 64px;
+      --space-24: 96px;
+
+      --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
+      --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      --text-xs: 0.75rem;
+      --text-sm: 0.875rem;
+      --text-base: 1rem;
+      --text-lg: 1.125rem;
+      --text-2xl: 1.75rem;
+      --text-4xl: 3rem;
+      --text-5xl: 4rem;
+
+      --radius-sm: 2px;
+      --radius-md: 4px;
+
+      /* 2. Semantic Tokens */
+      --bg-page: var(--stone-50);
+      --bg-surface: var(--white);
+      --bg-subtle: var(--stone-100);
+      --bg-code: var(--ink-950);
+      --text-primary: var(--ink-950);
+      --text-secondary: var(--ink-700);
+      --text-muted: var(--ink-500);
+      --border-subtle: var(--stone-200);
+      --border-strong: var(--ink-950);
+      --action-primary: var(--ink-950);
+      --action-primary-text: var(--stone-50);
+      --action-accent: var(--accent-600);
     }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
     body {
       margin: 0;
-      font-family: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
-      background:
-        radial-gradient(900px 460px at 14% -8%, rgba(56, 189, 248, 0.16), transparent 65%),
-        radial-gradient(760px 440px at 88% -6%, rgba(129, 140, 248, 0.18), transparent 62%),
-        var(--bg);
-      color: var(--text);
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: var(--text-base);
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
     }
+
     a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-    header {
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 var(--space-6);
+    }
+
+    /* Header */
+    .site-header {
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-page);
       position: sticky;
       top: 0;
-      z-index: 20;
-      border-bottom: 1px solid var(--border);
-      background: rgba(6, 8, 15, 0.8);
-      backdrop-filter: blur(14px);
+      z-index: 10;
     }
-    .nav {
+
+    .nav-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 70px;
-      gap: 16px;
+      height: var(--space-16);
+      gap: var(--space-6);
     }
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 800;
-      font-size: 1.08rem;
-      letter-spacing: -0.03em;
-    }
-    .brand-mark {
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
-    }
-    .nav-links { display: flex; gap: 24px; align-items: center; }
-    .nav-link { color: var(--muted); font-size: 0.93rem; font-weight: 500; transition: color 0.15s; }
-    .nav-link:hover, .nav-link.active { color: var(--text); }
-    .nav-cta {
-      padding: 9px 16px;
-      border-radius: 999px;
-      background: var(--text);
-      color: #06080f;
-      font-size: 0.88rem;
-      font-weight: 700;
-      white-space: nowrap;
-      transition: transform 0.15s, opacity 0.15s;
-    }
-    .nav-cta:hover { opacity: 0.92; transform: translateY(-1px); }
 
-    main { padding: 56px 0 96px; }
-    .eyebrow {
+    .wordmark {
       display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 13px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      color: #bae6fd;
-      font-size: 0.82rem;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-      margin-bottom: 20px;
-    }
-    .eyebrow-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--ok);
-      box-shadow: 0 0 10px var(--ok);
-    }
-    h1 {
-      font-size: clamp(2.25rem, 4.4vw, 3.55rem);
-      line-height: 1.07;
-      letter-spacing: -0.035em;
-      font-weight: 800;
-      margin: 0 0 20px;
-    }
-    .gradient-text {
-      background: linear-gradient(95deg, #f8fafc 15%, #7dd3fc 55%, #a5b4fc 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-    h2 {
-      font-size: clamp(1.5rem, 2.5vw, 2.05rem);
-      letter-spacing: -0.03em;
+      align-items: baseline;
+      gap: var(--space-2);
+      font-family: var(--font-sans);
       font-weight: 700;
-      margin: 0 0 12px;
+      font-size: var(--text-lg);
+      letter-spacing: -0.025em;
     }
-    h3 { font-size: 1.08rem; font-weight: 700; margin: 0 0 8px; letter-spacing: -0.015em; }
-    .lead { font-size: 1.12rem; color: var(--muted); margin: 0 0 28px; max-width: 56ch; }
-    .muted { color: var(--muted); }
-    .soft { color: var(--soft); }
-    .section { margin-top: 84px; }
-    .section-head { margin-bottom: 28px; max-width: 660px; }
 
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 1.08fr 0.92fr;
-      gap: 40px;
-      align-items: center;
+    .wordmark-tag {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-weight: 400;
+      color: var(--text-muted);
     }
-    .actions { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: var(--space-6);
+    }
+
+    .nav-link {
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--text-muted);
+      padding: var(--space-1) 0;
+      border-bottom: 1px solid transparent;
+    }
+
+    .nav-link:hover,
+    .nav-link.is-active {
+      color: var(--text-primary);
+      border-bottom-color: var(--text-primary);
+    }
+
+    /* Buttons (strictly flat, architectural radius, zero shadows) */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      padding: 13px 22px;
-      border-radius: 12px;
-      font-weight: 700;
-      font-size: 0.96rem;
-      border: 1px solid var(--border-strong);
-      background: rgba(255, 255, 255, 0.03);
-      color: var(--text);
-      cursor: pointer;
-      transition: transform 0.15s, border-color 0.15s, background 0.15s;
-    }
-    .btn:hover { border-color: rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.06); }
-    .btn-primary {
-      background: linear-gradient(135deg, #38bdf8, #6366f1);
-      border-color: transparent;
-      color: #ffffff;
-      box-shadow: 0 10px 30px rgba(56, 189, 248, 0.25);
-    }
-    .btn-primary:hover { transform: translateY(-1px); opacity: 0.95; }
-    .hero-metrics {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
-      margin-top: 32px;
-      padding-top: 24px;
-      border-top: 1px solid var(--border);
-    }
-    .metric-val { font-size: 1.38rem; font-weight: 800; letter-spacing: -0.025em; }
-    .metric-lbl { font-size: 0.82rem; color: var(--muted); }
-
-    .preview-frame {
-      background: var(--bg-card);
-      border: 1px solid var(--border-strong);
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
-    }
-    .preview-media { display: block; line-height: 0; }
-    .preview-media svg { width: 100%; height: auto; display: block; }
-    .preview-meta {
-      padding: 16px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      border-top: 1px solid var(--border);
-      background: rgba(8, 11, 19, 0.92);
-    }
-    .prompt-chip {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.8rem;
-      color: #e2e8f0;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 9px 12px;
-    }
-    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; }
-    .pill {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.74rem;
-      color: var(--muted);
-      padding: 4px 9px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.02);
-    }
-    .pill-accent { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); }
-
-    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
-    .card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-    }
-    .showcase-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-    }
-    .showcase-card svg { width: 100%; height: auto; display: block; }
-    .showcase-body { padding: 16px 18px; }
-    .showcase-prompt { font-size: 0.88rem; color: var(--soft); margin: 0 0 10px; }
-
-    .estimate-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-    .estimate-card {
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01));
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 22px;
-    }
-    .estimate-price { font-size: 1.9rem; font-weight: 800; letter-spacing: -0.03em; color: #7dd3fc; margin: 6px 0; }
-
-    .pricing-layout { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 28px; align-items: start; margin-top: 28px; }
-    .plan-card {
-      position: relative;
-      background: linear-gradient(180deg, rgba(56, 189, 248, 0.09), rgba(16, 22, 38, 0.96) 28%);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      border-radius: 22px;
-      padding: 34px;
-      box-shadow: 0 24px 64px rgba(14, 165, 233, 0.14);
-    }
-    .plan-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .rate-badge {
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.82rem;
+      gap: var(--space-2);
+      padding: var(--space-3) var(--space-6);
+      border-radius: var(--radius-md);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
       font-weight: 600;
-      padding: 5px 11px;
-      border-radius: 999px;
-      background: rgba(52, 211, 153, 0.14);
-      border: 1px solid rgba(52, 211, 153, 0.35);
-      color: #6ee7b7;
-    }
-    .price-row { display: flex; align-items: baseline; gap: 12px; margin: 18px 0 6px; flex-wrap: wrap; }
-    .price-amount { font-size: 3.35rem; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
-    .price-cadence { color: var(--muted); font-size: 1rem; font-weight: 500; }
-    ul.features { list-style: none; padding: 0; margin: 26px 0 30px; display: flex; flex-direction: column; gap: 11px; }
-    ul.features li { display: flex; gap: 10px; align-items: flex-start; color: #e2e8f0; font-size: 0.95rem; }
-    ul.features li::before { content: "✓"; color: var(--ok); font-weight: 800; flex: 0 0 auto; }
-
-    .terminal {
-      background: var(--bg-code);
+      cursor: pointer;
       border: 1px solid var(--border-strong);
-      border-radius: 16px;
+      background: transparent;
+      color: var(--text-primary);
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    .btn-primary {
+      background: var(--action-primary);
+      color: var(--action-primary-text);
+      border-color: var(--action-primary);
+    }
+
+    .btn-primary:hover {
+      background: var(--ink-700);
+      border-color: var(--ink-700);
+    }
+
+    .btn-sm {
+      padding: var(--space-2) var(--space-4);
+    }
+
+    .btn-block {
+      width: 100%;
+      padding: var(--space-4) var(--space-6);
+      font-size: var(--text-base);
+    }
+
+    /* Typography */
+    main {
+      padding: var(--space-16) 0 var(--space-24);
+    }
+
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--action-accent);
+      margin: 0 0 var(--space-4);
+    }
+
+    h1 {
+      font-family: var(--font-display);
+      font-size: clamp(2.75rem, 6vw, var(--text-5xl));
+      font-weight: 400;
+      line-height: 1.04;
+      letter-spacing: -0.02em;
+      margin: 0 0 var(--space-6);
+      max-width: 16ch;
+    }
+
+    h1 em {
+      font-style: italic;
+      color: var(--action-accent);
+    }
+
+    h2 {
+      font-family: var(--font-display);
+      font-size: clamp(1.85rem, 3vw, var(--text-4xl));
+      font-weight: 400;
+      line-height: 1.1;
+      letter-spacing: -0.015em;
+      margin: 0 0 var(--space-4);
+    }
+
+    h3 {
+      font-family: var(--font-sans);
+      font-size: var(--text-lg);
+      font-weight: 600;
+      line-height: 1.3;
+      margin: 0 0 var(--space-2);
+    }
+
+    .lead {
+      font-size: var(--text-lg);
+      line-height: 1.65;
+      color: var(--text-secondary);
+      max-width: 58ch;
+      margin: 0 0 var(--space-8);
+    }
+
+    .muted { color: var(--text-muted); }
+    .mono { font-family: var(--font-mono); }
+    .num { font-feature-settings: "tnum" 1; }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-4);
+    }
+
+    .text-link {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--text-primary);
+      border-bottom: 1px solid var(--stone-300);
+      padding-bottom: 2px;
+    }
+
+    .text-link:hover { border-bottom-color: var(--text-primary); }
+
+    /* Sections & Architectural Hairlines */
+    .section {
+      margin-top: var(--space-16);
+      padding-top: var(--space-12);
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin-top: var(--space-12);
+      border-top: 1px solid var(--border-strong);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .spec-cell {
+      padding: var(--space-6) var(--space-4) var(--space-6) 0;
+    }
+
+    .spec-cell + .spec-cell {
+      padding-left: var(--space-6);
+      border-left: 1px solid var(--border-subtle);
+    }
+
+    .spec-label {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: var(--space-2);
+    }
+
+    .spec-value {
+      font-size: var(--text-2xl);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--space-12);
+      align-items: start;
+    }
+
+    .two-col-wide {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: var(--space-12);
+      align-items: start;
+    }
+
+    /* Numbered editorial rows */
+    .index-list {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .index-row {
+      display: grid;
+      grid-template-columns: 44px 1fr;
+      gap: var(--space-4);
+      padding: var(--space-6) 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .index-num {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: var(--text-muted);
+      padding-top: var(--space-1);
+    }
+
+    /* Code blocks */
+    .code-panel {
+      background: var(--bg-code);
+      color: var(--stone-50);
+      border-radius: var(--radius-md);
       overflow: hidden;
     }
-    .terminal-bar {
+
+    .code-head {
       display: flex;
-      align-items: center;
       justify-content: space-between;
-      padding: 11px 16px;
-      border-bottom: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.02);
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.78rem;
-      color: var(--muted);
+      align-items: center;
+      padding: var(--space-3) var(--space-4);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      color: #a8a49a;
     }
-    .dots { display: flex; gap: 6px; }
-    .dots span { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); }
+
     pre {
       margin: 0;
-      padding: 18px 20px;
+      padding: var(--space-6);
       overflow-x: auto;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.84rem;
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
       line-height: 1.65;
-      color: #dbeafe;
     }
-    code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.9em; }
 
-    .method {
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+    }
+
+    p code, li code, td code {
+      background: var(--bg-subtle);
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+    }
+
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: var(--text-sm);
+    }
+
+    th, td {
+      text-align: left;
+      padding: var(--space-3) var(--space-4) var(--space-3) 0;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: top;
+    }
+
+    th {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    td.right, th.right {
+      text-align: right;
+      padding-right: 0;
+    }
+
+    /* Pricing Sheet */
+    .plan-sheet {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: var(--space-8);
+    }
+
+    .plan-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: var(--space-4);
+      padding-bottom: var(--space-6);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .rate-tag {
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      color: var(--green-700);
+      background: var(--green-50);
+      padding: var(--space-1) var(--space-2);
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+    }
+
+    .price-block {
+      padding: var(--space-6) 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .price-figure {
+      font-family: var(--font-display);
+      font-size: var(--text-5xl);
+      line-height: 1;
+      letter-spacing: -0.02em;
+    }
+
+    .price-cadence {
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+      margin-left: var(--space-3);
+    }
+
+    .feature-list {
+      list-style: none;
+      padding: 0;
+      margin: var(--space-6) 0 var(--space-8);
+    }
+
+    .feature-list li {
+      padding: var(--space-2) 0;
+      font-size: var(--text-sm);
+      color: var(--text-secondary);
+      display: flex;
+      gap: var(--space-3);
+    }
+
+    .feature-list li::before {
+      content: "—";
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .fine-print {
+      font-size: var(--text-xs);
+      color: var(--text-muted);
+      margin: var(--space-4) 0 0;
+    }
+
+    /* API Docs method tag */
+    .method-tag {
       display: inline-block;
-      padding: 3px 8px;
-      border-radius: 6px;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.76rem;
-      font-weight: 700;
-      margin-right: 8px;
-      background: rgba(56, 189, 248, 0.16);
-      color: #7dd3fc;
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      margin-right: var(--space-2);
     }
-    .method-get { background: rgba(52, 211, 153, 0.16); color: #6ee7b7; }
-    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.92rem; }
-    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; }
 
+    .method-get {
+      border-color: var(--green-700);
+      color: var(--green-700);
+    }
+
+    /* Key Box */
     .key-box {
-      background: var(--bg-code);
-      border: 1px solid rgba(52, 211, 153, 0.55);
-      border-radius: 12px;
-      padding: 16px 18px;
-      font-family: "JetBrains Mono", ui-monospace, monospace;
-      font-size: 0.95rem;
-      color: #a7f3d0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: var(--space-4);
+      font-family: var(--font-mono);
+      font-size: var(--text-base);
       word-break: break-all;
-      margin: 18px 0;
+      margin: var(--space-4) 0 var(--space-6);
     }
-    .step-list { display: flex; flex-direction: column; gap: 16px; }
-    .step-item { display: flex; gap: 14px; align-items: flex-start; }
-    .step-num {
-      width: 28px;
-      height: 28px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.15);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: #7dd3fc;
-      display: inline-flex;
+
+    /* Footer */
+    .site-footer {
+      border-top: 1px solid var(--border-subtle);
+      padding: var(--space-8) 0;
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      justify-content: space-between;
       align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      font-size: 0.82rem;
-      flex: 0 0 auto;
-      margin-top: 2px;
+      flex-wrap: wrap;
+      gap: var(--space-4);
     }
 
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 32px 0;
-      color: var(--muted);
-      font-size: 0.88rem;
-    }
-    .footer-row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
-
-    @media (max-width: 900px) {
-      .hero-grid, .pricing-layout, .grid-3, .grid-2, .estimate-grid { grid-template-columns: 1fr; }
-      .nav-links { gap: 14px; }
+    @media (max-width: 860px) {
+      .spec-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .spec-cell + .spec-cell { padding-left: 0; border-left: none; }
+      .spec-cell { border-top: 1px solid var(--border-subtle); }
+      .two-col, .two-col-wide { grid-template-columns: 1fr; gap: var(--space-8); }
       .nav-cta { display: none; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="wrap nav">
-      <a href="/" class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#06080f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/>
-            <circle cx="12" cy="12" r="3"/>
-          </svg>
-        </span>
-        ${safeBrand}
-      </a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a href="/" class="wordmark">${safeBrand} <span class="wordmark-tag">API v1</span></a>
       <nav class="nav-links">
         ${navItem("/", "Overview", "home")}
         ${navItem("/pricing", "Pricing", "pricing")}
-        ${navItem("/docs", "API Docs", "docs")}
-        <a href="/llms.txt" class="nav-link">llms.txt</a>
+        ${navItem("/docs", "Docs", "docs")}
+        <a href="/llms.txt" class="nav-link mono">llms.txt</a>
       </nav>
-      <a href="/pricing" class="nav-cta">${escapeHtml(ctaLabel)}</a>
+      <a href="/pricing" class="btn btn-primary btn-sm nav-cta">${escapeHtml(ctaLabel)}</a>
     </div>
   </header>
-  <main class="wrap">${body}</main>
-  <footer>
-    <div class="wrap footer-row">
-      <div><strong>${safeBrand}</strong> · High-speed Image Generation API · 99.95% uptime · Commercial license included</div>
-      <div>Secure payments by Creem · <a href="/pricing" style="color:var(--soft);">Pricing</a> · <a href="/docs" style="color:var(--soft);">Docs</a> · <a href="/llms.txt" style="color:var(--soft);">llms.txt</a></div>
+
+  <main class="container">${body}</main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div><strong>${safeBrand}</strong> — Image generation REST API · Commercial rights included · 99.95% uptime</div>
+      <div class="nav-links">
+        <a href="/pricing" class="nav-link">Pricing</a>
+        <a href="/docs" class="nav-link">Docs</a>
+        <a href="/llms.txt" class="nav-link mono">llms.txt</a>
+      </div>
     </div>
   </footer>
 </body>
@@ -636,164 +690,182 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
   const priceText = formatMoney(variant.price_cents, variant.currency);
   const unitRate = formatUnitRate(variant);
   const plan = describePlan(variant);
+  const remainingAfterFirst = variant.units_included !== null ? Math.max(0, variant.units_included - 1) : 99;
 
   const body = `
-    <section class="hero-grid">
-      <div>
-        <span class="eyebrow"><span class="eyebrow-dot"></span>lumen-flux-pro · 1.2s median render · ${escapeHtml(unitRate)}</span>
-        <h1>Studio-grade visuals from <span class="gradient-text">one REST API call.</span></h1>
-        <p class="lead">
-          ${escapeHtml(brandName)} generates crisp hero banners, e-commerce product shots, and brand illustrations for web apps and autonomous agents.
-          Start at <strong>${escapeHtml(priceText)}</strong> (${escapeHtml(plan.cadence)}) with instant API key delivery via Creem.
-        </p>
-        <div class="actions">
-          <a href="/pricing" class="btn btn-primary">Get API Key — ${escapeHtml(priceText)} →</a>
-          <a href="/docs" class="btn">Read API Docs</a>
-        </div>
-        <div class="hero-metrics">
-          <div>
-            <div class="metric-val">${escapeHtml(unitRate)}</div>
-            <div class="metric-lbl">Effective image cost</div>
-          </div>
-          <div>
-            <div class="metric-val">1.2 sec</div>
-            <div class="metric-lbl">Median 1536×1024 latency</div>
-          </div>
-          <div>
-            <div class="metric-val">Zero lock-in</div>
-            <div class="metric-lbl">Instant Bearer key &amp; llms.txt</div>
-          </div>
-        </div>
+    <section>
+      <p class="kicker">Image Generation API · lumen-flux-pro</p>
+      <h1>Production visuals from a single HTTP call, <em>priced plainly.</em></h1>
+      <p class="lead">
+        ${escapeHtml(brandName)} renders hero banners, studio product shots, and editorial illustrations
+        for web apps and autonomous agents. One straightforward plan at <strong>${escapeHtml(priceText)}</strong>
+        (${escapeHtml(plan.cadence)}), with instant Bearer API key delivery through Creem.
+      </p>
+      <div class="actions">
+        <a href="/pricing" class="btn btn-primary">Get API key — ${escapeHtml(priceText)}</a>
+        <a href="/docs" class="text-link">Read API documentation →</a>
       </div>
 
-      <div class="preview-frame">
-        <div class="preview-media">${renderArtworkAlpine()}</div>
-        <div class="preview-meta">
-          <div class="prompt-chip">"Nordic alpine ridge at golden sunrise, clean editorial hero banner, crisp atmospheric depth"</div>
-          <div class="pill-row">
-            <span class="pill pill-accent">1536 × 1024</span>
-            <span class="pill">1.2s</span>
-            <span class="pill">lumen-flux-pro</span>
-            <span class="pill">${escapeHtml(unitRate)}</span>
-          </div>
+      <div class="spec-strip">
+        <div class="spec-cell">
+          <div class="spec-label">Effective rate</div>
+          <div class="spec-value num">${escapeHtml(unitRate)}</div>
+        </div>
+        <div class="spec-cell">
+          <div class="spec-label">Median latency</div>
+          <div class="spec-value num">1.2s</div>
+        </div>
+        <div class="spec-cell">
+          <div class="spec-label">Resolution</div>
+          <div class="spec-value num">2048×2048</div>
+        </div>
+        <div class="spec-cell">
+          <div class="spec-label">Billing &amp; tax</div>
+          <div class="spec-value">Creem MoR</div>
         </div>
       </div>
     </section>
 
     <section class="section">
-      <div class="section-head">
-        <h2>Built for real production assets</h2>
-        <p class="muted">Consistent lighting, clean geometry, and commercial rights included across landing pages, packshots, and editorial layouts.</p>
-      </div>
-      <div class="grid-3">
-        <article class="showcase-card">
-          ${renderArtworkProduct()}
-          <div class="showcase-body">
-            <p class="showcase-prompt"><strong>Product Photography</strong> — Matte ceramic bottle on warm studio pedestal, soft top key light</p>
-            <div class="pill-row"><span class="pill">1024 × 1024</span><span class="pill">1.1s</span></div>
-          </div>
-        </article>
-        <article class="showcase-card">
-          ${renderArtworkArchitecture()}
-          <div class="showcase-body">
-            <p class="showcase-prompt"><strong>Editorial &amp; Brand</strong> — Nordic concrete pavilion at twilight, warm interior window glow</p>
-            <div class="pill-row"><span class="pill">1280 × 720</span><span class="pill">1.3s</span></div>
-          </div>
-        </article>
-        <article class="showcase-card">
-          ${renderArtworkAbstract()}
-          <div class="showcase-body">
-            <p class="showcase-prompt"><strong>SaaS Hero Visuals</strong> — Iridescent glass ribbons over deep midnight gradient, minimalist composition</p>
-            <div class="pill-row"><span class="pill">1536 × 1024</span><span class="pill">1.2s</span></div>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-head">
-        <h2>Clear economics, zero guesswork</h2>
-        <p class="muted">At <strong>${escapeHtml(unitRate)}</strong> (${escapeHtml(priceText)} · ${escapeHtml(plan.cadence)}), here is what real projects cost on ${escapeHtml(brandName)}.</p>
-      </div>
-      <div class="estimate-grid">
-        <div class="estimate-card">
-          <div class="muted">Single Landing Page</div>
-          <div class="estimate-price">${escapeHtml(formatEstimateCost(variant, 6))}</div>
-          <p class="muted" style="margin:0;">6 bespoke hero banners &amp; feature illustrations</p>
-        </div>
-        <div class="estimate-card">
-          <div class="muted">E-Commerce Product Drop</div>
-          <div class="estimate-price">${escapeHtml(formatEstimateCost(variant, 40))}</div>
-          <p class="muted" style="margin:0;">40 consistent studio packshots &amp; lifestyle frames</p>
-        </div>
-        <div class="estimate-card">
-          <div class="muted">Full Launch Campaign</div>
-          <div class="estimate-price">${escapeHtml(formatEstimateCost(variant, 100))}</div>
-          <p class="muted" style="margin:0;">100 social cards, ad creatives, and blog covers</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="grid-2">
+      <div class="two-col">
         <div>
-          <h2>From checkout to first image in 30 seconds</h2>
-          <p class="muted" style="margin-bottom:24px;">Designed for both human developers and autonomous AI agents discovering APIs via <code>/llms.txt</code>.</p>
-          <div class="step-list">
-            <div class="step-item">
-              <span class="step-num">1</span>
+          <p class="kicker">Integration</p>
+          <h2>Three steps from checkout to your first rendered asset.</h2>
+          <p class="muted" style="max-width:48ch; margin:0 0 var(--space-6);">
+            No sales calls, no enterprise waitlists, and no SDK lock-in. Works identically from a terminal,
+            a backend worker, or an autonomous agent reading <code>/llms.txt</code>.
+          </p>
+
+          <div class="index-list">
+            <div class="index-row">
+              <div class="index-num">01</div>
               <div>
-                <h3>Complete secure Creem checkout</h3>
-                <p class="muted" style="margin:0;">Buy on <a href="/pricing" style="color:var(--accent);">/pricing</a> or call <code>POST /api/checkout</code> directly. Global tax and invoicing handled by Creem.</p>
+                <h3>Complete checkout on Creem</h3>
+                <p class="muted" style="margin:0;">
+                  Use <a href="/pricing" class="text-link">/pricing</a> or call <code>POST /api/checkout</code>
+                  for a hosted checkout URL. Creem handles invoicing and VAT.
+                </p>
               </div>
             </div>
-            <div class="step-item">
-              <span class="step-num">2</span>
+            <div class="index-row">
+              <div class="index-num">02</div>
               <div>
-                <h3>Receive your active Bearer API key</h3>
-                <p class="muted" style="margin:0;">As soon as Creem confirms payment, your key and image balance unlock automatically on <code>/success</code>.</p>
+                <h3>Receive your Bearer API key</h3>
+                <p class="muted" style="margin:0;">
+                  Once Creem confirms payment, your key and image balance activate automatically on <code>/success</code>.
+                </p>
               </div>
             </div>
-            <div class="step-item">
-              <span class="step-num">3</span>
+            <div class="index-row">
+              <div class="index-num">03</div>
               <div>
-                <h3>Generate assets via HTTPS POST</h3>
-                <p class="muted" style="margin:0;">Send prompt, dimensions, and style — receive an instant hosted asset URL and inline data URI.</p>
+                <h3>Render with one POST request</h3>
+                <p class="muted" style="margin:0;">
+                  Pass prompt, dimensions, and style to <code>POST /v1/images/generate</code> and receive a permanent asset URL.
+                </p>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="terminal">
-          <div class="terminal-bar">
-            <div class="dots"><span></span><span></span><span></span></div>
+        <div class="code-panel">
+          <div class="code-head">
             <span>POST /v1/images/generate</span>
+            <span>HTTP/1.1 · JSON</span>
           </div>
           <pre><code>curl -X POST ${escapeHtml(publicUrl)}/v1/images/generate \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "prompt": "Minimalist alpine trail at sunrise",
+    "prompt": "Nordic alpine ridge at sunrise, clean editorial framing",
     "width": 1536,
     "height": 1024,
     "style": "editorial"
   }'
 
-# Response (200 OK · 1.2s)
+# 200 OK (1.2s)
 {
   "id": "img_8f2a9c41d0e3b712",
   "url": "${escapeHtml(publicUrl)}/v1/assets/img_8f2a9c41d0e3b712",
+  "mime_type": "image/svg+xml",
   "width": 1536,
   "height": 1024,
   "units_used": 1,
-  "units_remaining": ${variant.units_included !== null ? Math.max(0, variant.units_included - 1) : 99}
+  "units_remaining": ${remainingAfterFirst}
 }</code></pre>
         </div>
       </div>
     </section>
+
+    <section class="section">
+      <div class="two-col">
+        <div>
+          <p class="kicker">Unit economics</p>
+          <h2>Know what a project costs before you run it.</h2>
+          <p class="muted" style="max-width:46ch; margin:0 0 var(--space-6);">
+            Calculated directly from your ${escapeHtml(unitRate)} rate (${escapeHtml(priceText)} · ${escapeHtml(plan.cadence)}).
+            No opaque token multipliers or per-seat markups.
+          </p>
+          <a href="/pricing" class="btn">Review full plan details</a>
+        </div>
+
+        <div>
+          <table>
+            <thead>
+              <tr>
+                <th>Typical workload</th>
+                <th class="right">Images</th>
+                <th class="right">Estimated cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Landing page hero &amp; feature cards</td>
+                <td class="right mono num">6</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 6))}</strong></td>
+              </tr>
+              <tr>
+                <td>Editorial blog &amp; social launch kit</td>
+                <td class="right mono num">20</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 20))}</strong></td>
+              </tr>
+              <tr>
+                <td>E-commerce product catalog drop</td>
+                <td class="right mono num">40</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 40))}</strong></td>
+              </tr>
+              <tr>
+                <td>Full multi-channel brand campaign</td>
+                <td class="right mono num">100</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 100))}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="two-col">
+        <div>
+          <p class="kicker">Technical sheet</p>
+          <h2>Built for software that ships without hand-holding.</h2>
+        </div>
+        <table>
+          <tbody>
+            <tr><th>Model</th><td><code>lumen-flux-pro</code> (editorial, product photography, UI assets)</td></tr>
+            <tr><th>Dimensions</th><td class="mono num">256×256 up to 2048×2048 px</td></tr>
+            <tr><th>Authentication</th><td>Single <code>Authorization: Bearer &lt;API_KEY&gt;</code> header</td></tr>
+            <tr><th>Agent discovery</th><td>Machine-readable spec served at <a href="/llms.txt" class="text-link mono">/llms.txt</a></td></tr>
+            <tr><th>Licensing</th><td>Full commercial ownership included · zero watermarks</td></tr>
+            <tr><th>Payments</th><td>Creem Merchant of Record · instant webhook provisioning</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   `;
 
-  return layout(brandName, "High-Speed Image Generation API", "home", `Get API Key · ${priceText}`, body);
+  return layout(brandName, "Image Generation API", "home", `Get API key · ${priceText}`, body);
 }
 
 export function renderPricingPage(brandName: string, variant: Variant): string {
@@ -802,132 +874,188 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
   const items = plan.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("");
 
   const body = `
-    <span class="eyebrow"><span class="eyebrow-dot"></span>Transparent, developer-first pricing</span>
-    <h1>Simple pricing. <span class="gradient-text">Competitive per-image rate.</span></h1>
-    <p class="lead">One clear plan with zero hidden markups, instant Creem checkout, and immediate Bearer API key delivery.</p>
+    <section>
+      <p class="kicker">Pricing</p>
+      <h1>One clear plan, <em>zero hidden fees.</em></h1>
+      <p class="lead">
+        Competitive per-image pricing processed securely through Creem. Complete checkout to unlock your
+        Bearer API key immediately.
+      </p>
 
-    <div class="pricing-layout">
-      <div class="plan-card">
-        <div class="plan-top">
-          <h2 style="margin:0; font-size:1.35rem;">${escapeHtml(plan.planName)}</h2>
-          <span class="rate-badge">${escapeHtml(plan.unitBadge)}</span>
-        </div>
-        <p class="muted" style="margin:8px 0 0; font-size:0.95rem;">${escapeHtml(plan.tagline)}</p>
-
-        <div class="price-row">
-          <div class="price-amount">${escapeHtml(priceText)}</div>
-          <div class="price-cadence">${escapeHtml(plan.cadence)}</div>
-        </div>
-        <div class="soft" style="font-weight:600; font-size:0.98rem;">${escapeHtml(plan.headlineDetail)}</div>
-
-        <ul class="features">${items}</ul>
-
-        <form method="POST" action="/checkout">
-          <button type="submit" class="btn btn-primary" style="width:100%; padding:15px 22px; font-size:1rem;">
-            Continue to Creem Checkout →
-          </button>
-        </form>
-        <p class="muted" style="font-size:0.83rem; margin:14px 0 0; text-align:center;">
-          Processed securely by <strong>Creem</strong> (Merchant of Record). Programmatic agents can call <code>POST /api/checkout</code>.
-        </p>
-      </div>
-
-      <div style="display:flex; flex-direction:column; gap:20px;">
-        <div class="card">
-          <h3>What this plan covers</h3>
-          <p class="muted" style="margin:0 0 16px; font-size:0.92rem;">Real asset budgets calculated directly from your ${escapeHtml(plan.unitBadge)} rate:</p>
-          <table>
-            <thead>
-              <tr><th>Workflow</th><th>Images</th><th>Est. Cost</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>Landing page hero &amp; cards</td><td>6</td><td><strong>${escapeHtml(formatEstimateCost(variant, 6))}</strong></td></tr>
-              <tr><td>Social &amp; blog launch kit</td><td>20</td><td><strong>${escapeHtml(formatEstimateCost(variant, 20))}</strong></td></tr>
-              <tr><td>E-commerce product catalog</td><td>50</td><td><strong>${escapeHtml(formatEstimateCost(variant, 50))}</strong></td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="card">
-          <h3>Included in every generation</h3>
-          <div class="pill-row" style="margin-top:12px;">
-            <span class="pill pill-accent">Up to 2048 × 2048</span>
-            <span class="pill">1.2s median latency</span>
-            <span class="pill">Commercial license</span>
-            <span class="pill">No watermarks</span>
-            <span class="pill">Deterministic seeds</span>
-            <span class="pill">/llms.txt ready</span>
+      <div class="two-col-wide" style="margin-top:var(--space-8);">
+        <div class="plan-sheet">
+          <div class="plan-header">
+            <div>
+              <h2 style="font-size:var(--text-2xl); margin:0 0 var(--space-1);">${escapeHtml(plan.planName)}</h2>
+              <p class="muted" style="margin:0; font-size:var(--text-sm);">${escapeHtml(plan.tagline)}</p>
+            </div>
+            <span class="rate-tag num">${escapeHtml(plan.unitBadge)}</span>
           </div>
-          <p class="muted" style="margin:16px 0 0; font-size:0.9rem;">
-            Your API key activates the instant Creem confirms your payment. Check live remaining quota anytime at <code>GET /v1/account</code>.
+
+          <div class="price-block">
+            <span class="price-figure num">${escapeHtml(priceText)}</span>
+            <span class="price-cadence">${escapeHtml(plan.cadence)}</span>
+            <p style="margin:var(--space-3) 0 0; font-size:var(--text-sm); font-weight:600;">${escapeHtml(plan.headlineDetail)}</p>
+          </div>
+
+          <ul class="feature-list">${items}</ul>
+
+          <form method="POST" action="/checkout">
+            <button type="submit" class="btn btn-primary btn-block">Continue to Creem checkout →</button>
+          </form>
+          <p class="fine-print">
+            Merchant of Record: <strong>Creem</strong> (global tax &amp; receipts handled automatically).
+            Programmatic checkout available at <code>POST /api/checkout</code>.
           </p>
         </div>
+
+        <div>
+          <h3 style="margin-bottom:var(--space-4);">Real project cost ledger</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Project</th>
+                <th class="right">Images</th>
+                <th class="right">Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Landing page hero &amp; cards</td>
+                <td class="right mono num">6</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 6))}</strong></td>
+              </tr>
+              <tr>
+                <td>Blog &amp; social launch kit</td>
+                <td class="right mono num">20</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 20))}</strong></td>
+              </tr>
+              <tr>
+                <td>E-commerce product catalog</td>
+                <td class="right mono num">50</td>
+                <td class="right mono num"><strong>${escapeHtml(formatEstimateCost(variant, 50))}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="index-list" style="margin-top:var(--space-8);">
+            <div class="index-row">
+              <div class="index-num">Q1</div>
+              <div>
+                <h3 style="font-size:var(--text-base);">When do I get my API key?</h3>
+                <p class="muted" style="margin:0; font-size:var(--text-sm);">
+                  Immediately. As soon as Creem confirms payment, your key appears on <code>/success</code> and is ready to call.
+                </p>
+              </div>
+            </div>
+            <div class="index-row">
+              <div class="index-num">Q2</div>
+              <div>
+                <h3 style="font-size:var(--text-base);">Do I own commercial rights to generated images?</h3>
+                <p class="muted" style="margin:0; font-size:var(--text-sm);">
+                  Yes. Every asset rendered through ${escapeHtml(brandName)} includes full commercial usage rights and zero watermarks.
+                </p>
+              </div>
+            </div>
+            <div class="index-row">
+              <div class="index-num">Q3</div>
+              <div>
+                <h3 style="font-size:var(--text-base);">How do I inspect remaining balance?</h3>
+                <p class="muted" style="margin:0; font-size:var(--text-sm);">
+                  Call <code>GET /v1/account</code> with your Bearer key at any time to check remaining units and status.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
   `;
 
-  return layout(brandName, "Pricing", "pricing", `Buy Now · ${priceText}`, body);
+  return layout(brandName, "Pricing", "pricing", `Buy now · ${priceText}`, body);
 }
 
 export function renderDocsPage(brandName: string, publicUrl: string): string {
   const safeUrl = escapeHtml(publicUrl);
   const body = `
-    <span class="eyebrow"><span class="eyebrow-dot"></span>REST API v1 · Machine-readable at /llms.txt</span>
-    <h1>${escapeHtml(brandName)} API Reference</h1>
-    <p class="lead">Everything you need to purchase a plan, check balance, and render high-resolution assets via HTTPS.</p>
+    <section>
+      <p class="kicker">API Reference · v1</p>
+      <h1>${escapeHtml(brandName)} Documentation</h1>
+      <p class="lead">
+        Authenticate with the Bearer token provisioned after checkout and generate images over plain HTTPS.
+        A condensed plain-text spec is available at <a href="/llms.txt" class="text-link mono">/llms.txt</a>.
+      </p>
+    </section>
 
-    <div style="display:flex; flex-direction:column; gap:28px; margin-top:32px;">
-      <div class="card">
-        <h3><span class="method">POST</span><code>/api/checkout</code> — Create a Creem checkout link</h3>
-        <p class="muted">Returns a hosted Creem checkout URL. After payment confirmation, your Bearer API key is provisioned automatically.</p>
-        <div class="terminal" style="margin-top:14px;">
-          <div class="terminal-bar"><span>cURL</span><span>JSON response</span></div>
+    <section class="section">
+      <div class="two-col">
+        <div>
+          <h3><span class="method-tag">POST</span><code>/api/checkout</code></h3>
+          <p class="muted">
+            Creates a Creem checkout session and returns <code>{ checkout_id, checkout_url, order_id }</code>.
+            After payment confirmation, your Bearer key is provisioned automatically.
+          </p>
+        </div>
+        <div class="code-panel">
+          <div class="code-head"><span>cURL</span><span>JSON</span></div>
           <pre><code>curl -X POST ${safeUrl}/api/checkout \\
   -H "Content-Type: application/json"</code></pre>
         </div>
       </div>
+    </section>
 
-      <div class="card">
-        <h3><span class="method method-get">GET</span><code>/v1/account</code> — Check plan &amp; remaining quota</h3>
-        <p class="muted">Verify your active account status, total allocated images, and remaining balance.</p>
-        <div class="terminal" style="margin-top:14px;">
-          <div class="terminal-bar"><span>cURL</span><span>Bearer auth</span></div>
+    <section class="section">
+      <div class="two-col">
+        <div>
+          <h3><span class="method-tag method-get">GET</span><code>/v1/account</code></h3>
+          <p class="muted">
+            Returns account status, allocated units, consumed units, and remaining image balance.
+          </p>
+        </div>
+        <div class="code-panel">
+          <div class="code-head"><span>cURL</span><span>Bearer auth</span></div>
           <pre><code>curl ${safeUrl}/v1/account \\
   -H "Authorization: Bearer YOUR_API_KEY"</code></pre>
         </div>
       </div>
+    </section>
 
-      <div class="card">
-        <h3><span class="method">POST</span><code>/v1/images/generate</code> — Generate an image</h3>
-        <p class="muted">Renders a crisp asset from your text prompt and returns both a permanent CDN URL and inline base64 data URI.</p>
-        <table>
-          <thead>
-            <tr><th>Field</th><th>Type</th><th>Default</th><th>Description</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>prompt</code></td><td>string (required)</td><td>—</td><td>Visual description up to 1,000 characters</td></tr>
-            <tr><td><code>width</code></td><td>integer (256–2048)</td><td>1024</td><td>Output width in pixels</td></tr>
-            <tr><td><code>height</code></td><td>integer (256–2048)</td><td>1024</td><td>Output height in pixels</td></tr>
-            <tr><td><code>style</code></td><td>string</td><td><code>editorial</code></td><td>Visual direction (<code>editorial</code>, <code>photorealistic</code>, <code>minimal</code>, <code>product</code>)</td></tr>
-          </tbody>
-        </table>
-        <div class="terminal" style="margin-top:18px;">
-          <div class="terminal-bar"><span>cURL</span><span>200 OK</span></div>
+    <section class="section">
+      <div class="two-col">
+        <div>
+          <h3><span class="method-tag">POST</span><code>/v1/images/generate</code></h3>
+          <p class="muted">
+            Generates a visual asset from a prompt and returns a permanent hosted asset URL plus inline base64 data URI.
+          </p>
+          <table style="margin-top:var(--space-6);">
+            <thead>
+              <tr><th>Field</th><th>Type</th><th>Default</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>prompt</code></td><td>string (1–1000 chars)</td><td>required</td></tr>
+              <tr><td><code>width</code></td><td>int (256–2048)</td><td class="mono">1024</td></tr>
+              <tr><td><code>height</code></td><td>int (256–2048)</td><td class="mono">1024</td></tr>
+              <tr><td><code>style</code></td><td>string</td><td><code>editorial</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="code-panel">
+          <div class="code-head"><span>cURL</span><span>200 OK</span></div>
           <pre><code>curl -X POST ${safeUrl}/v1/images/generate \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "prompt": "Modern Scandinavian coffee packaging on warm oak table, soft studio lighting",
+    "prompt": "Scandinavian coffee bag on warm oak counter, natural daylight",
     "width": 1280,
     "height": 720,
     "style": "photorealistic"
   }'</code></pre>
         </div>
       </div>
-    </div>
+    </section>
   `;
 
-  return layout(brandName, "API Documentation", "docs", "View Pricing", body);
+  return layout(brandName, "API Documentation", "docs", "View pricing", body);
 }
 
 export function renderSuccessPage(params: {
@@ -944,36 +1072,40 @@ export function renderSuccessPage(params: {
 
   const body = params.apiKey
     ? `
-      <span class="eyebrow" style="border-color:rgba(52,211,153,0.4); color:#6ee7b7;"><span class="eyebrow-dot"></span>Order Confirmed · API Key Active</span>
-      <h1>Your ${escapeHtml(params.brandName)} API key is live</h1>
-      <p class="lead">${escapeHtml(params.statusMessage)}</p>
+      <section>
+        <p class="kicker" style="color:var(--green-700);">Order confirmed · API key active</p>
+        <h1>Your ${escapeHtml(params.brandName)} key is ready.</h1>
+        <p class="lead">${escapeHtml(params.statusMessage)}</p>
 
-      <div class="card" style="max-width:740px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <strong>Bearer API Key</strong>
-          <span class="rate-badge">${escapeHtml(remaining)}</span>
-        </div>
-        <div class="key-box" id="api-key">${escapeHtml(params.apiKey.api_key)}</div>
-        <div class="terminal">
-          <div class="terminal-bar"><span>Quickstart</span><span>Ready to run</span></div>
-          <pre><code>curl -X POST ${safeUrl}/v1/images/generate \\
+        <div class="plan-sheet" style="max-width:760px;">
+          <div class="plan-header">
+            <strong>Bearer API Key</strong>
+            <span class="rate-tag num">${escapeHtml(remaining)}</span>
+          </div>
+          <div class="key-box" id="api-key">${escapeHtml(params.apiKey.api_key)}</div>
+          <div class="code-panel">
+            <div class="code-head"><span>Quickstart</span><span>Ready to run</span></div>
+            <pre><code>curl -X POST ${safeUrl}/v1/images/generate \\
   -H "Authorization: Bearer ${escapeHtml(params.apiKey.api_key)}" \\
   -H "Content-Type: application/json" \\
   -d '{"prompt":"Clean alpine landscape hero banner","width":1536,"height":1024}'</code></pre>
+          </div>
         </div>
-      </div>
+      </section>
     `
     : `
-      <span class="eyebrow">Payment Confirmation Pending</span>
-      <h1>Confirming your Creem order</h1>
-      <p class="lead">${escapeHtml(params.statusMessage)}</p>
-      <div class="actions">
-        <a href="" class="btn btn-primary">Refresh Order Status</a>
-        <a href="/docs" class="btn">Read API Docs</a>
-      </div>
+      <section>
+        <p class="kicker">Payment confirmation pending</p>
+        <h1>Confirming your Creem order.</h1>
+        <p class="lead">${escapeHtml(params.statusMessage)}</p>
+        <div class="actions">
+          <a href="" class="btn btn-primary">Refresh order status</a>
+          <a href="/docs" class="text-link">Read API docs →</a>
+        </div>
+      </section>
     `;
 
-  return layout(params.brandName, "Order Confirmation", "pricing", "API Docs", body);
+  return layout(params.brandName, "Order Confirmation", "pricing", "API docs", body);
 }
 
 export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Variant): string {
@@ -983,7 +1115,7 @@ export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Var
   return [
     `# ${brandName}`,
     "",
-    "> High-speed, developer-first AI image generation REST API for landing pages, product photography, and autonomous agents.",
+    "> Plainly priced, fast AI image generation REST API for web apps and autonomous agents.",
     "",
     "## Current Plan & Pricing",
     `- Plan: ${plan.planName}`,
@@ -996,7 +1128,7 @@ export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Var
     `- Direct Checkout API: POST ${publicUrl}/api/checkout`,
     "",
     "## Capabilities",
-    "- Model: lumen-flux-pro (editorial hero banners, studio packshots, SaaS visuals)",
+    "- Model: lumen-flux-pro (editorial hero banners, studio packshots, UI assets)",
     "- Resolution: 256x256 up to 2048x2048",
     "- Median latency: 1.2 seconds per image",
     "- Commercial usage rights included, zero watermarks",

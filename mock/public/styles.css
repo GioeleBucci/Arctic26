@@ -1,16 +1,37 @@
 :root {
-  font-family: system-ui, sans-serif;
-  color: #111;
-  background: #fff;
+  --stone-50: #faf9f5;
+  --stone-200: #e4e0d5;
+  --ink-950: #141413;
+  --ink-500: #6b6860;
+  font-family: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ink-950);
+  background: var(--stone-50);
+}
+
+body {
+  margin: 0;
+  line-height: 1.6;
 }
 
 nav,
 main {
-  max-width: 48rem;
+  max-width: 1080px;
   margin: 0 auto;
-  padding: 1rem 1.5rem;
+  padding: 24px;
+}
+
+nav {
+  border-bottom: 1px solid var(--stone-200);
 }
 
 nav a {
-  margin-right: 1rem;
+  margin-right: 24px;
+  color: var(--ink-500);
+  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+nav a:hover {
+  color: var(--ink-950);
 }
