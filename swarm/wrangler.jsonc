@@ -19,5 +19,15 @@
       "database_id": "f0b22970-87c2-4eaa-905b-4eae7ecf4c47",
       "migrations_dir": "../db/migrations"
     }
+  ],
+  "services": [
+    {
+      "binding": "MOCK_SERVICE",
+      "service": "generative"
+    },
+    {
+      "binding": "SELF_SERVICE",
+      "service": "arctic26-swarm"
+    }
   ]
 }

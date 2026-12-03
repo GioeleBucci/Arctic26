@@ -1,6 +1,7 @@
 import { AgentRun, Experiment } from "@arctic/contracts";
 import { type AgentRunConfig, type AgentTrace, extractAgentOutputFromStdout } from "../src/agent/config.ts";
 import { runBuyerAgent } from "../src/agent/runner.ts";
+import { BrowserAgentToolchain } from "../src/agent/tools.ts";
 import { BoatClient, type BoatLimits, type BoatVmType, type FetchLike } from "../src/boat/client.ts";
 import { buildGoldenSnapshot } from "../src/boat/snapshot.ts";
 import {
@@ -24,12 +25,48 @@ import { SwarmD1Repository } from "./db.ts";
 
 export interface SwarmWorkerEnv {
   DB: D1Database;
+  MOCK_SERVICE?: Fetcher;
+  SELF_SERVICE?: Fetcher;
   VERDA_API_KEY?: string;
   VERDA_BASE_URL?: string;
   BOAT_API_KEY?: string;
   BOAT_SNAPSHOT?: string;
   MOCK_API_URL?: string;
   MOCK_ADMIN_KEY?: string;
+}
+
+/**
+ * Routes same-account *.workers.dev requests through Cloudflare Service Bindings
+ * to avoid Cloudflare Error 1042, while sending all external traffic over normal fetch.
+ */
+function createServiceAwareFetch(
+  env: SwarmWorkerEnv,
+  mockOrigin: string,
+  selfOrigin: string,
+  baseFetch: FetchLike,
+): FetchLike {
+  return (input, init) => {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    let origin = "";
+    try {
+      origin = new URL(rawUrl).origin;
+    } catch {
+      origin = "";
+    }
+    if (origin && origin === mockOrigin && env.MOCK_SERVICE) {
+      return env.MOCK_SERVICE.fetch(
+        rawUrl,
+        init as Parameters<Fetcher["fetch"]>[1],
+      ) as unknown as Promise<Response>;
+    }
+    if (origin && origin === selfOrigin && env.SELF_SERVICE) {
+      return env.SELF_SERVICE.fetch(
+        rawUrl,
+        init as Parameters<Fetcher["fetch"]>[1],
+      ) as unknown as Promise<Response>;
+    }
+    return baseFetch(input, init);
+  };
 }
 
 const EXP_ID_RE = /^exp_[A-Za-z0-9]+$/;
@@ -197,10 +234,20 @@ async function executeSingleAgentInWorker(params: {
 
   if (mode === "local") {
     try {
-      const output = await runBuyerAgent(
-        { ...config, browser: { ...config.browser, mode: "http", headless: true } },
-        { apiKey: verdaApiKey },
-      );
+      const httpConfig: AgentRunConfig = {
+        ...config,
+        browser: { ...config.browser, mode: "http", headless: true },
+      };
+      const toolchain = new BrowserAgentToolchain({
+        browserConfig: httpConfig.browser,
+        searchEndpoint: httpConfig.search_endpoint,
+        searchSplice: httpConfig.search_splice,
+        fetchImpl,
+      });
+      const output = await runBuyerAgent(httpConfig, {
+        apiKey: verdaApiKey,
+        toolchain,
+      });
       const run = AgentRun.parse({
         ...output.run,
         sandbox_id: null,
@@ -320,7 +367,7 @@ export async function handleSwarmWorkerRequest(
   request: Request,
   env: SwarmWorkerEnv,
   ctx?: ExecutionContext,
-  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  rawFetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -330,6 +377,8 @@ export async function handleSwarmWorkerRequest(
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method.toUpperCase();
   const repo = new SwarmD1Repository(env.DB);
+  const defaultMockOrigin = new URL(env.MOCK_API_URL?.trim() || DEFAULT_TARGET_ORIGIN).origin;
+  const fetchImpl = createServiceAwareFetch(env, defaultMockOrigin, url.origin, rawFetchImpl);
 
   try {
     if (method === "GET" && pathname === "/") {
