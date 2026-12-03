@@ -616,8 +616,13 @@ export function getQuoteForOffer(
         : latestReal.chosen_vendor
           ? `chose ${latestReal.chosen_vendor}`
           : (latestReal.outcome ?? "deciding");
+    const rawReason = latestReal.reason.replace(/\s+/g, " ").trim();
+    const chosenIdx = rawReason.indexOf("Chosen:");
+    const excerptSrc = chosenIdx >= 0 ? rawReason.slice(chosenIdx) : rawReason;
+    const compactReason =
+      excerptSrc.length > 150 ? `${excerptSrc.slice(0, 147).replace(/\s+\S*$/, "")}…` : excerptSrc;
     return {
-      quote: latestReal.reason,
+      quote: compactReason,
       byline: `${latestReal.id} · ${shortModel} · ${outcomeTag}`,
     };
   }

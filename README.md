@@ -35,7 +35,7 @@ Your next customers are AI agents. They search the web, compare pricing pages, c
 
 - **Zero-gap Sim2Real:** Our test buyers are the same kind of LLM agents as your real customers, paying through the same **Creem** checkout. Every confirmed order on screen comes from a verified Creem webhook.
 - **Blind, unbiased A/B tests:** Each experiment tests fixed-price variants (credits, usage, one-time, or monthly subscription). Agents receive a mission, a persona, a spending cap, and plain web search — never the target product's name and never a hint that they are in a test.
-- **Competitor memory out of the loop:** **Keenable** tracks real rival pricing pages, launches, and price cuts over time so you can see *why* agent market share shifted without leaking competitor history into buyer prompts.
+- **Competitor memory out of the loop:** **Keenable** tracks real rival pricing pages, launches, and price cuts over time so you can see _why_ agent market share shifted without leaking competitor history into buyer prompts.
 
 Built at **Arctic 26** for the **Keenable × Creem** track, powered by **Boat** sandboxes and **Verda** open-weight inference.
 
@@ -44,16 +44,19 @@ Built at **Arctic 26** for the **Keenable × Creem** track, powered by **Boat** 
 ## Product Tour
 
 ### 1. Live Price Topography & Herding Map
+
 Watch your offer explore price-per-image and pack-size space while autonomous buyer agents herd toward the best value across live competitors (`Black Forest Labs`, `fal.ai`, `Ideogram`, `NovaPulse AI`, `Recraft`, `Replicate`). Switch billing models (`Credits`, `Usage`, `One-Time`, `Monthly`), pan and zoom the map, hover overlapping rivals to inspect them, or drag **LumenFrame** directly to test counterfactual prices.
 
 <img src="docs/assets/calibre-map.png" alt="CALIBRE live herding topography map" width="100%" />
 
 ### 2. Historical Timeline & Competitor Price Shocks
+
 Pull up the **History** drawer to scrub across months of competitor pricing moves captured by Keenable, visualize dashed rival movement trails, and trigger live competitor price-cut events to watch the swarm re-optimize in response.
 
 <img src="docs/assets/calibre-history.png" alt="CALIBRE historical timeline and competitor price trails" width="100%" />
 
 ### 3. Live Swarm Telemetry & Real Creem Checkouts
+
 Scroll to `#telemetry` to inspect the 6-stage agent checkout funnel (`Searching → Comparing → Considering → Buying → Confirmed → Re-buying`), the tried-price ledger, verified D1 Creem orders, and streaming decision traces from real Verda-powered buyer runs.
 
 <img src="docs/assets/calibre-telemetry.png" alt="CALIBRE live swarm telemetry and checkout funnel" width="100%" />
@@ -85,23 +88,23 @@ flowchart LR
 
 ## Sponsor Stack
 
-| Sponsor | Role in CALIBRE | Live Integration |
-| --- | --- | --- |
-| **Creem** | Merchant of record for every pricing variant | Real `test-api.creem.io` products (`credits`, `one_time`, `subscription`, `usage`), hosted checkouts, and HMAC-verified webhooks stored in D1. |
+| Sponsor      | Role in CALIBRE                                 | Live Integration                                                                                                                                |
+| ------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Creem**    | Merchant of record for every pricing variant    | Real `test-api.creem.io` products (`credits`, `one_time`, `subscription`, `usage`), hosted checkouts, and HMAC-verified webhooks stored in D1.  |
 | **Keenable** | Competitor history & live price-change monitors | Searches and parses rival pricing pages, stores dated `MarketRecord` history in D1, and delivers Standard Webhooks monitor alerts to `market/`. |
-| **Boat** | Isolated per-agent Ubuntu sandboxes | Forks clean `small` Ubuntu 24.04 VMs from a golden Playwright snapshot (`shadow-market-buyer-v1`) for browser-based checkout runs. |
-| **Verda** | Low-cost open-weight model inference | Runs multi-model buyer swarms (`deepseek-4-1-flash-1017`, `glm-5-4`, `kimi-k3-1-pro`) with per-agent token and integer-cent cost tracking. |
+| **Boat**     | Isolated per-agent Ubuntu sandboxes             | Forks clean `small` Ubuntu 24.04 VMs from a golden Playwright snapshot (`shadow-market-buyer-v1`) for browser-based checkout runs.              |
+| **Verda**    | Low-cost open-weight model inference            | Runs multi-model buyer swarms (`deepseek-4-1-flash-1017`, `glm-5-4`, `kimi-k3-1-pro`) with per-agent token and integer-cent cost tracking.      |
 
 ---
 
 ## Live Deployments
 
-| Surface | Workstream | Worker | URL |
-| --- | --- | --- | --- |
-| **CALIBRE Dashboard** | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev> |
-| **Target Product (LumenFrame)** | `mock/` | `generative` | <https://generative.derewah.workers.dev> |
-| **Competitor History API** | `market/` | `arctic26-market` | <https://arctic26-market.derewah.workers.dev> |
-| **Buyer Swarm Runner** | `swarm/` | `arctic26-swarm` | Internal Service Binding (`SWARM_SERVICE` → `/api/simulation/*`) |
+| Surface                         | Workstream   | Worker               | URL                                                              |
+| ------------------------------- | ------------ | -------------------- | ---------------------------------------------------------------- |
+| **CALIBRE Dashboard**           | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev>                 |
+| **Target Product (LumenFrame)** | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>                         |
+| **Competitor History API**      | `market/`    | `arctic26-market`    | <https://arctic26-market.derewah.workers.dev>                    |
+| **Buyer Swarm Runner**          | `swarm/`     | `arctic26-swarm`     | Internal Service Binding (`SWARM_SERVICE` → `/api/simulation/*`) |
 
 ---
 
@@ -154,15 +157,15 @@ node --env-file=.env swarm/src/boat/snapshot.ts --name shadow-market-buyer-v1
 
 ## Repository Map
 
-| Path | Ownership |
-| --- | --- |
-| [`dashboard/`](dashboard/) | CALIBRE web app, dithered herding topography map, timeline drawer, and Cloudflare Worker proxy (`SWARM_SERVICE` / `MOCK_SERVICE`). |
-| [`swarm/`](swarm/) | Seeded A/B experiment scheduler, multi-model Verda buyer agent loop, Boat VM sandbox runner, and internal Cloudflare Worker. |
-| [`mock/`](mock/) | LumenFrame generative image target product, per-variant A/B session binding, and verified Creem checkout & webhook handler. |
-| [`market/`](market/) | Keenable-powered competitor pricing database, historical snapshots, and live monitor webhook ingestion. |
-| [`packages/contracts/`](packages/contracts/) | Shared Zod schemas (`Experiment`, `Variant`, `AgentRun`, `Purchase`, `Competitor`, `MarketRecord`) and offline fixtures. |
-| [`db/`](db/) | Shared Cloudflare D1 SQL migrations (`db/migrations/`). |
-| [`docs/`](docs/) | Pitch deck ([`docs/pitch/slides.html`](docs/pitch/slides.html)), product spec, demo script, deploy guide, and sponsor integration docs. |
+| Path                                         | Ownership                                                                                                                               |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [`dashboard/`](dashboard/)                   | CALIBRE web app, dithered herding topography map, timeline drawer, and Cloudflare Worker proxy (`SWARM_SERVICE` / `MOCK_SERVICE`).      |
+| [`swarm/`](swarm/)                           | Seeded A/B experiment scheduler, multi-model Verda buyer agent loop, Boat VM sandbox runner, and internal Cloudflare Worker.            |
+| [`mock/`](mock/)                             | LumenFrame generative image target product, per-variant A/B session binding, and verified Creem checkout & webhook handler.             |
+| [`market/`](market/)                         | Keenable-powered competitor pricing database, historical snapshots, and live monitor webhook ingestion.                                 |
+| [`packages/contracts/`](packages/contracts/) | Shared Zod schemas (`Experiment`, `Variant`, `AgentRun`, `Purchase`, `Competitor`, `MarketRecord`) and offline fixtures.                |
+| [`db/`](db/)                                 | Shared Cloudflare D1 SQL migrations (`db/migrations/`).                                                                                 |
+| [`docs/`](docs/)                             | Pitch deck ([`docs/pitch/slides.html`](docs/pitch/slides.html)), product spec, demo script, deploy guide, and sponsor integration docs. |
 
 ---
 

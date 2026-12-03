@@ -2,6 +2,8 @@
 
 Round 1 is a 1:30 pitch. The final is 2:30. The submission needs a 2-minute video.
 
+The slide deck is `docs/pitch/slides.html`. Open it in a browser. Arrow keys move, F goes fullscreen.
+
 ## How it must feel
 
 - **Real.** Every purchase on screen came through a Creem webhook. If one did not, the UI says so.

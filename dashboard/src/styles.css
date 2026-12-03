@@ -530,14 +530,19 @@ button {
 .quote-block {
   padding-top: 12px;
   border-top: 1px solid var(--line);
+  flex-shrink: 0;
 }
 
 .quote-block blockquote {
   font-family: var(--font-serif);
   font-style: italic;
-  font-size: 15.5px;
+  font-size: 14.5px;
   line-height: 1.35;
   color: var(--fjord);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .quote-by {
@@ -1332,6 +1337,10 @@ button {
   font-size: 15px;
   line-height: 1.38;
   color: var(--fjord);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 @media (max-width: 1040px) {
