@@ -25,6 +25,40 @@ mise run setup
 mise run check
 ```
 
+## Running the buyer swarm (`swarm/`)
+
+The `swarm/` server hosts both the local HTTP API and a browser test workbench at `http://127.0.0.1:4002`.
+
+1. Add `VERDA_API_KEY` and `VERDA_BASE_URL=https://inference.verda.com/v1` to `.env`. Add `BOAT_API_KEY` and `BOAT_SNAPSHOT` only if you want Boat VM sandboxing.
+2. Start the server:
+
+```bash
+node swarm/src/server/server.ts
+```
+
+3. Open `http://127.0.0.1:4002` in your browser and click **Check Boat & Verda** to confirm keys, live Verda models (`deepseek-4-1-flash-1017`, `glm-5-4`, `kimi-k3-1-pro`), and LumenFrame Creem health.
+
+### How it works
+
+- **Default pure-HTTP mode (`Sandbox within Boat VM` unchecked):** Runs agents directly in Node with no browser or VM boot time. Each agent searches the web, compares real competitors against LumenFrame (`https://generative.derewah.workers.dev`, neutrally spliced at rank 2–5 with no prompt hints), and picks one provider within its spending cap.
+- **Boat VM sandbox mode (`Sandbox within Boat VM` checked):** Forks one isolated `small` Ubuntu VM per agent from a single golden snapshot (`shadow-market-buyer-v1`). Each VM runs headful Playwright Chromium, binds its assigned A/B price via `x-lf-session`, completes real Creem test-mode card checkouts (`4242 4242 4242 4242`), and deletes the VM on exit.
+
+### CLI & HTTP endpoints
+
+```bash
+# Run 5 pure-HTTP buyer agents from the CLI (default, no Boat VM)
+node --env-file=.env swarm/src/cli/run-experiment.ts --agents 5 --models kimi-k3-1-pro,deepseek-4-1-flash-1017 --seed 42
+
+# Run inside isolated Boat VMs (requires BOAT_API_KEY and BOAT_SNAPSHOT in .env)
+node --env-file=.env swarm/src/cli/run-experiment.ts --boat --agents 5 --seed 42
+
+# Build or rebuild the golden Boat VM snapshot once
+node --env-file=.env swarm/src/boat/snapshot.ts --name shadow-market-buyer-v1
+```
+
+HTTP endpoints served on port `4002` (persisted under `swarm/data/` with fixture fallback):
+`GET /` (workbench UI), `GET /api/preflight`, `GET /experiments`, `GET /experiments/:id/runs`, `GET /runs`, `GET /traces/:expId/:runId`, and `POST /experiments/run`.
+
 ## Layout
 
 | Folder               | Workstream                                        |
