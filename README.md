@@ -63,29 +63,6 @@ Scroll to `#telemetry` to inspect the 6-stage agent checkout funnel (`Searching 
 
 ---
 
-## Architecture
-
-Four Cloudflare Workers share a single D1 database (`arctic26`) and communicate over Cloudflare Service Bindings (avoiding public Worker-to-Worker hops and keeping `arctic26-swarm` private):
-
-```mermaid
-flowchart LR
-  User["Founder / Browser"] --> Dash["arctic26-dashboard<br/>Vite + React + Worker"]
-  Dash -- "SWARM_SERVICE<br/>/api/simulation/*" --> Swarm["arctic26-swarm<br/>Internal Worker"]
-  Dash -- "MOCK_SERVICE" --> Mock["generative (LumenFrame)<br/>Target Product"]
-  Dash --> D1[("Cloudflare D1<br/>arctic26")]
-  Swarm -- "SELF_SERVICE fan-out" --> Swarm
-  Swarm -- "OpenAI-compat API" --> Verda["Verda Inference<br/>DeepSeek / GLM / Kimi"]
-  Swarm -- "Ubuntu VMs (optional)" --> Boat["Boat Sandboxes<br/>Playwright Chromium"]
-  Swarm -- "MOCK_SERVICE" --> Mock
-  Swarm --> D1
-  Mock -- "Test-mode checkouts &<br/>signed webhooks" --> Creem["Creem API"]
-  Mock --> D1
-  Market["arctic26-market<br/>Competitor History"] -- "Search, Fetch, Monitors" --> Keenable["Keenable API"]
-  Market --> D1
-```
-
----
-
 ## Sponsor Stack
 
 | Sponsor      | Role in CALIBRE                                 | Live Integration                                                                                                                                |
