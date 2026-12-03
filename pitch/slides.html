@@ -338,40 +338,44 @@
     /* SLIDE 3: ARCHITECTURE DIAGRAM */
     .arch-grid {
       display: grid;
-      grid-template-columns: 0.92fr auto 1.35fr;
-      gap: 20px;
+      grid-template-columns: 1fr auto 1.25fr;
+      gap: 24px;
       align-items: stretch;
+      flex: 1;
+      max-height: 410px;
     }
 
     .arch-box {
-      border-radius: 22px;
-      padding: 22px 24px;
+      border-radius: 26px;
+      padding: 26px 28px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 14px;
+      gap: 16px;
     }
 
     .arch-left {
       background: #ffffff;
-      border: 2.5px solid var(--creem);
-      box-shadow: 0 14px 36px rgba(255, 107, 74, 0.12);
+      border: 3px solid var(--creem);
+      box-shadow: 0 20px 48px rgba(255, 107, 74, 0.16);
     }
 
     .arch-right {
-      background: linear-gradient(155deg, #f7f3ff 0%, #eef5ff 100%);
-      border: 2.5px solid var(--calibre);
-      box-shadow: 0 14px 36px rgba(124, 58, 237, 0.12);
+      background: linear-gradient(155deg, #f5f0ff 0%, #eaf3ff 100%);
+      border: 3px solid var(--calibre);
+      box-shadow: 0 20px 48px rgba(124, 58, 237, 0.16);
     }
 
     .node {
       background: #ffffff;
-      border: 1.5px solid #cbd5e1;
-      border-radius: 14px;
-      padding: 14px 16px;
+      border: 2px solid #cbd5e1;
+      border-radius: 18px;
+      padding: 22px 24px;
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      justify-content: center;
+      gap: 8px;
+      flex: 1;
     }
 
     .node.creem-node { border-color: var(--creem); background: var(--creem-soft); }
@@ -382,19 +386,28 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      font-weight: 800;
-      font-size: 18px;
+      gap: 12px;
+      font-weight: 900;
+      font-size: clamp(22px, 2.2vw, 30px);
+      letter-spacing: -0.025em;
     }
 
-    .node-head img { height: 26px; width: auto; border-radius: 6px; }
-    .node p { font-size: 13.5px; color: var(--muted); line-height: 1.35; }
+    .node-head img { height: 34px; width: auto; border-radius: 8px; }
+    .node .mini-tag {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
 
     .v-arrow {
       text-align: center;
       font-family: var(--mono);
-      font-weight: 800;
-      font-size: 13px;
+      font-weight: 900;
+      font-size: 28px;
+      line-height: 1;
       color: var(--creem);
     }
 
@@ -403,24 +416,35 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: 12px;
       text-align: center;
       font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 800;
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
       color: var(--calibre);
-      max-width: 135px;
+      padding: 0 4px;
     }
 
-    .h-connector .arrow-line {
-      font-size: 34px;
+    .h-connector .arrow-badge {
+      width: 84px;
+      height: 84px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--calibre), var(--keenable), var(--creem));
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 46px;
       line-height: 1;
+      box-shadow: 0 16px 38px rgba(124, 58, 237, 0.35);
     }
 
     .sub-grid-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 12px;
+      gap: 16px;
+      flex: 1;
     }
 
     /* SLIDE 4 & 5: SPONSOR DEEP DIVES */
@@ -707,73 +731,64 @@
       </div>
 
       <div class="body">
-        <span class="pill-tag pill-calibre">03 · HOW IT WORKS</span>
-        <h2><span class="hl-creem">Creem</span> powered by <span class="hl-calibre">Calibre</span>.</h2>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <h1><span class="hl-calibre">Calibre</span></h1>
+          <span class="pill-tag pill-calibre">03 · ARCHITECTURE</span>
+        </div>
 
         <div class="arch-grid">
           <!-- LEFT: SERVICE + CREEM -->
           <div class="arch-box arch-left">
-            <div style="font-family:var(--mono);font-size:12px;font-weight:800;color:var(--creem);letter-spacing:0.08em;">
-              YOUR PRODUCTION STORE
-            </div>
             <div class="node">
               <div class="node-head">
-                <span>Target Service</span>
-                <span class="pill-tag pill-creem" style="font-size:11px;padding:3px 9px;">LumenFrame</span>
+                <span>LumenFrame</span>
               </div>
-              <p>Real AI image API on Cloudflare Workers. Opaque session per price variant — <strong>zero test hints</strong>.</p>
+              <span class="mini-tag">Target Service</span>
             </div>
-            <div class="v-arrow">⇅ real checkouts + HMAC webhooks ⇅</div>
+
+            <div class="v-arrow">⇅</div>
+
             <div class="node creem-node">
               <div class="node-head">
                 <img src="./assets/creem-logo.svg" alt="Creem" />
-                <span style="font-family:var(--mono);font-size:12px;color:var(--creem);">AGENTIC SHOP</span>
               </div>
-              <p>1 live Creem product per variant (<code>credits</code>, <code>usage</code>, <code>one-time</code>, <code>monthly</code>). Verified purchases in D1.</p>
+              <span class="mini-tag" style="color:var(--creem);">Agentic Checkout</span>
             </div>
           </div>
 
-          <!-- CONNECTOR -->
+          <!-- BIG CENTRAL ARROW -->
           <div class="h-connector">
-            <span>BLIND BUYERS<br />THINK IT’S REAL</span>
-            <span class="arrow-line">⟵</span>
-            <span>REAL CHECKOUTS<br />&amp; WEBHOOKS</span>
+            <span>SIMULATED<br />BUYERS</span>
+            <div class="arrow-badge">⟵</div>
+            <span>REAL<br />PURCHASE</span>
           </div>
 
-          <!-- RIGHT: CREEM POWERED BY CALIBRE -->
+          <!-- RIGHT: CALIBRE ENGINE -->
           <div class="arch-box arch-right">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-family:var(--mono);font-size:12px;font-weight:800;color:var(--calibre);letter-spacing:0.08em;">
-                CREEM POWERED BY CALIBRE
-              </span>
-              <span class="pill-tag pill-calibre" style="font-size:11px;padding:3px 9px;">OPTIMIZATION ENGINE</span>
-            </div>
-
             <div class="sub-grid-2">
               <div class="node keenable-node">
-                <div class="node-head">
-                  <span style="display:inline-flex;align-items:center;gap:8px;color:var(--keenable);">
+                <div class="node-head" style="color:var(--keenable);">
+                  <span style="display:inline-flex;align-items:center;gap:10px;">
                     <img src="./assets/keenable-icon.png" alt="Keenable" />
                     Keenable
                   </span>
                 </div>
-                <p>Vertical competitor DB (<code>Search</code>, <code>Fetch</code>, <code>Time Machine</code>, <code>Monitors</code>). Stays outside the prompt; explains <em>why</em> share shifts.</p>
+                <span class="mini-tag" style="color:var(--keenable);">Market Intel</span>
               </div>
 
               <div class="node swarm-node">
-                <div class="node-head">
-                  <span style="color:var(--calibre);">Agent Swarm</span>
+                <div class="node-head" style="color:var(--calibre);">
+                  <span>Agent Swarm</span>
                 </div>
-                <p><strong>Boat</strong> Ubuntu VMs + <strong>Verda</strong> open-weight models. Assigned use-case, budget &amp; 5 prompt paraphrases.</p>
+                <span class="mini-tag">Boat · Verda</span>
               </div>
             </div>
 
-            <div class="node" style="background:var(--ink);color:#ffffff;border-color:var(--ink);">
-              <div class="node-head" style="font-size:15px;">
-                <span>📊 Live Calibre Price Map &amp; Timeline</span>
-                <span style="font-family:var(--mono);font-size:12px;color:#93c5fd;">Cloudflare D1</span>
+            <div class="node" style="background:var(--ink);color:#ffffff;border-color:var(--ink);flex:0.65;">
+              <div class="node-head" style="font-size:clamp(18px,1.8vw,24px);">
+                <span>Creem × Calibre Engine</span>
+                <span style="font-family:var(--mono);font-size:13px;color:#93c5fd;">OPTIMIZER</span>
               </div>
-              <p style="color:#cbd5e1;">Finds clearing price &amp; winning billing model — then updates Creem between runs.</p>
             </div>
           </div>
         </div>
