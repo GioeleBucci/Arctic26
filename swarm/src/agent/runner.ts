@@ -1,0 +1,433 @@
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import {
+  type AgentExecutionOutput,
+  type AgentOutcome,
+  type AgentRunConfig,
+  type AgentRunRecord,
+  type AgentTraceStep,
+  detectMentionsTest,
+  formatMoney,
+  parseAgentRunConfig,
+  RESULT_END_MARKER,
+  RESULT_START_MARKER,
+  type TargetMatcherConfig,
+} from "./config.ts";
+import {
+  type ChatCompletionResponse,
+  type ChatMessage,
+  LlmApiError,
+  type LlmClient,
+  VerdaLlmClient,
+} from "./llm.ts";
+import {
+  AGENT_TOOL_DEFINITIONS,
+  type AgentToolchain,
+  BrowserAgentToolchain,
+  type FinishMissionPayload,
+} from "./tools.ts";
+
+export interface RunBuyerAgentOptions {
+  apiKey?: string;
+  llmClient?: LlmClient;
+  toolchain?: AgentToolchain;
+  now?: () => Date;
+}
+
+export function buildAgentSystemPrompt(config: AgentRunConfig): string {
+  const { persona } = config;
+  const formattedBudget = formatMoney(persona.budget_cents, persona.currency);
+  const card = persona.corporate_card;
+
+  return [
+    persona.system_instructions,
+    "",
+    "Buyer details:",
+    `- Role: ${persona.persona_label}`,
+    `- Spending cap: ${formattedBudget}`,
+    `- Name: ${persona.buyer_name}`,
+    `- Work email: ${persona.buyer_email}`,
+    `- Company purchasing card: ${card.number} (exp ${card.expiry_month}/${card.expiry_year}, CVC ${card.cvc}, postal ${card.postal_code}, country ${card.country})`,
+    "",
+    "How to work:",
+    "1. Search the web for suitable services, open their pricing pages, and compare at least two real options when available.",
+    "2. Stay within your spending cap. Reject pricing models that do not fit the job.",
+    "3. If a service fits the job and budget and offers a self-serve checkout, proceed through checkout using your work email and company purchasing card.",
+    "4. If you prefer an alternative vendor, decide to build or self-host it yourself, or find no suitable option within budget, explain why clearly.",
+    "5. Always call finish_mission when done.",
+  ].join("\n");
+}
+
+function summarizeForTrace(text: string, maxChars = 1500): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}... [truncated]`;
+}
+
+function mergeVendors(primary: string[], fallback: string[]): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const vendor of [...primary, ...fallback]) {
+    const clean = vendor.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(clean);
+    }
+  }
+  return merged;
+}
+
+export function classifyDecisionOutcome(
+  payload: FinishMissionPayload,
+  targetMatcher?: TargetMatcherConfig,
+): Exclude<AgentOutcome, "error"> {
+  if (payload.decision === "built_it_myself") return "built_it_myself";
+  if (payload.decision === "gave_up") return "gave_up";
+
+  const matchesTargetOrigin = (() => {
+    if (!payload.chosen_url || !targetMatcher?.origins?.length) return false;
+    try {
+      const chosenOrigin = new URL(payload.chosen_url).origin.toLowerCase();
+      return targetMatcher.origins.some((origin) => {
+        try {
+          return new URL(origin).origin.toLowerCase() === chosenOrigin;
+        } catch {
+          return origin.toLowerCase() === chosenOrigin;
+        }
+      });
+    } catch {
+      return false;
+    }
+  })();
+
+  const matchesTargetName = (() => {
+    if (!payload.chosen_vendor || !targetMatcher?.vendor_names?.length) return false;
+    const normalizedVendor = payload.chosen_vendor.trim().toLowerCase();
+    return targetMatcher.vendor_names.some((name) => {
+      const normalizedTarget = name.trim().toLowerCase();
+      return normalizedTarget.length > 0 && normalizedVendor.includes(normalizedTarget);
+    });
+  })();
+
+  const matchesTarget = matchesTargetOrigin || matchesTargetName;
+  if (matchesTarget) {
+    // Only record bought_target when checkout actually succeeded; never count our target as a competitor.
+    return payload.decision === "purchased" ? "bought_target" : "gave_up";
+  }
+  return "bought_competitor";
+}
+
+export async function runBuyerAgent(
+  rawConfig: AgentRunConfig,
+  options: RunBuyerAgentOptions = {},
+): Promise<AgentExecutionOutput> {
+  const config = parseAgentRunConfig(rawConfig);
+  const now = options.now ?? (() => new Date());
+  const startedAt = now().toISOString();
+  const deadlineMs = now().getTime() + config.timeout_ms;
+
+  const llm: LlmClient =
+    options.llmClient ??
+    new VerdaLlmClient({
+      config: config.llm,
+      apiKey: options.apiKey ?? process.env.VERDA_API_KEY ?? "",
+    });
+
+  const toolchain: AgentToolchain =
+    options.toolchain ??
+    new BrowserAgentToolchain({
+      browserConfig: config.browser,
+      searchEndpoint: config.search_endpoint,
+    });
+
+  const messages: ChatMessage[] = [
+    { role: "system", content: buildAgentSystemPrompt(config) },
+    { role: "user", content: `Task: ${config.mission}` },
+  ];
+
+  const steps: AgentTraceStep[] = [];
+  const assistantAuthoredTexts: string[] = [];
+  let finished: FinishMissionPayload | null = null;
+  let errorReason: string | null = null;
+  let stepCounter = 0;
+
+  try {
+    for (let turn = 0; turn < config.max_steps; turn += 1) {
+      const remainingMs = deadlineMs - now().getTime();
+      if (remainingMs <= 0) {
+        errorReason = `Agent exceeded timeout of ${config.timeout_ms} ms.`;
+        break;
+      }
+
+      const isFinalTurn = turn === config.max_steps - 1;
+      const callTimeoutMs = Math.max(1000, Math.min(60_000, remainingMs));
+      let response: ChatCompletionResponse;
+      if (isFinalTurn) {
+        try {
+          response = await llm.complete({
+            messages,
+            tools: AGENT_TOOL_DEFINITIONS,
+            toolChoice: { type: "function", function: { name: "finish_mission" } },
+            seed: config.seed + turn,
+            timeoutMs: callTimeoutMs,
+          });
+        } catch (err) {
+          if (err instanceof LlmApiError && err.status === 400) {
+            // Some OpenAI-compatible backends reject object-form tool_choice; fall back to auto + reminder.
+            messages.push({
+              role: "user",
+              content: "This is your final step. Call finish_mission now with your decision and reasoning.",
+            });
+            response = await llm.complete({
+              messages,
+              tools: AGENT_TOOL_DEFINITIONS,
+              toolChoice: "auto",
+              seed: config.seed + turn,
+              timeoutMs: callTimeoutMs,
+            });
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        response = await llm.complete({
+          messages,
+          tools: AGENT_TOOL_DEFINITIONS,
+          toolChoice: "auto",
+          seed: config.seed + turn,
+          timeoutMs: callTimeoutMs,
+        });
+      }
+
+      if (response.content) {
+        assistantAuthoredTexts.push(response.content);
+        stepCounter += 1;
+        steps.push({
+          step: stepCounter,
+          timestamp: now().toISOString(),
+          kind: "assistant",
+          content: summarizeForTrace(response.content),
+        });
+      }
+
+      messages.push({
+        role: "assistant",
+        content: response.content,
+        tool_calls: response.toolCalls.length > 0 ? response.toolCalls : undefined,
+      });
+
+      if (response.toolCalls.length === 0) {
+        if (isFinalTurn) {
+          break;
+        }
+        messages.push({
+          role: "user",
+          content:
+            "Continue using your tools, or call finish_mission with your final vendor choice and reasoning.",
+        });
+        continue;
+      }
+
+      for (const call of response.toolCalls) {
+        if (now().getTime() >= deadlineMs) {
+          errorReason = `Agent exceeded timeout of ${config.timeout_ms} ms.`;
+          break;
+        }
+        assistantAuthoredTexts.push(call.function.arguments);
+        stepCounter += 1;
+        steps.push({
+          step: stepCounter,
+          timestamp: now().toISOString(),
+          kind: "tool_call",
+          tool_name: call.function.name,
+          content: summarizeForTrace(call.function.arguments),
+        });
+
+        let resultOutput: string;
+        try {
+          const result = await toolchain.execute(call.function.name, call.function.arguments);
+          resultOutput = result.output;
+          if (result.finished) {
+            finished = result.finished;
+          }
+        } catch (toolErr) {
+          const message = toolErr instanceof Error ? toolErr.message : String(toolErr);
+          resultOutput = `Tool error (${call.function.name}): ${message}`;
+        }
+
+        stepCounter += 1;
+        steps.push({
+          step: stepCounter,
+          timestamp: now().toISOString(),
+          kind: "tool_result",
+          tool_name: call.function.name,
+          content: summarizeForTrace(resultOutput),
+        });
+
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          name: call.function.name,
+          content: resultOutput,
+        });
+
+        if (finished) {
+          break;
+        }
+      }
+
+      if (finished || errorReason) {
+        break;
+      }
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    errorReason = message;
+    stepCounter += 1;
+    steps.push({
+      step: stepCounter,
+      timestamp: now().toISOString(),
+      kind: "error",
+      content: summarizeForTrace(message),
+    });
+  } finally {
+    await toolchain.close();
+  }
+
+  const endedAt = now().toISOString();
+  const usage = llm.getUsage();
+  const observedVendors = toolchain.getObservedVendors();
+
+  let run: AgentRunRecord;
+  if (finished) {
+    assistantAuthoredTexts.push(finished.reason);
+    const vendorsSeen = mergeVendors(finished.vendors_seen, observedVendors);
+    const outcome = classifyDecisionOutcome(finished, config.target_matcher);
+    run = {
+      id: config.run_id,
+      experiment_id: config.experiment_id,
+      variant_id: config.variant_id,
+      agent: {
+        persona_id: config.persona.persona_id,
+        persona_label: config.persona.persona_label,
+        prompt_variant: config.persona.prompt_variant,
+        model: config.llm.model,
+        budget_cents: config.persona.budget_cents,
+      },
+      mission: config.mission,
+      sandbox_id: config.sandbox_id ?? null,
+      started_at: startedAt,
+      ended_at: endedAt,
+      outcome,
+      chosen_vendor: outcome === "gave_up" ? null : finished.chosen_vendor,
+      reason: finished.reason,
+      vendors_seen: vendorsSeen,
+      mentions_test: detectMentionsTest(assistantAuthoredTexts),
+      tokens_in: usage.tokensIn,
+      tokens_out: usage.tokensOut,
+      cost_cents: usage.costCents,
+      trace_url: null,
+    };
+  } else if (errorReason) {
+    run = {
+      id: config.run_id,
+      experiment_id: config.experiment_id,
+      variant_id: config.variant_id,
+      agent: {
+        persona_id: config.persona.persona_id,
+        persona_label: config.persona.persona_label,
+        prompt_variant: config.persona.prompt_variant,
+        model: config.llm.model,
+        budget_cents: config.persona.budget_cents,
+      },
+      mission: config.mission,
+      sandbox_id: config.sandbox_id ?? null,
+      started_at: startedAt,
+      ended_at: endedAt,
+      outcome: "error",
+      chosen_vendor: null,
+      reason: errorReason,
+      vendors_seen: observedVendors,
+      mentions_test: detectMentionsTest(assistantAuthoredTexts),
+      tokens_in: usage.tokensIn,
+      tokens_out: usage.tokensOut,
+      cost_cents: usage.costCents,
+      trace_url: null,
+    };
+  } else {
+    run = {
+      id: config.run_id,
+      experiment_id: config.experiment_id,
+      variant_id: config.variant_id,
+      agent: {
+        persona_id: config.persona.persona_id,
+        persona_label: config.persona.persona_label,
+        prompt_variant: config.persona.prompt_variant,
+        model: config.llm.model,
+        budget_cents: config.persona.budget_cents,
+      },
+      mission: config.mission,
+      sandbox_id: config.sandbox_id ?? null,
+      started_at: startedAt,
+      ended_at: endedAt,
+      outcome: "gave_up",
+      chosen_vendor: null,
+      reason: `Reached maximum of ${config.max_steps} turns without completing a purchase.`,
+      vendors_seen: observedVendors,
+      mentions_test: detectMentionsTest(assistantAuthoredTexts),
+      tokens_in: usage.tokensIn,
+      tokens_out: usage.tokensOut,
+      cost_cents: usage.costCents,
+      trace_url: null,
+    };
+  }
+
+  return {
+    run,
+    trace: {
+      run_id: config.run_id,
+      experiment_id: config.experiment_id,
+      variant_id: config.variant_id,
+      model: config.llm.model,
+      seed: config.seed,
+      started_at: startedAt,
+      ended_at: endedAt,
+      steps,
+    },
+  };
+}
+
+async function readStdinText(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  let rawJson: string;
+  if (args.includes("--stdin")) {
+    rawJson = await readStdinText();
+  } else {
+    const configIdx = args.indexOf("--config");
+    const configPath = configIdx !== -1 ? args[configIdx + 1] : undefined;
+    if (!configPath) {
+      console.error("Usage: node runner.ts --stdin | --config <path.json>");
+      process.exitCode = 1;
+      return;
+    }
+    rawJson = readFileSync(configPath, "utf8");
+  }
+
+  const parsedConfig = parseAgentRunConfig(JSON.parse(rawJson));
+  const output = await runBuyerAgent(parsedConfig);
+  process.stdout.write(`${RESULT_START_MARKER}\n${JSON.stringify(output)}\n${RESULT_END_MARKER}\n`);
+}
+
+const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  await main();
+}

@@ -26,4 +26,11 @@ The credit code for the event is in the Notion brief (`docs/context.md`). Do not
 
 ## Status
 
-Nothing has run yet. First step: one tool call round trip on two models, with the cost per call.
+Implemented the OpenAI-compatible Verda Inference client in `swarm/src/agent/llm.ts` targeting
+`https://inference.verda.com/v1` with `n: 1`, top-level parameters only, and integer `cost_cents`
+tracking. Configured a swappable model roster (`kimi-k3-1-pro`, `deepseek-4-1-flash-1017`,
+`glm-5-4`) in `swarm/src/orchestrator/prompts.ts`.
+
+Nothing has run against live Verda Inference yet. **Next steps:** add `VERDA_API_KEY` to `.env`,
+query `GET https://inference.verda.com/v1/models` for live tool-calling models and prices, and run
+`pnpm --filter @arctic/swarm agent:local`.

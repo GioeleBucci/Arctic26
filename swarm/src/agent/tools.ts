@@ -1,0 +1,772 @@
+import type { AgentBrowserConfig } from "./config.ts";
+import type { ChatToolDefinition, FetchLike } from "./llm.ts";
+
+export const DEFAULT_KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search/public";
+const MAX_PAGE_TEXT_CHARS = 6000;
+const MAX_ELEMENTS = 60;
+
+export interface SearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+/** Neutral buyer-facing decisions (never hints that a 'target' exists). */
+export type BuyerDecisionKind = "purchased" | "selected_vendor" | "built_it_myself" | "gave_up";
+
+export interface FinishMissionPayload {
+  decision: BuyerDecisionKind;
+  chosen_vendor: string | null;
+  chosen_url?: string;
+  reason: string;
+  vendors_seen: string[];
+  purchase_summary?: string;
+}
+
+export interface ToolExecutionResult {
+  output: string;
+  finished?: FinishMissionPayload;
+}
+
+export interface AgentToolchain {
+  execute(name: string, argsJson: string): Promise<ToolExecutionResult>;
+  getObservedVendors(): string[];
+  close(): Promise<void>;
+}
+
+/** Minimal structural types for optional dynamic Playwright import (keeps zero lockfile bloat). */
+interface PlaywrightLocator {
+  first(): PlaywrightLocator;
+  click(options?: { timeout?: number }): Promise<void>;
+  fill(value: string, options?: { timeout?: number }): Promise<void>;
+  selectOption?(value: string | { label: string }, options?: { timeout?: number }): Promise<string[]>;
+  evaluate?<T>(fn: (el: unknown) => T): Promise<T>;
+}
+
+interface PlaywrightRoute {
+  request(): { url(): string; headers(): Record<string, string> };
+  continue(overrides?: { headers?: Record<string, string> }): Promise<void>;
+}
+
+interface PlaywrightPage {
+  goto(url: string, options?: { waitUntil?: string; timeout?: number }): Promise<unknown>;
+  title(): Promise<string>;
+  url(): string;
+  waitForLoadState(state?: string, options?: { timeout?: number }): Promise<void>;
+  /** Playwright accepts at most one serializable arg; pass an object for multiple values. */
+  evaluate<T, Arg = undefined>(fn: (arg: Arg) => T, arg?: Arg): Promise<T>;
+  locator(selector: string): PlaywrightLocator;
+}
+
+interface PlaywrightContext {
+  route(pattern: string, handler: (route: PlaywrightRoute) => Promise<void>): Promise<void>;
+  newPage(): Promise<PlaywrightPage>;
+  on?(event: "page", listener: (page: PlaywrightPage) => void): void;
+}
+
+interface PlaywrightBrowser {
+  newContext(options?: Record<string, unknown>): Promise<PlaywrightContext>;
+  close(): Promise<void>;
+}
+
+interface PlaywrightModule {
+  chromium: {
+    launch(options?: Record<string, unknown>): Promise<PlaywrightBrowser>;
+  };
+}
+
+export const AGENT_TOOL_DEFINITIONS: ChatToolDefinition[] = [
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description:
+        "Search the public web for software products, pricing pages, documentation, and alternatives.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Search query text.",
+          },
+          max_results: {
+            type: "integer",
+            description: "Maximum number of results to return (1 to 10).",
+            minimum: 1,
+            maximum: 10,
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_navigate",
+      description: "Open a web page URL in the browser and read its visible text and interactive elements.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: {
+            type: "string",
+            description: "Full http:// or https:// URL to open.",
+          },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_click",
+      description: "Click an interactive element on the current page by its numeric element_id.",
+      parameters: {
+        type: "object",
+        properties: {
+          element_id: {
+            type: "integer",
+            description: "Numeric element_id shown in the current page snapshot.",
+          },
+        },
+        required: ["element_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_fill",
+      description: "Fill text into an input or textarea on the current page by its numeric element_id.",
+      parameters: {
+        type: "object",
+        properties: {
+          element_id: {
+            type: "integer",
+            description: "Numeric element_id of the form field.",
+          },
+          value: {
+            type: "string",
+            description: "Text value to type into the field.",
+          },
+        },
+        required: ["element_id", "value"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_scroll",
+      description: "Scroll the current page up or down to inspect additional pricing or checkout fields.",
+      parameters: {
+        type: "object",
+        properties: {
+          direction: {
+            type: "string",
+            enum: ["down", "up"],
+            description: "Direction to scroll.",
+          },
+        },
+        required: ["direction"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "finish_mission",
+      description:
+        "Finish the purchasing task after completing checkout, selecting a vendor, deciding to build it yourself, or walking away.",
+      parameters: {
+        type: "object",
+        properties: {
+          decision: {
+            type: "string",
+            enum: ["purchased", "selected_vendor", "built_it_myself", "gave_up"],
+            description:
+              "Use 'purchased' when checkout payment succeeded. Use 'selected_vendor' when choosing a vendor whose checkout could not be completed directly. Use 'built_it_myself' when choosing to build or self-host instead. Use 'gave_up' when no option fits.",
+          },
+          chosen_vendor: {
+            type: ["string", "null"],
+            description: "Name of the chosen vendor, or null if gave_up.",
+          },
+          chosen_url: {
+            type: "string",
+            description: "Website or pricing page URL of the chosen vendor, if any.",
+          },
+          reason: {
+            type: "string",
+            description: "Clear explanation of why you made this decision, including price and fit.",
+          },
+          vendors_seen: {
+            type: "array",
+            items: { type: "string" },
+            description: "List of vendor or product names you found and compared.",
+          },
+          purchase_summary: {
+            type: "string",
+            description: "Optional summary of plan, price paid, or checkout confirmation text.",
+          },
+        },
+        required: ["decision", "chosen_vendor", "reason", "vendors_seen"],
+      },
+    },
+  },
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stripHtmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseDuckDuckGoHtml(html: string, maxResults: number): SearchResultItem[] {
+  const results: SearchResultItem[] = [];
+  const anchorRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let match: RegExpExecArray | null = anchorRe.exec(html);
+  while (match !== null && results.length < maxResults) {
+    const rawHref = match[1] ?? "";
+    const rawTitle = stripHtmlToText(match[2] ?? "");
+    let url = rawHref;
+    const uddgMatch = /[?&]uddg=([^&]+)/.exec(rawHref);
+    if (uddgMatch?.[1]) {
+      try {
+        url = decodeURIComponent(uddgMatch[1]);
+      } catch {
+        url = rawHref;
+      }
+    }
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      results.push({ title: rawTitle || url, url, snippet: "" });
+    }
+    match = anchorRe.exec(html);
+  }
+  return results;
+}
+
+export async function searchWebKeenableOrFallback(
+  query: string,
+  maxResults: number,
+  options?: {
+    searchEndpoint?: string;
+    fetchImpl?: FetchLike;
+  },
+): Promise<{ backend: "keenable" | "duckduckgo"; results: SearchResultItem[] }> {
+  const fetchImpl = options?.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const endpoint = options?.searchEndpoint ?? DEFAULT_KEENABLE_SEARCH_URL;
+  const clampedMax = Math.max(1, Math.min(10, Math.floor(maxResults)));
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Keenable-Title": "BuyerAgent",
+      },
+      body: JSON.stringify({
+        query,
+        max_results: clampedMax,
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (response.ok) {
+      const parsed: unknown = await response.json();
+      if (isRecord(parsed) && Array.isArray(parsed.results)) {
+        const items: SearchResultItem[] = [];
+        for (const entry of parsed.results) {
+          if (!isRecord(entry)) continue;
+          const url = typeof entry.url === "string" ? entry.url : "";
+          const title = typeof entry.title === "string" ? entry.title : url;
+          const snippet =
+            typeof entry.snippet === "string"
+              ? entry.snippet
+              : typeof entry.description === "string"
+                ? entry.description
+                : "";
+          if (url) {
+            items.push({ title, url, snippet });
+          }
+          if (items.length >= clampedMax) break;
+        }
+        return { backend: "keenable", results: items };
+      }
+    }
+  } catch {
+    // Fall through to DuckDuckGo HTML fallback when Keenable is unreachable.
+  }
+
+  const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+  const ddgResponse = await fetchImpl(ddgUrl, {
+    method: "GET",
+    headers: {
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+    },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!ddgResponse.ok) {
+    throw new Error(`Fallback web search failed with HTTP ${ddgResponse.status}.`);
+  }
+  const html = await ddgResponse.text();
+  return {
+    backend: "duckduckgo",
+    results: parseDuckDuckGoHtml(html, clampedMax),
+  };
+}
+
+export interface BrowserToolchainOptions {
+  browserConfig: AgentBrowserConfig;
+  searchEndpoint?: string;
+  fetchImpl?: FetchLike;
+  playwrightLoader?: () => Promise<PlaywrightModule | null>;
+}
+
+async function defaultPlaywrightLoader(): Promise<PlaywrightModule | null> {
+  try {
+    const moduleName = "playwright";
+    const loaded: unknown = await import(moduleName);
+    if (isRecord(loaded) && isRecord(loaded.chromium) && typeof loaded.chromium.launch === "function") {
+      return loaded as unknown as PlaywrightModule;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export class BrowserAgentToolchain implements AgentToolchain {
+  private readonly browserConfig: AgentBrowserConfig;
+  private readonly searchEndpoint: string;
+  private readonly fetchImpl: FetchLike;
+  private readonly playwrightLoader: () => Promise<PlaywrightModule | null>;
+  private browser: PlaywrightBrowser | null = null;
+  private page: PlaywrightPage | null = null;
+  private latestPopupPage: PlaywrightPage | null = null;
+  private playwrightUnavailable = false;
+  private lastFallbackUrl = "";
+  private readonly observedHosts = new Set<string>();
+
+  constructor(options: BrowserToolchainOptions) {
+    this.browserConfig = options.browserConfig;
+    this.searchEndpoint = options.searchEndpoint ?? DEFAULT_KEENABLE_SEARCH_URL;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.playwrightLoader = options.playwrightLoader ?? defaultPlaywrightLoader;
+  }
+
+  getObservedVendors(): string[] {
+    return [...this.observedHosts];
+  }
+
+  private recordUrlHost(rawUrl: string): void {
+    try {
+      const parsed = new URL(rawUrl);
+      const host = parsed.hostname.replace(/^www\./, "");
+      if (host && !host.includes("duckduckgo.com")) {
+        this.observedHosts.add(host);
+      }
+    } catch {
+      // Ignore malformed URLs.
+    }
+  }
+
+  private async ensurePage(): Promise<PlaywrightPage | null> {
+    if (this.page) return this.page;
+    if (this.playwrightUnavailable) return null;
+
+    const pw = await this.playwrightLoader();
+    if (!pw) {
+      this.playwrightUnavailable = true;
+      return null;
+    }
+
+    const useHeadless = this.browserConfig.headless || !process.env.DISPLAY;
+    const launchArgs = ["--no-sandbox", "--disable-dev-shm-usage"];
+    try {
+      this.browser = await pw.chromium.launch({
+        headless: useHeadless,
+        args: launchArgs,
+      });
+    } catch (err) {
+      if (!useHeadless) {
+        // Retry headless when DISPLAY=:0 is set but Xorg is unavailable.
+        this.browser = await pw.chromium.launch({
+          headless: true,
+          args: launchArgs,
+        });
+      } else {
+        throw err;
+      }
+    }
+    const context = await this.browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    });
+    context.on?.("page", (popup) => {
+      this.latestPopupPage = popup;
+    });
+
+    const extraByOrigin = this.browserConfig.extra_headers_by_origin;
+    if (extraByOrigin && Object.keys(extraByOrigin).length > 0) {
+      await context.route("**/*", async (route) => {
+        const req = route.request();
+        let origin = "";
+        try {
+          origin = new URL(req.url()).origin;
+        } catch {
+          origin = "";
+        }
+        const matched = origin ? extraByOrigin[origin] : undefined;
+        if (matched) {
+          await route.continue({
+            headers: {
+              ...req.headers(),
+              ...matched,
+            },
+          });
+          return;
+        }
+        await route.continue();
+      });
+    }
+
+    this.page = await context.newPage();
+    return this.page;
+  }
+
+  private async settlePage(page: PlaywrightPage): Promise<void> {
+    try {
+      await page.waitForLoadState("networkidle", { timeout: 2500 });
+    } catch {
+      // Long-polling or analytics connections may keep network busy.
+    }
+  }
+
+  private async snapshotPlaywrightPage(page: PlaywrightPage): Promise<string> {
+    const title = await page.title();
+    const url = page.url();
+    this.recordUrlHost(url);
+
+    const extracted = await page.evaluate(
+      (limits: { charLimit: number; elLimit: number }) => {
+        interface DomNode {
+          tagName: string;
+          id?: string;
+          disabled?: boolean;
+          getAttribute(name: string): string | null;
+          setAttribute(name: string, value: string): void;
+          removeAttribute(name: string): void;
+          getBoundingClientRect?: () => { width: number; height: number };
+          innerText?: string;
+          value?: string;
+          options?: Iterable<{ value: string; text: string }>;
+        }
+        interface DomDoc {
+          body?: { innerText?: string };
+          querySelector(selector: string): { innerText?: string } | null;
+          querySelectorAll(selector: string): Iterable<DomNode>;
+        }
+        const win = globalThis as unknown as {
+          document?: DomDoc;
+          getComputedStyle?: (el: unknown) => { display?: string; visibility?: string };
+        };
+        const doc = win.document;
+        if (!doc) {
+          return { text: "", elements: [] as string[] };
+        }
+        // Clear previous snapshot markers so dynamic DOM updates never create duplicate IDs.
+        for (const prev of doc.querySelectorAll("[data-agent-el-id]")) {
+          prev.removeAttribute("data-agent-el-id");
+        }
+
+        const rawText = doc.body?.innerText ?? "";
+        const text = rawText.replace(/\s+\n/g, "\n").trim().slice(0, limits.charLimit);
+
+        const nodes = doc.querySelectorAll(
+          'a[href], button, input, select, textarea, [role="button"], [role="link"]',
+        );
+        const elements: string[] = [];
+        let id = 0;
+        for (const el of nodes) {
+          if (elements.length >= limits.elLimit) break;
+          const tag = el.tagName.toLowerCase();
+          const inputType = el.getAttribute("type")?.toLowerCase() ?? null;
+          if (inputType === "hidden" || el.disabled || el.getAttribute("aria-hidden") === "true") {
+            continue;
+          }
+          if (typeof win.getComputedStyle === "function") {
+            const style = win.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden") continue;
+          }
+          if (typeof el.getBoundingClientRect === "function") {
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) continue;
+          }
+
+          el.setAttribute("data-agent-el-id", String(id));
+          let associatedLabel = "";
+          if (el.id) {
+            const safeId = el.id.replace(/"/g, '\\"');
+            associatedLabel = doc.querySelector(`label[for="${safeId}"]`)?.innerText ?? "";
+          }
+          const label = (
+            el.innerText ||
+            associatedLabel ||
+            el.getAttribute("aria-label") ||
+            el.getAttribute("placeholder") ||
+            el.getAttribute("name") ||
+            el.getAttribute("title") ||
+            ""
+          )
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80);
+          const href = el.getAttribute("href");
+          const typeSuffix = inputType ? `(${inputType})` : "";
+          const hrefSuffix = href ? ` -> ${href.slice(0, 120)}` : "";
+          const valueSuffix =
+            (tag === "input" || tag === "textarea" || tag === "select") && el.value
+              ? ` [val=${String(el.value).slice(0, 40)}]`
+              : "";
+          elements.push(`[${id}] ${tag}${typeSuffix}: ${label || "(unlabeled)"}${valueSuffix}${hrefSuffix}`);
+          id += 1;
+        }
+        return { text, elements };
+      },
+      { charLimit: MAX_PAGE_TEXT_CHARS, elLimit: MAX_ELEMENTS },
+    );
+
+    const lines = [
+      `URL: ${url}`,
+      `Title: ${title}`,
+      "",
+      "Interactive elements:",
+      extracted.elements.length > 0 ? extracted.elements.join("\n") : "(none)",
+      "",
+      "Visible text:",
+      extracted.text || "(empty)",
+    ];
+    return lines.join("\n");
+  }
+
+  private async navigateFallback(url: string): Promise<string> {
+    this.recordUrlHost(url);
+    this.lastFallbackUrl = url;
+    const headers: Record<string, string> = {
+      Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+    };
+    const extraByOrigin = this.browserConfig.extra_headers_by_origin;
+    if (extraByOrigin) {
+      try {
+        const origin = new URL(url).origin;
+        const matched = extraByOrigin[origin];
+        if (matched) {
+          Object.assign(headers, matched);
+        }
+      } catch {
+        // Ignore invalid origin.
+      }
+    }
+
+    const response = await this.fetchImpl(url, { method: "GET", headers });
+    const rawHtml = await response.text();
+    const text = stripHtmlToText(rawHtml).slice(0, MAX_PAGE_TEXT_CHARS);
+    return [
+      `URL: ${response.url || url}`,
+      `HTTP Status: ${response.status}`,
+      "Mode: static-html-reader (Playwright browser unavailable in this environment)",
+      "",
+      "Visible text:",
+      text || "(empty)",
+    ].join("\n");
+  }
+
+  async execute(name: string, argsJson: string): Promise<ToolExecutionResult> {
+    let args: Record<string, unknown>;
+    try {
+      const parsed: unknown = argsJson.trim() ? JSON.parse(argsJson) : {};
+      args = isRecord(parsed) ? parsed : {};
+    } catch {
+      return { output: `Invalid JSON arguments for tool '${name}'.` };
+    }
+
+    if (name === "web_search") {
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      if (!query) {
+        return { output: "web_search requires a non-empty 'query' string." };
+      }
+      const maxResults = typeof args.max_results === "number" ? args.max_results : 6;
+      const { backend, results } = await searchWebKeenableOrFallback(query, maxResults, {
+        searchEndpoint: this.searchEndpoint,
+        fetchImpl: this.fetchImpl,
+      });
+      if (results.length === 0) {
+        return { output: `Search (${backend}) returned 0 results for '${query}'.` };
+      }
+      const formatted = results
+        .map((r, idx) => `${idx + 1}. ${r.title}\n   URL: ${r.url}\n   Snippet: ${r.snippet}`)
+        .join("\n");
+      return { output: `Search results (${backend}):\n${formatted}` };
+    }
+
+    if (name === "browser_navigate") {
+      const url = typeof args.url === "string" ? args.url.trim() : "";
+      if (!/^https?:\/\//.test(url)) {
+        return { output: "browser_navigate requires a full http:// or https:// URL." };
+      }
+      const page = await this.ensurePage();
+      if (!page) {
+        return { output: await this.navigateFallback(url) };
+      }
+      const timeout = this.browserConfig.navigation_timeout_ms ?? 25_000;
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout });
+      await this.settlePage(page);
+      return { output: await this.snapshotPlaywrightPage(page) };
+    }
+
+    if (name === "browser_click") {
+      const elementId = args.element_id;
+      if (typeof elementId !== "number" || !Number.isInteger(elementId) || elementId < 0) {
+        return { output: "browser_click requires a non-negative integer 'element_id'." };
+      }
+      const page = await this.ensurePage();
+      if (!page) {
+        const lastUrl = this.lastFallbackUrl;
+        return {
+          output: `Interactive click is unavailable in static-html-reader mode (last URL: ${lastUrl}).`,
+        };
+      }
+      this.latestPopupPage = null;
+      await page.locator(`[data-agent-el-id="${elementId}"]`).first().click({ timeout: 10_000 });
+      const activePage = this.latestPopupPage ?? page;
+      if (this.latestPopupPage) {
+        this.page = this.latestPopupPage;
+        this.latestPopupPage = null;
+      }
+      try {
+        await activePage.waitForLoadState("domcontentloaded", { timeout: 5_000 });
+      } catch {
+        // Non-navigating clicks do not trigger a new document load.
+      }
+      await this.settlePage(activePage);
+      return { output: await this.snapshotPlaywrightPage(activePage) };
+    }
+
+    if (name === "browser_fill") {
+      const elementId = args.element_id;
+      const value = args.value;
+      if (typeof elementId !== "number" || !Number.isInteger(elementId) || elementId < 0) {
+        return { output: "browser_fill requires a non-negative integer 'element_id'." };
+      }
+      if (typeof value !== "string") {
+        return { output: "browser_fill requires a string 'value'." };
+      }
+      const page = await this.ensurePage();
+      if (!page) {
+        return { output: "Form input is unavailable in static-html-reader mode." };
+      }
+      const locator = page.locator(`[data-agent-el-id="${elementId}"]`).first();
+      const tagName = locator.evaluate
+        ? await locator.evaluate((el) =>
+            String((el as { tagName?: string } | null)?.tagName ?? "").toLowerCase(),
+          )
+        : "";
+      if (tagName === "select" && locator.selectOption) {
+        try {
+          await locator.selectOption(value, { timeout: 10_000 });
+        } catch {
+          await locator.selectOption({ label: value }, { timeout: 10_000 });
+        }
+      } else {
+        await locator.fill(value, { timeout: 10_000 });
+      }
+      return { output: `Filled element [${elementId}].\n\n${await this.snapshotPlaywrightPage(page)}` };
+    }
+
+    if (name === "browser_scroll") {
+      const direction = args.direction === "up" ? "up" : "down";
+      const page = await this.ensurePage();
+      if (!page) {
+        return { output: "Scrolling is unavailable in static-html-reader mode." };
+      }
+      await page.evaluate((dir: unknown) => {
+        const win = globalThis as unknown as { scrollBy?: (x: number, y: number) => void };
+        if (typeof win.scrollBy === "function") {
+          win.scrollBy(0, dir === "up" ? -650 : 650);
+        }
+      }, direction);
+      return { output: await this.snapshotPlaywrightPage(page) };
+    }
+
+    if (name === "finish_mission") {
+      const rawDecision = args.decision;
+      if (
+        rawDecision !== "purchased" &&
+        rawDecision !== "selected_vendor" &&
+        rawDecision !== "built_it_myself" &&
+        rawDecision !== "gave_up"
+      ) {
+        return {
+          output:
+            "finish_mission decision must be one of purchased, selected_vendor, built_it_myself, or gave_up.",
+        };
+      }
+      const chosenVendor =
+        rawDecision === "gave_up"
+          ? null
+          : typeof args.chosen_vendor === "string" && args.chosen_vendor.trim()
+            ? args.chosen_vendor.trim()
+            : null;
+      const chosenUrl =
+        typeof args.chosen_url === "string" && args.chosen_url.trim() ? args.chosen_url.trim() : undefined;
+      const reason =
+        typeof args.reason === "string" && args.reason.trim()
+          ? args.reason.trim()
+          : "Decision completed without extra commentary.";
+      const vendorsSeen = Array.isArray(args.vendors_seen)
+        ? args.vendors_seen
+            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            .map((item) => item.trim())
+        : [];
+      const purchaseSummary =
+        typeof args.purchase_summary === "string" ? args.purchase_summary.trim() : undefined;
+
+      return {
+        output: "Mission decision recorded.",
+        finished: {
+          decision: rawDecision,
+          chosen_vendor: chosenVendor,
+          chosen_url: chosenUrl,
+          reason,
+          vendors_seen: vendorsSeen,
+          purchase_summary: purchaseSummary,
+        },
+      };
+    }
+
+    return { output: `Unknown tool '${name}'.` };
+  }
+
+  async close(): Promise<void> {
+    if (this.browser) {
+      try {
+        await this.browser.close();
+      } finally {
+        this.browser = null;
+        this.page = null;
+        this.latestPopupPage = null;
+      }
+    }
+  }
+}

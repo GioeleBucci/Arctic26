@@ -33,5 +33,11 @@ Adapted from the snippet on the Boat "Use from a coding agent" page.
 
 ## Status
 
-Nothing has run yet. First step: make the buyer snapshot, fork one sandbox from it, run one agent,
-delete the sandbox.
+Implemented `swarm/src/boat/client.ts` (native `fetch` client), `swarm/src/boat/snapshot.ts`, and
+the parallel scheduler in `swarm/src/orchestrator/scheduler.ts`. Sandboxes default to `small`
+(2 vCPU, 4 GB RAM), `noEnv: true`, atomic `count` batching, per-command secret env, and
+unconditional `DELETE` with `X-Ascii-Confirm-Delete`.
+
+Local `boat` CLI is installed (`~/.local/bin/boat`), but nothing has run against the live Boat API yet.
+**Next steps:** run `boat login`, save `BOAT_API_KEY` to `.env`, run `boat limits --all --json`, and
+build the golden snapshot with `pnpm --filter @arctic/swarm snapshot:build`.

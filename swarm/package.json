@@ -3,6 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "node src/server/server.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "snapshot:build": "node src/boat/snapshot.ts",
+    "agent:local": "node src/cli/run-agent.ts",
+    "experiment:run": "node src/cli/run-experiment.ts"
+  },
   "dependencies": {
     "@arctic/contracts": "workspace:*"
   }
