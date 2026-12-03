@@ -203,9 +203,23 @@ h1 em {
   margin-bottom: 8px;
 }
 
+.rail-guide {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--slate);
+}
+
 /* Billing Mode Picker */
 .mode-block {
-  margin-top: 18px;
+  margin-top: 14px;
+}
+
+.mode-hint {
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--slate);
 }
 
 .mode-grid {
@@ -483,6 +497,10 @@ h1 em {
   pointer-events: none;
   display: flex;
   align-items: center;
+  transition:
+    left 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
 }
 
 .comp-icon-box {
@@ -698,6 +716,37 @@ h1 em {
   color: var(--cobalt);
   font-size: 9px;
   font-weight: 600;
+}
+
+.dock-mode-tabs {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  background: var(--snow);
+}
+
+.dock-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--slate);
+  padding: 5px 11px;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.dock-tab.active {
+  background: var(--fjord);
+  color: var(--white);
+  font-weight: 600;
+}
+
+.dock-history-body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 2px 6px;
 }
 
 .curve-dock-actions {

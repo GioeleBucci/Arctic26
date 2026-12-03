@@ -349,16 +349,21 @@ export function DynamicDitherMap({
             if (x < -10 || x > rw + 10 || y < -10 || y > rh + 10) continue;
 
             const px = ((pt.prevPrice - vMinP) / spanP) * rw;
-            const py = ((vMaxV - pt.pack) / spanV) * rh;
+            const py = ((vMaxV - pt.prevPack) / spanV) * rh;
             const dx = x - px;
             const dy = y - py;
+            const dist = Math.hypot(dx, dy);
 
-            if (dx * dx + dy * dy > 0.3) {
+            if (dist > 0.35) {
+              const tailLen = Math.min(18 * dpr, dist * 4.5);
+              const ux = dx / dist;
+              const uy = dy / dist;
               sctx.beginPath();
-              sctx.moveTo(x - dx * 5.5, y - dy * 5.5);
+              sctx.moveTo(x - ux * tailLen, y - uy * tailLen);
               sctx.lineTo(x, y);
-              sctx.strokeStyle = pt.chosen === "you" ? "rgba(29, 78, 216, 0.45)" : "rgba(11, 18, 32, 0.35)";
-              sctx.lineWidth = 1.4 * dpr;
+              sctx.strokeStyle = pt.chosen === "you" ? "rgba(29, 78, 216, 0.48)" : "rgba(11, 18, 32, 0.34)";
+              sctx.lineWidth = 1.45 * dpr;
+              sctx.lineCap = "round";
               sctx.stroke();
             }
 
@@ -434,7 +439,7 @@ export function DynamicDitherMap({
   }
 
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
-  const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day));
+  const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day, offer.billingMode));
   const packTicks = [50, 150, 250, 350, 450];
 
   const curveScreenPoints = curvePoints.map((pt) => {

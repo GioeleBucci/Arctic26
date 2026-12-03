@@ -38,6 +38,7 @@ import {
 
 type Route = "map" | "simulation";
 type DataMode = "market" | "mock";
+type DockMode = "price" | "history";
 
 function readRoute(): Route {
   return window.location.pathname.startsWith("/simulation") ? "simulation" : "map";
@@ -58,12 +59,13 @@ const FALLBACK_CURVE_POINT: CreemCurvePoint = {
 function defaultCurveIndex(points: CreemCurvePoint[]): number {
   const winningIdx = points.findIndex((p) => p.id === "var_credits390");
   if (winningIdx >= 0) return winningIdx;
-  return Math.min(2, Math.max(0, points.length - 1));
+  return Math.min(1, Math.max(0, points.length - 1));
 }
 
 export function App() {
   const [route, setRoute] = useState<Route>(readRoute);
   const [dataMode, setDataMode] = useState<DataMode>("market");
+  const [dockMode, setDockMode] = useState<DockMode>("price");
 
   // Live market/ snapshot state (starts immediately from local seed, hydrates from Worker)
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
@@ -75,9 +77,8 @@ export function App() {
   const [curvePoints, setCurvePoints] = useState<CreemCurvePoint[]>(DEFAULT_CREEM_CURVE_POINTS);
   const [creemDbLive, setCreemDbLive] = useState<boolean>(false);
   const [curvePos, setCurvePos] = useState<number>(() => defaultCurveIndex(DEFAULT_CREEM_CURVE_POINTS));
-  const [billingOverride, setBillingOverride] = useState<PricingModel | null>(null);
+  const [billingMode, setBillingMode] = useState<PricingModel>("credits");
 
-  const [timeOpen, setTimeOpen] = useState<boolean>(false);
   const [day, setDay] = useState<number>(LIVE_TOTAL_DAYS);
   const [playingTime, setPlayingTime] = useState<boolean>(false);
 
@@ -158,13 +159,19 @@ export function App() {
     if (next === dataMode) return;
     setDataMode(next);
     setPlayingTime(false);
-    setBillingOverride(null);
     if (next === "market") {
       setDay(LIVE_TOTAL_DAYS);
       setCurvePos(defaultCurveIndex(curvePoints));
     } else {
       setDay(TOTAL_DAYS);
       setCurvePos(Math.min(curvePoints.length - 1, Math.max(0, curvePoints.length - 2)));
+    }
+  }
+
+  function switchDockMode(next: DockMode) {
+    setDockMode(next);
+    if (next !== "history") {
+      setPlayingTime(false);
     }
   }
 
@@ -195,9 +202,9 @@ export function App() {
     return {
       pricePerImg: Math.round(sampled.x * 1000) / 1000,
       packImages: Math.round(sampled.y / 5) * 5,
-      billingMode: billingOverride ?? nearestPoint.pricingModel,
+      billingMode,
     };
-  }, [clampedCurvePos, curvePoints, billingOverride, nearestPoint.pricingModel]);
+  }, [clampedCurvePos, curvePoints, billingMode]);
 
   const clampedDay = Math.min(day, totalDays);
   const stats = useMemo(
@@ -205,7 +212,7 @@ export function App() {
     [offer, clampedDay, competitors, scale],
   );
 
-  // Compute demand curve (% of agents buying LumenFrame) across every Creem test point
+  // Demand curve (% of agents buying LumenFrame) across every Creem test point in the active billing mode
   const curveCuts = useMemo(
     () =>
       curvePoints.map((pt) => {
@@ -213,7 +220,7 @@ export function App() {
           {
             pricePerImg: pt.pricePerImg,
             packImages: pt.packImages,
-            billingMode: billingOverride ?? pt.pricingModel,
+            billingMode,
           },
           clampedDay,
           competitors,
@@ -221,12 +228,13 @@ export function App() {
         );
         return res.youPct;
       }),
-    [curvePoints, billingOverride, clampedDay, competitors, scale],
+    [curvePoints, billingMode, clampedDay, competitors, scale],
   );
 
   const activeCompetitors = useMemo(
-    () => competitors.map((c) => getCompetitorAtDay(c, clampedDay)).filter((c) => c.presence > 0.1),
-    [competitors, clampedDay],
+    () =>
+      competitors.map((c) => getCompetitorAtDay(c, clampedDay, billingMode)).filter((c) => c.presence > 0.1),
+    [competitors, clampedDay, billingMode],
   );
 
   const topRivalName = useMemo(() => {
@@ -247,19 +255,13 @@ export function App() {
     [offer, stats.youPct, topRivalName],
   );
 
-  function handleSelectBillingMode(mode: PricingModel) {
-    const matchIdx = curvePoints.findIndex((p) => p.pricingModel === mode);
-    if (matchIdx >= 0) {
-      setCurvePos(matchIdx);
-      setBillingOverride(null);
-    } else {
-      setBillingOverride(mode);
-    }
-  }
+  const activeBillingSpec = useMemo(
+    () => BILLING_MODES.find((m) => m.id === billingMode) ?? BILLING_MODES[0],
+    [billingMode],
+  );
 
   function handleSelectCurveIndex(idx: number) {
     setCurvePos(idx);
-    setBillingOverride(null);
   }
 
   function togglePlayTime() {
@@ -269,7 +271,7 @@ export function App() {
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
 
-  // Build smooth cubic Bezier SVG path for the inline Creem Demand Curve sparkline
+  // Smooth cubic Bezier SVG path for the inline Creem Conversion Curve sparkline
   const sparkCoords = curvePoints.map((pt, idx) => {
     const x = 16 + (idx / maxCurveIdx) * 968;
     const pct = curveCuts[idx] ?? 0;
@@ -354,28 +356,33 @@ export function App() {
               <h1>
                 Price for <em>autonomous</em> buyers.
               </h1>
+              <p className="rail-guide">
+                Pick a billing model below, then slide your Creem test price on the right to see where buyer
+                agents move.
+              </p>
 
               <div className="mode-block">
-                <div className="block-label mono">BILLING MODE</div>
+                <div className="block-label mono">1 · PICK BILLING MODEL</div>
                 <div className="mode-grid mono" role="tablist" aria-label="Billing mode">
                   {BILLING_MODES.map((m) => (
                     <button
                       key={m.id}
                       type="button"
                       role="tab"
-                      aria-selected={offer.billingMode === m.id}
-                      className={offer.billingMode === m.id ? "mode-btn active" : "mode-btn"}
-                      onClick={() => handleSelectBillingMode(m.id)}
+                      aria-selected={billingMode === m.id}
+                      className={billingMode === m.id ? "mode-btn active" : "mode-btn"}
+                      onClick={() => setBillingMode(m.id)}
                     >
                       {m.label}
                     </button>
                   ))}
                 </div>
+                {activeBillingSpec ? <div className="mode-hint">{activeBillingSpec.hint}</div> : null}
               </div>
 
               <div className="cut-block">
                 <div className="cut-meta mono">
-                  <span>YOUR MARKET CUT</span>
+                  <span>2 · AGENTS BUYING YOU</span>
                   <span>{dateLabel}</span>
                 </div>
 
@@ -391,14 +398,14 @@ export function App() {
                 <div className="offer-line mono">
                   <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
                   <span>·</span>
-                  <span>{offer.packImages} images</span>
+                  <span>{offer.packImages} img</span>
                   <span>·</span>
                   <span>{formatOfferHeadline(offer)}</span>
                 </div>
               </div>
 
               <div className="rivals-block">
-                <div className="block-label mono">HERD DISTRIBUTION</div>
+                <div className="block-label mono">COMPETITORS ({activeBillingSpec?.label.toUpperCase()})</div>
                 <div className="rival-list">
                   {activeCompetitors.map((comp) => {
                     const share = stats.rivalCounts[comp.id] ?? 0;
@@ -432,201 +439,58 @@ export function App() {
                 offer={offer}
                 competitors={competitors}
                 scale={scale}
-                showHistoryTrails={timeOpen}
+                showHistoryTrails={dockMode === "history"}
                 curvePoints={curvePoints}
                 activePointId={isSnapped ? nearestPoint.id : null}
                 onSelectCurveIndex={handleSelectCurveIndex}
                 canReset={true}
                 onResetAll={() => {
                   setDay(totalDays);
-                  setBillingOverride(null);
+                  setBillingMode("credits");
+                  setDockMode("price");
                   setCurvePos(defaultCurveIndex(curvePoints));
                 }}
               />
             </div>
 
-            {/* Creem Test-Price Curve & Slider Dock */}
+            {/* Single Unified Bottom Control Dock (Price Slider OR Market History) */}
             <div className="curve-dock">
               <div className="curve-dock-head">
-                <div className="curve-dock-title mono">
-                  <span className={creemDbLive ? "dot-live" : "dot-amber"} />
-                  <strong>CREEM TEST CURVE</strong>
-                  <span className="curve-sep">·</span>
-                  <span className="curve-active-label">
-                    {isSnapped
-                      ? nearestPoint.label
-                      : `Interpolated · €${offer.pricePerImg.toFixed(3)}/img (${offer.packImages} img)`}
-                  </span>
-                  {isSnapped && nearestPoint.creemProductId ? (
-                    <span className="curve-creem-tag">{nearestPoint.creemProductId.slice(0, 14)}…</span>
-                  ) : null}
-                </div>
-
-                <div className="curve-dock-actions mono">
-                  <span className="curve-cut-pill">{stats.youPct}% agents buy</span>
+                <div className="dock-mode-tabs mono" role="tablist" aria-label="Control mode">
                   <button
                     type="button"
-                    className={`curve-time-btn ${timeOpen ? "open" : ""}`}
-                    onClick={() => {
-                      setPlayingTime(false);
-                      setTimeOpen((prev) => !prev);
-                    }}
-                    aria-expanded={timeOpen}
+                    role="tab"
+                    aria-selected={dockMode === "price"}
+                    className={dockMode === "price" ? "dock-tab active" : "dock-tab"}
+                    onClick={() => switchDockMode("price")}
                   >
-                    <span>{timeOpen ? "▼" : "▲"}</span>
-                    <span>{timeOpen ? "Hide timeline" : `Timeline · ${dateLabel}`}</span>
+                    <span className={creemDbLive ? "dot-live" : "dot-amber"} />
+                    Creem Price Test
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={dockMode === "history"}
+                    className={dockMode === "history" ? "dock-tab active" : "dock-tab"}
+                    onClick={() => switchDockMode("history")}
+                  >
+                    Market History · {dateLabel}
                   </button>
                 </div>
-              </div>
 
-              <div className="curve-spark-wrap">
-                <svg
-                  className="curve-spark-svg"
-                  viewBox="0 0 1000 50"
-                  preserveAspectRatio="none"
-                  aria-hidden="true"
-                >
-                  <line
-                    x1="16"
-                    y1="26"
-                    x2="984"
-                    y2="26"
-                    stroke="#0A1322"
-                    strokeOpacity="0.09"
-                    strokeDasharray="3 4"
-                  />
-                  {sparkAreaD ? <path d={sparkAreaD} fill="#1D4ED8" fillOpacity="0.08" /> : null}
-                  {sparkPathD ? (
-                    <path
-                      d={sparkPathD}
-                      fill="none"
-                      stroke="#1D4ED8"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                    />
-                  ) : null}
-                  <line
-                    x1={activeSparkPt.x}
-                    y1="4"
-                    x2={activeSparkPt.x}
-                    y2="46"
-                    stroke="#1D4ED8"
-                    strokeOpacity="0.4"
-                    strokeWidth="1.1"
-                    strokeDasharray="3 3"
-                  />
-                  {sparkCoords.map((pt) => (
-                    <circle
-                      key={pt.pt.id}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r="3.2"
-                      fill={pt.pt.creemProductId ? "#1D4ED8" : "#FFFFFF"}
-                      stroke="#1D4ED8"
-                      strokeWidth="1.5"
-                    />
-                  ))}
-                  <circle
-                    cx={activeSparkPt.x}
-                    cy={activeSparkPt.y}
-                    r="5"
-                    fill="#1D4ED8"
-                    stroke="#FFFFFF"
-                    strokeWidth="2"
-                  />
-                </svg>
-
-                <input
-                  type="range"
-                  min={0}
-                  max={maxCurveIdx}
-                  step={0.02}
-                  value={clampedCurvePos}
-                  onChange={(e) => {
-                    setBillingOverride(null);
-                    setCurvePos(Number(e.target.value));
-                  }}
-                  className="curve-range"
-                  aria-label="Slide across Creem test prices to see how buyer agents move"
-                />
-
-                <div className="curve-ticks mono">
-                  {curvePoints.map((pt, idx) => {
-                    const isActive = isSnapped && idx === nearestIdx;
-                    const cutPct = curveCuts[idx] ?? 0;
-                    return (
-                      <button
-                        key={pt.id}
-                        type="button"
-                        className={`curve-tick ${isActive ? "active" : ""}`}
-                        onClick={() => handleSelectCurveIndex(idx)}
-                        title={pt.label}
-                      >
-                        <span className="curve-tick-price">€{pt.pricePerImg.toFixed(3)}</span>
-                        <span className="curve-tick-meta">
-                          {pt.pricingModel === "subscription"
-                            ? "Sub"
-                            : pt.pricingModel === "one_time"
-                              ? "1×"
-                              : pt.pricingModel === "usage"
-                                ? "Use"
-                                : "Cred"}
-                          {" · "}
-                          {cutPct}%
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Slide-up Historical Time Slider Drawer */}
-            <div className={`timeline-tray ${timeOpen ? "open" : ""}`}>
-              <div className="timeline-dock">
-                <button
-                  type="button"
-                  className="play-btn mono"
-                  onClick={togglePlayTime}
-                  aria-label={playingTime ? "Pause timeline" : "Play timeline"}
-                >
-                  {playingTime ? "❚❚" : "▶"}
-                </button>
-
-                <div className="slider-wrap">
-                  <input
-                    type="range"
-                    min={0}
-                    max={totalDays}
-                    step={1}
-                    value={clampedDay}
-                    onChange={(e) => {
-                      setPlayingTime(false);
-                      setDay(Number(e.target.value));
-                    }}
-                    className="time-range"
-                    aria-label="Scrub historical competitor prices"
-                  />
-                  <div className="milestones mono">
-                    {milestones.map((m) => (
-                      <button
-                        key={m.day}
-                        type="button"
-                        className={`ms-btn ${Math.abs(clampedDay - m.day) <= 3 ? "active" : ""}`}
-                        style={{ left: `${(m.day / totalDays) * 100}%` }}
-                        onClick={() => {
-                          setPlayingTime(false);
-                          setDay(m.day);
-                        }}
-                      >
-                        <span className="ms-date">{m.shortDate}</span>
-                        <span className="ms-lbl">{m.label}</span>
-                      </button>
-                    ))}
+                {dockMode === "price" ? (
+                  <div className="curve-dock-actions mono">
+                    <span className="curve-active-label">
+                      {isSnapped
+                        ? nearestPoint.label
+                        : `€${offer.pricePerImg.toFixed(3)}/img · ${offer.packImages} img`}
+                    </span>
+                    {isSnapped && nearestPoint.creemProductId ? (
+                      <span className="curve-creem-tag">Creem linked</span>
+                    ) : null}
+                    <span className="curve-cut-pill">{stats.youPct}% buy</span>
                   </div>
-                </div>
-
-                {isMarket ? (
+                ) : isMarket ? (
                   <button
                     type="button"
                     className="trigger-btn mono"
@@ -641,6 +505,140 @@ export function App() {
                   </button>
                 ) : null}
               </div>
+
+              {dockMode === "price" ? (
+                <div className="curve-spark-wrap">
+                  <svg
+                    className="curve-spark-svg"
+                    viewBox="0 0 1000 50"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                  >
+                    <line
+                      x1="16"
+                      y1="26"
+                      x2="984"
+                      y2="26"
+                      stroke="#0A1322"
+                      strokeOpacity="0.09"
+                      strokeDasharray="3 4"
+                    />
+                    {sparkAreaD ? <path d={sparkAreaD} fill="#1D4ED8" fillOpacity="0.08" /> : null}
+                    {sparkPathD ? (
+                      <path
+                        d={sparkPathD}
+                        fill="none"
+                        stroke="#1D4ED8"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                      />
+                    ) : null}
+                    <line
+                      x1={activeSparkPt.x}
+                      y1="4"
+                      x2={activeSparkPt.x}
+                      y2="46"
+                      stroke="#1D4ED8"
+                      strokeOpacity="0.4"
+                      strokeWidth="1.1"
+                      strokeDasharray="3 3"
+                    />
+                    {sparkCoords.map((pt) => (
+                      <circle
+                        key={pt.pt.id}
+                        cx={pt.x}
+                        cy={pt.y}
+                        r="3.2"
+                        fill={pt.pt.creemProductId ? "#1D4ED8" : "#FFFFFF"}
+                        stroke="#1D4ED8"
+                        strokeWidth="1.5"
+                      />
+                    ))}
+                    <circle
+                      cx={activeSparkPt.x}
+                      cy={activeSparkPt.y}
+                      r="5"
+                      fill="#1D4ED8"
+                      stroke="#FFFFFF"
+                      strokeWidth="2"
+                    />
+                  </svg>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={maxCurveIdx}
+                    step={0.02}
+                    value={clampedCurvePos}
+                    onChange={(e) => setCurvePos(Number(e.target.value))}
+                    className="curve-range"
+                    aria-label="Slide across Creem test prices to see how buyer agents move"
+                  />
+
+                  <div className="curve-ticks mono">
+                    {curvePoints.map((pt, idx) => {
+                      const isActive = isSnapped && idx === nearestIdx;
+                      const cutPct = curveCuts[idx] ?? 0;
+                      return (
+                        <button
+                          key={pt.id}
+                          type="button"
+                          className={`curve-tick ${isActive ? "active" : ""}`}
+                          onClick={() => handleSelectCurveIndex(idx)}
+                          title={pt.label}
+                        >
+                          <span className="curve-tick-price">€{pt.pricePerImg.toFixed(3)}</span>
+                          <span className="curve-tick-meta">{cutPct}% buy</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="dock-history-body">
+                  <button
+                    type="button"
+                    className="play-btn mono"
+                    onClick={togglePlayTime}
+                    aria-label={playingTime ? "Pause timeline" : "Play timeline"}
+                  >
+                    {playingTime ? "❚❚" : "▶"}
+                  </button>
+
+                  <div className="slider-wrap">
+                    <input
+                      type="range"
+                      min={0}
+                      max={totalDays}
+                      step={1}
+                      value={clampedDay}
+                      onChange={(e) => {
+                        setPlayingTime(false);
+                        setDay(Number(e.target.value));
+                      }}
+                      className="time-range"
+                      aria-label="Scrub historical competitor prices"
+                    />
+                    <div className="milestones mono">
+                      {milestones.map((m) => (
+                        <button
+                          key={m.day}
+                          type="button"
+                          className={`ms-btn ${Math.abs(clampedDay - m.day) <= 3 ? "active" : ""}`}
+                          style={{ left: `${(m.day / totalDays) * 100}%` }}
+                          onClick={() => {
+                            setPlayingTime(false);
+                            setDay(m.day);
+                          }}
+                        >
+                          <span className="ms-date">{m.shortDate}</span>
+                          <span className="ms-lbl">{m.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         </main>

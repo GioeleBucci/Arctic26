@@ -119,11 +119,32 @@ export const BILLING_MODES: Array<{
   id: PricingModel;
   label: string;
   defaultPackImages: number;
+  hint: string;
 }> = [
-  { id: "credits", label: "Credits", defaultPackImages: 150 },
-  { id: "usage", label: "Usage", defaultPackImages: 100 },
-  { id: "one_time", label: "One-Time", defaultPackImages: 60 },
-  { id: "subscription", label: "Monthly", defaultPackImages: 380 },
+  {
+    id: "credits",
+    label: "Credits",
+    defaultPackImages: 150,
+    hint: "Prepaid bundles — low friction for one-off and repeat agent jobs.",
+  },
+  {
+    id: "usage",
+    label: "Usage",
+    defaultPackImages: 100,
+    hint: "Metered API calls — PAYG rivals (fal.ai, Replicate) become strongest.",
+  },
+  {
+    id: "one_time",
+    label: "One-Time",
+    defaultPackImages: 60,
+    hint: "Single fixed pack — best for small jobs, penalizes large batches.",
+  },
+  {
+    id: "subscription",
+    label: "Monthly",
+    defaultPackImages: 380,
+    hint: "Recurring seat/quota — high-volume studios stay, solo agents flee lock-in.",
+  },
 ];
 
 const recPixel = fixtureMarketRecords.find((r) => r.id === "mkt_m1");
@@ -195,7 +216,11 @@ export function competitorPresence(comp: CompetitorSpec, day: number): number {
   return smoothstep(comp.enterDay - 5, comp.enterDay, day);
 }
 
-export function getCompetitorAtDay(comp: CompetitorSpec, day: number): ResolvedCompetitor {
+export function getCompetitorAtDay(
+  comp: CompetitorSpec,
+  day: number,
+  viewMode?: PricingModel,
+): ResolvedCompetitor {
   const presence = competitorPresence(comp, day);
   const frames = comp.history;
   const first = frames[0];
@@ -227,12 +252,66 @@ export function getCompetitorAtDay(comp: CompetitorSpec, day: number): ResolvedC
     }
   }
 
+  let effectiveMode = comp.billingMode;
+  let tagText = `€${price.toFixed(3)}/img · ${comp.modeTag}`;
+
+  if (viewMode === "usage") {
+    if (comp.billingMode === "usage") {
+      price = Math.max(0.012, price * 0.94);
+      pack = Math.max(45, Math.min(130, pack * 0.62));
+      effectiveMode = "usage";
+      tagText = `€${price.toFixed(3)}/img · PAYG API`;
+    } else {
+      price = price * 1.15;
+      pack = Math.max(70, Math.min(175, pack * 0.72));
+      effectiveMode = "credits";
+      tagText = `€${price.toFixed(3)}/img · metered eq.`;
+    }
+  } else if (viewMode === "one_time") {
+    if (comp.billingMode === "credits" || comp.billingMode === "one_time") {
+      price = price * 1.04;
+      pack = Math.max(55, Math.min(135, pack * 0.78));
+      effectiveMode = "one_time";
+      tagText = `€${(price * pack).toFixed(2)} · ${Math.round(pack)} img pack`;
+    } else {
+      price = price * 1.12;
+      pack = Math.max(60, Math.min(140, pack * 0.7));
+      effectiveMode = comp.billingMode;
+      tagText = `€${price.toFixed(3)}/img · 1× job`;
+    }
+  } else if (viewMode === "subscription") {
+    if (comp.billingMode === "subscription" || comp.billingMode === "credits") {
+      price = Math.max(0.014, price * 0.82);
+      pack = Math.max(290, Math.min(420, Math.max(pack * 1.45, 310)));
+      effectiveMode = "subscription";
+      tagText = `€${Math.round(price * pack)}/mo · ${Math.round(pack)} img`;
+    } else {
+      price = price * 1.03;
+      pack = Math.max(150, Math.min(240, pack * 1.15));
+      effectiveMode = "usage";
+      tagText = `€${price.toFixed(3)}/img · PAYG only`;
+    }
+  } else if (viewMode === "credits") {
+    if (comp.billingMode === "credits") {
+      tagText = `€${(price * pack).toFixed(2)} · ${Math.round(pack)} cr`;
+    } else if (comp.billingMode === "usage") {
+      price = price * 1.05;
+      pack = Math.max(95, Math.min(190, Math.max(pack, 110)));
+      tagText = `€${price.toFixed(3)}/img · top-up`;
+    } else {
+      price = price * 1.08;
+      pack = Math.max(140, Math.min(260, pack * 0.85));
+      tagText = `€${price.toFixed(3)}/img · bundle`;
+    }
+  }
+
   return {
     ...comp,
-    currentPricePerImg: price,
+    billingMode: effectiveMode,
+    currentPricePerImg: Math.round(price * 1000) / 1000,
     currentPackImages: Math.round(pack),
     presence,
-    liveTag: `€${price.toFixed(3)}/img · ${comp.modeTag}`,
+    liveTag: tagText,
   };
 }
 
@@ -347,7 +426,7 @@ export function decideAgentChoice(
   competitors: CompetitorSpec[],
   scale: MapScaleConfig,
 ): AgentDecision {
-  const resolved = competitors.map((c) => getCompetitorAtDay(c, day));
+  const resolved = competitors.map((c) => getCompetitorAtDay(c, day, offer.billingMode));
   const activeFlexible = resolved.filter((c) => c.presence > 0.2 && c.billingMode !== "subscription");
   const rivalPressure = Math.min(1, activeFlexible.length * 0.45);
   const restDx = agent.restNormDx * scale.defaultSpanPrice;
