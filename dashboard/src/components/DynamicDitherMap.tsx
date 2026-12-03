@@ -1,0 +1,593 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AGENT_SEEDS,
+  COMPETITORS,
+  type CompetitorId,
+  competitorPresence,
+  decideAgentChoice,
+  formatOfferHeadline,
+  type OfferPosition,
+} from "../data/marketField.ts";
+
+interface DynamicDitherMapProps {
+  day: number;
+  offer: OfferPosition;
+  simActive: boolean;
+  onMoveOffer: (next: { pricePerImg: number; packImages: number }) => void;
+  onResetAll: () => void;
+  canReset: boolean;
+}
+
+interface Viewport {
+  centerPrice: number;
+  centerPack: number;
+  spanPrice: number;
+  spanPack: number;
+}
+
+interface LiveParticle {
+  id: number;
+  price: number;
+  pack: number;
+  vPrice: number;
+  vPack: number;
+  prevPrice: number;
+  prevPack: number;
+  chosen: string;
+}
+
+const DEFAULT_VIEW: Viewport = {
+  centerPrice: 0.08,
+  centerPack: 235,
+  spanPrice: 0.145,
+  spanPack: 465,
+};
+
+const COARSE_W = 84;
+const COARSE_H = 56;
+const DITHER_W = 360;
+const DITHER_H = 240;
+
+function CompetitorIcon({ id }: { id: CompetitorId }) {
+  if (id === "cmp_pixelforge") {
+    return (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="3" y="3" width="8" height="8" fill="#0A1322" />
+        <rect x="13" y="3" width="8" height="8" stroke="#0A1322" strokeWidth="1.8" />
+        <rect x="3" y="13" width="8" height="8" stroke="#0A1322" strokeWidth="1.8" />
+        <rect x="13" y="13" width="8" height="8" fill="#0A1322" />
+        <rect x="15.5" y="15.5" width="3" height="3" fill="#FFFFFF" />
+      </svg>
+    );
+  }
+  if (id === "cmp_imagina") {
+    return (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="#0A1322" strokeWidth="1.8" />
+        <path d="M12 3L15.2 12L12 21L8.8 12L12 3Z" fill="#0A1322" />
+        <circle cx="12" cy="12" r="2.2" fill="#FFFFFF" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <polygon points="12,2.5 21,7.5 21,16.5 12,21.5 3,16.5 3,7.5" stroke="#0A1322" strokeWidth="1.8" />
+      <line x1="12" y1="2.5" x2="12" y2="21.5" stroke="#0A1322" strokeWidth="1.4" />
+      <line x1="3" y1="7.5" x2="21" y2="16.5" stroke="#0A1322" strokeWidth="1.4" />
+      <line x1="21" y1="7.5" x2="3" y2="16.5" stroke="#0A1322" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+export function DynamicDitherMap({
+  day,
+  offer,
+  simActive,
+  onMoveOffer,
+  onResetAll,
+  canReset,
+}: DynamicDitherMapProps) {
+  const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const swarmCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const [view, setView] = useState<Viewport>(DEFAULT_VIEW);
+  const [dragMode, setDragMode] = useState<"none" | "pan" | "offer">("none");
+  const dragOrigin = useRef<{ clientX: number; clientY: number; startView: Viewport } | null>(null);
+
+  const stateRef = useRef({ day, offer, simActive, view });
+  stateRef.current = { day, offer, simActive, view };
+
+  const particlesRef = useRef<LiveParticle[] | null>(null);
+  if (particlesRef.current === null) {
+    particlesRef.current = AGENT_SEEDS.map((seed) => {
+      const homeComp = COMPETITORS[seed.id % COMPETITORS.length] ?? COMPETITORS[0];
+      const p0 = (homeComp?.pricePerImg ?? 0.08) + seed.restDx * 1.4;
+      const v0 = (homeComp?.packImages ?? 160) + seed.restDy * 1.4;
+      return {
+        id: seed.id,
+        price: p0,
+        pack: v0,
+        vPrice: 0,
+        vPack: 0,
+        prevPrice: p0,
+        prevPack: v0,
+        chosen: homeComp?.id ?? "cmp_pixelforge",
+      };
+    });
+  }
+
+  const minPrice = view.centerPrice - view.spanPrice / 2;
+  const maxPrice = view.centerPrice + view.spanPrice / 2;
+  const maxPack = view.centerPack + view.spanPack / 2;
+  const minPack = view.centerPack - view.spanPack / 2;
+
+  const worldToPct = useCallback(
+    (pricePerImg: number, packImages: number) => ({
+      xPct: ((pricePerImg - minPrice) / (maxPrice - minPrice)) * 100,
+      yPct: ((maxPack - packImages) / (maxPack - minPack)) * 100,
+    }),
+    [minPrice, maxPrice, minPack, maxPack],
+  );
+
+  const clientToWorld = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = stageRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      const nx = (clientX - rect.left) / rect.width;
+      const ny = (clientY - rect.top) / rect.height;
+      const pricePerImg = Math.max(0.015, Math.min(0.155, minPrice + nx * (maxPrice - minPrice)));
+      const packImages = Math.max(15, Math.min(460, maxPack - ny * (maxPack - minPack)));
+      return {
+        pricePerImg: Math.round(pricePerImg * 200) / 200,
+        packImages: Math.round(packImages / 5) * 5,
+      };
+    },
+    [minPrice, maxPrice, minPack, maxPack],
+  );
+
+  const renderMonochromeContours = useCallback((coarse: Float32Array) => {
+    const canvas = heatmapCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    if (canvas.width !== DITHER_W || canvas.height !== DITHER_H) {
+      canvas.width = DITHER_W;
+      canvas.height = DITHER_H;
+    }
+
+    const lum = new Float32Array(DITHER_W * DITHER_H);
+
+    for (let y = 0; y < DITHER_H; y++) {
+      const gy = (y / (DITHER_H - 1)) * (COARSE_H - 1);
+      const y0 = Math.floor(gy);
+      const y1 = Math.min(COARSE_H - 1, y0 + 1);
+      const fy = gy - y0;
+
+      for (let x = 0; x < DITHER_W; x++) {
+        const gx = (x / (DITHER_W - 1)) * (COARSE_W - 1);
+        const x0 = Math.floor(gx);
+        const x1 = Math.min(COARSE_W - 1, x0 + 1);
+        const fx = gx - x0;
+
+        const c00 = coarse[y0 * COARSE_W + x0] ?? 0;
+        const c10 = coarse[y0 * COARSE_W + x1] ?? 0;
+        const c01 = coarse[y1 * COARSE_W + x0] ?? 0;
+        const c11 = coarse[y1 * COARSE_W + x1] ?? 0;
+
+        const density = (c00 * (1 - fx) + c10 * fx) * (1 - fy) + (c01 * (1 - fx) + c11 * fx) * fy;
+
+        const d = Math.min(1, density);
+        let contourBoost = 0;
+        if (
+          Math.abs(d - 0.18) < 0.014 ||
+          Math.abs(d - 0.36) < 0.015 ||
+          Math.abs(d - 0.56) < 0.016 ||
+          Math.abs(d - 0.76) < 0.016
+        ) {
+          contourBoost = -0.34;
+        }
+
+        const tone = 0.992 - d * 0.68 + contourBoost;
+        lum[y * DITHER_W + x] = Math.max(0.05, Math.min(0.995, tone));
+      }
+    }
+
+    const img = ctx.createImageData(DITHER_W, DITHER_H);
+    const data = img.data;
+    const inkR = 11;
+    const inkG = 18;
+    const inkB = 32;
+
+    for (let y = 0; y < DITHER_H; y++) {
+      for (let x = 0; x < DITHER_W; x++) {
+        const i = y * DITHER_W + x;
+        const oldVal = lum[i] ?? 1;
+        const newVal = oldVal < 0.55 ? 0 : 1;
+        const err = (oldVal - newVal) / 8;
+
+        const p = i * 4;
+        if (newVal === 0) {
+          data[p] = inkR;
+          data[p + 1] = inkG;
+          data[p + 2] = inkB;
+          data[p + 3] = 255;
+        } else {
+          data[p] = 255;
+          data[p + 1] = 255;
+          data[p + 2] = 255;
+          data[p + 3] = 255;
+        }
+
+        if (x + 1 < DITHER_W) lum[i + 1] = (lum[i + 1] ?? 1) + err;
+        if (x + 2 < DITHER_W) lum[i + 2] = (lum[i + 2] ?? 1) + err;
+        if (y + 1 < DITHER_H) {
+          if (x > 0) lum[i + DITHER_W - 1] = (lum[i + DITHER_W - 1] ?? 1) + err;
+          lum[i + DITHER_W] = (lum[i + DITHER_W] ?? 1) + err;
+          if (x + 1 < DITHER_W) lum[i + DITHER_W + 1] = (lum[i + DITHER_W + 1] ?? 1) + err;
+        }
+        if (y + 2 < DITHER_H) lum[i + 2 * DITHER_W] = (lum[i + 2 * DITHER_W] ?? 1) + err;
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+  }, []);
+
+  useEffect(() => {
+    if (simActive) return;
+
+    const coarse = new Float32Array(COARSE_W * COARSE_H);
+    for (let cy = 0; cy < COARSE_H; cy++) {
+      const pack = maxPack - (cy / (COARSE_H - 1)) * (maxPack - minPack);
+      for (let cx = 0; cx < COARSE_W; cx++) {
+        const price = minPrice + (cx / (COARSE_W - 1)) * (maxPrice - minPrice);
+        let val = 0;
+        for (const comp of COMPETITORS) {
+          const presence = competitorPresence(comp, day);
+          if (presence < 0.04) continue;
+          const dx = (price - comp.pricePerImg) / 0.024;
+          const dy = (pack - comp.packImages) / 86;
+          const contrib = presence * 0.62 * Math.exp(-(dx * dx + dy * dy));
+          val = Math.max(val, contrib);
+        }
+        coarse[cy * COARSE_W + cx] = val;
+      }
+    }
+    renderMonochromeContours(coarse);
+
+    const sc = swarmCanvasRef.current;
+    if (sc) {
+      const sctx = sc.getContext("2d");
+      sctx?.clearRect(0, 0, sc.width, sc.height);
+    }
+  }, [simActive, day, minPrice, maxPrice, minPack, maxPack, renderMonochromeContours]);
+
+  useEffect(() => {
+    if (!simActive) return;
+
+    let rafId = 0;
+    const coarse = new Float32Array(COARSE_W * COARSE_H);
+    const startTime = performance.now();
+
+    const tick = (now: number) => {
+      const elapsedSec = (now - startTime) * 0.001;
+      const { day: curDay, offer: curOffer, view: curView } = stateRef.current;
+      const particles = particlesRef.current;
+      if (!particles) return;
+
+      const vMinP = curView.centerPrice - curView.spanPrice / 2;
+      const vMaxP = curView.centerPrice + curView.spanPrice / 2;
+      const vMaxV = curView.centerPack + curView.spanPack / 2;
+      const vMinV = curView.centerPack - curView.spanPack / 2;
+      const spanP = vMaxP - vMinP;
+      const spanV = vMaxV - vMinV;
+
+      for (let i = 0; i < particles.length; i++) {
+        const pt = particles[i];
+        const seed = AGENT_SEEDS[i];
+        if (!pt || !seed) continue;
+
+        pt.prevPrice = pt.price;
+        pt.prevPack = pt.pack;
+
+        const decision = decideAgentChoice(seed, curOffer, curDay);
+        pt.chosen = decision.vendor;
+
+        const wanderP = Math.sin(elapsedSec * 1.15 + seed.wanderPhase) * 0.0035;
+        const wanderV = Math.cos(elapsedSec * 0.92 + seed.wanderPhase * 1.3) * 11;
+
+        const goalP = decision.targetPrice + wanderP;
+        const goalV = decision.targetPack + wanderV;
+
+        const pullK = seed.agility;
+        const damping = 0.78;
+        pt.vPrice = (pt.vPrice + (goalP - pt.price) * pullK) * damping;
+        pt.vPack = (pt.vPack + (goalV - pt.pack) * pullK) * damping;
+
+        pt.price += pt.vPrice;
+        pt.pack += pt.vPack;
+      }
+
+      coarse.fill(0);
+      const radX = 8;
+      const radY = 7;
+
+      for (let i = 0; i < particles.length; i++) {
+        const pt = particles[i];
+        if (!pt) continue;
+        const gx = ((pt.price - vMinP) / spanP) * (COARSE_W - 1);
+        const gy = ((vMaxV - pt.pack) / spanV) * (COARSE_H - 1);
+
+        const ix0 = Math.max(0, Math.floor(gx - radX));
+        const ix1 = Math.min(COARSE_W - 1, Math.ceil(gx + radX));
+        const iy0 = Math.max(0, Math.floor(gy - radY));
+        const iy1 = Math.min(COARSE_H - 1, Math.ceil(gy + radY));
+
+        for (let cy = iy0; cy <= iy1; cy++) {
+          const dy = (cy - gy) / 4.2;
+          const dy2 = dy * dy;
+          const rowOff = cy * COARSE_W;
+          for (let cx = ix0; cx <= ix1; cx++) {
+            const dx = (cx - gx) / 4.8;
+            const d2 = dx * dx + dy2;
+            if (d2 < 3.4) {
+              coarse[rowOff + cx] = (coarse[rowOff + cx] ?? 0) + Math.exp(-d2 * 1.1) * 0.055;
+            }
+          }
+        }
+      }
+
+      for (let j = 0; j < coarse.length; j++) {
+        const v = coarse[j] ?? 0;
+        coarse[j] = 1 - Math.exp(-v * 1.35);
+      }
+
+      renderMonochromeContours(coarse);
+
+      const sc = swarmCanvasRef.current;
+      const stage = stageRef.current;
+      if (sc && stage) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rw = Math.max(1, Math.round(stage.clientWidth * dpr));
+        const rh = Math.max(1, Math.round(stage.clientHeight * dpr));
+        if (sc.width !== rw || sc.height !== rh) {
+          sc.width = rw;
+          sc.height = rh;
+        }
+        const sctx = sc.getContext("2d");
+        if (sctx) {
+          sctx.clearRect(0, 0, rw, rh);
+          for (let i = 0; i < particles.length; i++) {
+            const pt = particles[i];
+            if (!pt) continue;
+            const x = ((pt.price - vMinP) / spanP) * rw;
+            const y = ((vMaxV - pt.pack) / spanV) * rh;
+            if (x < -10 || x > rw + 10 || y < -10 || y > rh + 10) continue;
+
+            const px = ((pt.prevPrice - vMinP) / spanP) * rw;
+            const py = ((vMaxV - pt.pack) / spanV) * rh;
+            const dx = x - px;
+            const dy = y - py;
+
+            if (dx * dx + dy * dy > 0.3) {
+              sctx.beginPath();
+              sctx.moveTo(x - dx * 5.5, y - dy * 5.5);
+              sctx.lineTo(x, y);
+              sctx.strokeStyle = pt.chosen === "you" ? "rgba(29, 78, 216, 0.45)" : "rgba(11, 18, 32, 0.35)";
+              sctx.lineWidth = 1.4 * dpr;
+              sctx.stroke();
+            }
+
+            sctx.beginPath();
+            sctx.arc(x, y, (pt.chosen === "you" ? 2.7 : 2.3) * dpr, 0, Math.PI * 2);
+            sctx.fillStyle = pt.chosen === "you" ? "#1D4ED8" : "#0B1220";
+            sctx.fill();
+            sctx.strokeStyle = "#FFFFFF";
+            sctx.lineWidth = 0.8 * dpr;
+            sctx.stroke();
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [simActive, renderMonochromeContours]);
+
+  function handleSurfaceDown(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest("[data-handle='offer']")) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragMode("pan");
+    dragOrigin.current = { clientX: e.clientX, clientY: e.clientY, startView: view };
+  }
+
+  function handleOfferDown(e: React.PointerEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragMode("offer");
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
+    if (dragMode === "pan" && dragOrigin.current && stageRef.current) {
+      const rect = stageRef.current.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const dx = (e.clientX - dragOrigin.current.clientX) / rect.width;
+      const dy = (e.clientY - dragOrigin.current.clientY) / rect.height;
+      const sv = dragOrigin.current.startView;
+      setView({
+        ...sv,
+        centerPrice: Math.max(0.03, Math.min(0.14, sv.centerPrice - dx * sv.spanPrice)),
+        centerPack: Math.max(80, Math.min(410, sv.centerPack + dy * sv.spanPack)),
+      });
+    } else if (dragMode === "offer") {
+      const pt = clientToWorld(e.clientX, e.clientY);
+      if (pt) onMoveOffer(pt);
+    }
+  }
+
+  function handlePointerUp(e: React.PointerEvent<HTMLElement>) {
+    if (dragMode !== "none") {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    setDragMode("none");
+    dragOrigin.current = null;
+  }
+
+  function zoomBy(factor: number) {
+    setView((prev) => ({
+      ...prev,
+      spanPrice: Math.max(0.06, Math.min(0.19, prev.spanPrice * factor)),
+      spanPack: Math.max(200, Math.min(600, prev.spanPack * factor)),
+    }));
+  }
+
+  function handleReset() {
+    setView(DEFAULT_VIEW);
+    onResetAll();
+  }
+
+  const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
+  const priceTicks = [0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14];
+  const packTicks = [50, 150, 250, 350, 450];
+
+  const isPanned =
+    Math.abs(view.centerPrice - DEFAULT_VIEW.centerPrice) > 0.002 ||
+    Math.abs(view.centerPack - DEFAULT_VIEW.centerPack) > 5 ||
+    Math.abs(view.spanPrice - DEFAULT_VIEW.spanPrice) > 0.002;
+
+  return (
+    <div
+      ref={stageRef}
+      className={`dither-map ${dragMode === "pan" ? "is-panning" : ""}`}
+      onPointerDown={handleSurfaceDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+    >
+      <canvas ref={heatmapCanvasRef} className="dither-canvas" />
+      <canvas ref={swarmCanvasRef} className="swarm-canvas" />
+
+      <svg className="map-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+        <g stroke="#0A1322" strokeOpacity="0.09" strokeWidth="1">
+          {priceTicks.map((p) => {
+            const { xPct } = worldToPct(p, 200);
+            if (xPct < 0 || xPct > 100) return null;
+            return <line key={p} x1={xPct * 10} y1="0" x2={xPct * 10} y2="1000" />;
+          })}
+          {packTicks.map((v) => {
+            const { yPct } = worldToPct(0.08, v);
+            if (yPct < 0 || yPct > 100) return null;
+            return <line key={v} x1="0" y1={yPct * 10} x2="1000" y2={yPct * 10} />;
+          })}
+        </g>
+
+        <g stroke="#1D4ED8" strokeOpacity="0.3" strokeWidth="1" strokeDasharray="4 4">
+          <line x1={offerScreen.xPct * 10} y1="0" x2={offerScreen.xPct * 10} y2="1000" />
+          <line x1="0" y1={offerScreen.yPct * 10} x2="1000" y2={offerScreen.yPct * 10} />
+        </g>
+      </svg>
+
+      <div className="axis-y mono" aria-hidden="true">
+        <span className="axis-title-y">PACK SIZE (IMAGES) ↑</span>
+        {packTicks.map((v) => {
+          const { yPct } = worldToPct(minPrice, v);
+          if (yPct < 9 || yPct > 90) return null;
+          return (
+            <span key={v} className="axis-label-y" style={{ top: `${yPct}%` }}>
+              {v} img
+            </span>
+          );
+        })}
+      </div>
+
+      <div className="axis-x mono" aria-hidden="true">
+        <span className="axis-title-x">PRICE PER IMAGE (€ / IMG) →</span>
+        {priceTicks.map((p) => {
+          const { xPct } = worldToPct(p, minPack);
+          if (xPct < 6 || xPct > 94) return null;
+          return (
+            <span key={p} className="axis-label-x" style={{ left: `${xPct}%` }}>
+              €{p.toFixed(2)}
+            </span>
+          );
+        })}
+      </div>
+
+      {COMPETITORS.map((comp) => {
+        const presence = competitorPresence(comp, day);
+        if (presence < 0.08) return null;
+        const pos = worldToPct(comp.pricePerImg, comp.packImages);
+        if (pos.xPct < -6 || pos.xPct > 106 || pos.yPct < -6 || pos.yPct > 106) return null;
+        const flip = pos.xPct > 68;
+        return (
+          <div
+            key={comp.id}
+            className={`comp-marker ${flip ? "flip" : ""}`}
+            style={{
+              left: `${pos.xPct}%`,
+              top: `${pos.yPct}%`,
+              opacity: presence,
+            }}
+          >
+            <span className="comp-icon-box">
+              <CompetitorIcon id={comp.id} />
+            </span>
+            <span className="comp-card">
+              <strong className="comp-name">{comp.name}</strong>
+              <span className="comp-tag mono">{comp.tag}</span>
+            </span>
+          </div>
+        );
+      })}
+
+      <button
+        type="button"
+        data-handle="offer"
+        className={`you-marker ${dragMode === "offer" ? "dragging" : ""}`}
+        style={{ left: `${offerScreen.xPct}%`, top: `${offerScreen.yPct}%` }}
+        onPointerDown={handleOfferDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        aria-label="Drag your offer across price per image and pack size"
+      >
+        <span className="you-icon-box">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" stroke="#FFFFFF" strokeWidth="1.8" />
+            <line x1="12" y1="3" x2="12" y2="21" stroke="#93C5FD" strokeWidth="1.4" />
+            <line x1="3" y1="12" x2="21" y2="12" stroke="#93C5FD" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="3.2" fill="#FFFFFF" />
+          </svg>
+        </span>
+        <span className={`you-card mono ${offerScreen.xPct > 64 ? "flip" : ""}`}>
+          <span className="you-k">YOU · DRAG</span>
+          <span className="you-v">
+            €{offer.pricePerImg.toFixed(3)}/img · {formatOfferHeadline(offer)}
+          </span>
+        </span>
+      </button>
+
+      <div className="map-controls mono">
+        <button type="button" onClick={() => zoomBy(0.8)} aria-label="Zoom in">
+          +
+        </button>
+        <button type="button" onClick={() => zoomBy(1.25)} aria-label="Zoom out">
+          −
+        </button>
+        {isPanned || canReset ? (
+          <button type="button" className="reset-btn" onClick={handleReset}>
+            Reset
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}

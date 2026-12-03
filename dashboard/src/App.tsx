@@ -1,36 +1,37 @@
+import type { PricingModel } from "@arctic/contracts";
 import { useEffect, useMemo, useState } from "react";
-import { PriceTopography } from "./components/PriceTopography.tsx";
+import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
+import { InsightsDrawer } from "./components/InsightsDrawer.tsx";
 import {
-  buildSeededProbe,
-  EPOCH_SNAPSHOTS,
-  type EpochId,
-  evaluateField,
-  formatMoney,
-  type MapPin,
-  nxToPriceCents,
-  nyToBand,
-} from "./data/benchmarkData.ts";
+  BILLING_MODES,
+  COMPETITORS,
+  competitorPresence,
+  computeMarketCut,
+  formatDayDate,
+  formatOfferHeadline,
+  getDefaultOfferForDay,
+  getQuoteForOffer,
+  MILESTONES,
+  type OfferPosition,
+  TOTAL_DAYS,
+} from "./data/marketField.ts";
 
 type Health = { ok: boolean; db: boolean } | { error: string };
 
-const EPOCH_ORDER: EpochId[] = ["sep", "oct", "nov"];
-
 export function App() {
   const [health, setHealth] = useState<Health | null>(null);
-  const [epochId, setEpochId] = useState<EpochId>("nov");
 
-  const snapshot = EPOCH_SNAPSHOTS[epochId];
-  const defaultPin = snapshot.pins.find((p) => p.id === snapshot.defaultPinId) ?? snapshot.pins[0] ?? null;
+  const [simActive, setSimActive] = useState<boolean>(false);
+  const [timeMode, setTimeMode] = useState<boolean>(false);
+  const [day, setDay] = useState<number>(TOTAL_DAYS);
+  const [playingTime, setPlayingTime] = useState<boolean>(false);
 
-  const [lockedCoord, setLockedCoord] = useState<{ nx: number; ny: number }>({
-    nx: defaultPin?.nx ?? 0.19,
-    ny: defaultPin?.ny ?? 0.15,
+  const [manualOffer, setManualOffer] = useState<OfferPosition | null>({
+    pricePerImg: 0.05,
+    packImages: 100,
+    billingMode: "credits",
   });
-  const [selectedPin, setSelectedPin] = useState<MapPin | null>(defaultPin);
-  const [hoverCoord, setHoverCoord] = useState<{ nx: number; ny: number } | null>(null);
-
-  const [probing, setProbing] = useState<boolean>(false);
-  const [probeShown, setProbeShown] = useState<number>(0);
+  const [insightsOpen, setInsightsOpen] = useState<boolean>(false);
 
   useEffect(() => {
     fetch("/api/health")
@@ -40,293 +41,271 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!probing) return;
-    if (probeShown >= 10) {
-      setProbing(false);
-      return;
+    if (!playingTime) return;
+    const timer = window.setInterval(() => {
+      setDay((prev) => {
+        if (prev >= TOTAL_DAYS) {
+          setPlayingTime(false);
+          return TOTAL_DAYS;
+        }
+        return prev + 1;
+      });
+    }, 105);
+    return () => window.clearInterval(timer);
+  }, [playingTime]);
+
+  const offer = manualOffer ?? getDefaultOfferForDay(day);
+  const stats = useMemo(() => computeMarketCut(offer, day), [offer, day]);
+  const excerpt = useMemo(() => getQuoteForOffer(offer, stats.youPct), [offer, stats.youPct]);
+
+  const activeCompetitors = useMemo(() => COMPETITORS.filter((c) => competitorPresence(c, day) > 0.1), [day]);
+
+  function handleToggleSim() {
+    setSimActive((prev) => !prev);
+  }
+
+  function handleSelectBillingMode(mode: PricingModel) {
+    const preset = BILLING_MODES.find((b) => b.id === mode);
+    setManualOffer({
+      pricePerImg: offer.pricePerImg,
+      packImages: preset?.defaultPackImages ?? offer.packImages,
+      billingMode: mode,
+    });
+  }
+
+  function handleToggleTimeMode() {
+    const next = !timeMode;
+    setTimeMode(next);
+    setPlayingTime(false);
+    if (next) {
+      setSimActive(true);
+      setManualOffer(null);
+      setDay(43);
+    } else {
+      setDay(TOTAL_DAYS);
     }
-    const timer = window.setTimeout(() => {
-      setProbeShown((prev) => Math.min(10, prev + 1));
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [probing, probeShown]);
-
-  function handleEpochSwitch(nextId: EpochId) {
-    setEpochId(nextId);
-    const nextSnap = EPOCH_SNAPSHOTS[nextId];
-    const nextPin = nextSnap.pins.find((p) => p.id === nextSnap.defaultPinId) ?? nextSnap.pins[0] ?? null;
-    setSelectedPin(nextPin);
-    setLockedCoord({ nx: nextPin?.nx ?? 0.2, ny: nextPin?.ny ?? 0.16 });
-    setProbing(false);
-    setProbeShown(0);
   }
 
-  function handleLockCoord(coord: { nx: number; ny: number }, pin: MapPin | null) {
-    setLockedCoord(coord);
-    setSelectedPin(pin);
-    setProbing(false);
-    setProbeShown(0);
-  }
-
-  const inspectCoord = hoverCoord ?? lockedCoord;
-  const isHoveringOpen = hoverCoord !== null;
-
-  const displayPriceCents = isHoveringOpen
-    ? nxToPriceCents(inspectCoord.nx)
-    : (selectedPin?.priceCents ?? nxToPriceCents(lockedCoord.nx));
-  const displayBand = nyToBand(inspectCoord.ny);
-  const displayWinRate = isHoveringOpen
-    ? Math.round(evaluateField(inspectCoord.nx, inspectCoord.ny, snapshot.peaks) * 860) / 10
-    : (selectedPin?.winRatePct ??
-      Math.round(evaluateField(lockedCoord.nx, lockedCoord.ny, snapshot.peaks) * 860) / 10);
-  const displayCi = selectedPin && !isHoveringOpen ? selectedPin.ciHalfPct : 6.4;
-  const expectedRevCents = Math.round((displayPriceCents * displayWinRate) / 100);
-
-  const probeTraces = useMemo(
-    () => buildSeededProbe(displayPriceCents, displayBand.model, displayWinRate),
-    [displayPriceCents, displayBand.model, displayWinRate],
-  );
-  const visibleProbes = probeTraces.slice(0, probeShown);
-  const probeWins = visibleProbes.filter((t) => t.outcome === "bought_target").length;
-
-  function triggerProbe() {
-    setProbeShown(1);
-    setProbing(true);
+  function togglePlayTime() {
+    if (day >= TOTAL_DAYS) setDay(0);
+    setPlayingTime((p) => !p);
   }
 
   const apiLabel =
     health === null
-      ? "API CHECK"
+      ? "checking"
       : "error" in health
-        ? "LOCAL PREVIEW"
+        ? "local preview"
         : health.db
-          ? "D1 CONNECTED"
-          : "WORKER UP";
+          ? "D1 connected"
+          : "worker up";
 
   return (
-    <div className="shell">
-      {/* Stark Instrument Top Bar */}
+    <div className="app-shell">
       <header className="topbar">
-        <div className="brand-group">
-          <span className="wordmark">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
-              <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
-            </svg>
-            CALIBRE
-          </span>
-          <span className="brand-sub mono">/ AGENT PRICE TOPOGRAPHY</span>
+        <div className="brand">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
+            <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+          </svg>
+          <span className="wordmark">CALIBRE</span>
         </div>
 
-        <div className="top-controls mono">
-          <span className="meta-chip">
-            <span className="sq sq-amber" />
-            FIXTURE · SEED 42
+        <div className="top-actions mono">
+          <span className="fixture-dot">
+            <span className="dot-amber" />
+            Fixture
           </span>
-          <span className="meta-chip">
-            <span className="sq sq-pine" />
-            {apiLabel}
-          </span>
-          <button type="button" className="probe-cta" onClick={triggerProbe}>
-            <span className={probing ? "sq sq-live pulse" : "sq sq-live"} />
-            {probing ? `PROBING (${probeShown}/10)…` : "SPAWN 10 AGENTS HERE →"}
+          <button
+            type="button"
+            className={`ghost-btn ${timeMode ? "is-active" : ""} ${simActive && !timeMode ? "is-ready" : ""}`}
+            onClick={handleToggleTimeMode}
+          >
+            {timeMode ? "Exit time mode" : "Time mode"}
+          </button>
+          <button type="button" className="ghost-btn" onClick={() => setInsightsOpen(true)}>
+            Insights
+          </button>
+          <button
+            type="button"
+            className={`primary-btn ${simActive ? "is-live" : ""}`}
+            onClick={handleToggleSim}
+          >
+            {simActive ? "● Live swarm (pause)" : "Run simulation"}
           </button>
         </div>
       </header>
 
-      {/* Main Full-Viewport Two-Column Instrument */}
-      <main className="workspace">
-        {/* LEFT RAIL: Coordinate Readout + Verbatim Agent Trace / Live Probe */}
-        <aside className="readout-rail">
+      <main className="main-split">
+        <aside className="left-rail">
           <div className="rail-top">
-            <div className="kicker mono">
-              <span>SIM2REAL = 0</span>
-              <span>·</span>
-              <span>{snapshot.statusTag}</span>
-            </div>
-
             <h1>
-              Map what agents <em>will pay</em>.
+              Price for <em>autonomous</em> buyers.
             </h1>
 
-            <p className="lead">
-              Stipple density equals verified Creem conversion across price and billing model — plotted
-              directly against live competitors discovered via web search.
-            </p>
-
-            {/* Locked / Hovered Coordinate Slab */}
-            <div className="coord-slab">
-              <div className="slab-kicker mono">
-                <span>
-                  {isHoveringOpen
-                    ? "CURSOR COORDINATE · LIVE INTERPOLATION"
-                    : (selectedPin?.sublabel ?? "LOCKED COORDINATE")}
-                </span>
-                <span>{snapshot.dateLabel}</span>
-              </div>
-
-              <div className="slab-price-row">
-                <span className="slab-price mono">{formatMoney(displayPriceCents)}</span>
-                <span className="slab-model mono">{displayBand.label}</span>
-              </div>
-
-              <div
-                className={
-                  displayWinRate >= 65
-                    ? "slab-win mono win"
-                    : displayWinRate <= 40
-                      ? "slab-win mono shock"
-                      : "slab-win mono"
-                }
-              >
-                {displayWinRate.toFixed(1)}% ± {displayCi.toFixed(1)}% AGENT WIN RATE ·{" "}
-                {displayBand.unitHint.toUpperCase()}
-              </div>
-
-              <div className="metrics-2x2 mono">
-                <div>
-                  <span className="m-k">EXPECTED REV / AGENT</span>
-                  <span className="m-v">{formatMoney(expectedRevCents)}</span>
-                </div>
-                <div>
-                  <span className="m-k">PARAPHRASE STABILITY</span>
-                  <span className="m-v">5 / 5 HELD</span>
-                </div>
-                <div>
-                  <span className="m-k">TEST LEAKAGE</span>
-                  <span className="m-v">0.0%</span>
-                </div>
-                <div>
-                  <span className="m-k">RUN COST (VERDA)</span>
-                  <span className="m-v">€0.03 / AGENT</span>
-                </div>
+            <div className="mode-block">
+              <div className="block-label mono">BILLING MODE</div>
+              <div className="mode-grid mono" role="tablist" aria-label="Billing mode">
+                {BILLING_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={offer.billingMode === m.id}
+                    className={offer.billingMode === m.id ? "mode-btn active" : "mode-btn"}
+                    onClick={() => handleSelectBillingMode(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Verbatim Agent Trace OR Live 10-Agent Probe Tape */}
-            {probeShown > 0 ? (
-              <div className="probe-box">
-                <div className="probe-head mono">
-                  <span>
-                    BOAT PROBE · {probeWins}/{visibleProbes.length} BOUGHT TARGET
-                  </span>
-                  <button
-                    type="button"
-                    className="clear-probe mono"
-                    onClick={() => {
-                      setProbing(false);
-                      setProbeShown(0);
-                    }}
-                  >
-                    CLOSE ×
-                  </button>
-                </div>
-                <div className="probe-list">
-                  {visibleProbes.map((t, idx) => (
-                    <div
-                      key={t.id}
-                      className={
-                        probing && idx === visibleProbes.length - 1 ? "probe-row active" : "probe-row"
-                      }
+            <div className="cut-block">
+              <div className="cut-meta mono">
+                <span>YOUR MARKET CUT</span>
+                <span>{timeMode ? formatDayDate(day) : "IMAGE GENERATION"}</span>
+              </div>
+
+              <div className="cut-row">
+                {!simActive ? (
+                  <span className="cut-idle mono">—</span>
+                ) : (
+                  <>
+                    <span
+                      className={`cut-num mono ${stats.youPct >= 58 ? "is-high" : stats.youPct <= 35 ? "is-low" : ""}`}
                     >
-                      <div className="pr-top mono">
-                        <span>
-                          {t.id} · {t.model}
-                        </span>
-                        <span
-                          className={
-                            t.outcome === "bought_target"
-                              ? "val-win"
-                              : t.outcome === "bought_competitor"
-                                ? "val-shock"
-                                : ""
-                          }
-                        >
-                          {t.outcome === "bought_target"
-                            ? "CREEM PAID (FIXTURE)"
-                            : t.outcome === "bought_competitor"
-                              ? `→ ${t.vendor.toUpperCase()}`
-                              : "BUILT LOCALLY"}
-                        </span>
+                      {stats.youPct}%
+                    </span>
+                    <span className="cut-ci mono">± 5.8%</span>
+                  </>
+                )}
+              </div>
+
+              <div className="offer-line mono">
+                <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
+                <span>·</span>
+                <span>{offer.packImages} images</span>
+                <span>·</span>
+                <span>{formatOfferHeadline(offer)}</span>
+              </div>
+            </div>
+
+            <div className="rivals-block">
+              <div className="block-label mono">
+                {!simActive ? "COMPETITORS ON MAP" : "HERD DISTRIBUTION"}
+              </div>
+              <div className="rival-list">
+                {activeCompetitors.map((comp) => {
+                  const share = stats.rivalCounts[comp.id] ?? 0;
+                  return (
+                    <div key={comp.id} className="rival-row">
+                      <div>
+                        <div className="r-name">{comp.name}</div>
+                        <div className="r-meta mono">{comp.tag}</div>
                       </div>
-                      <div className="pr-reason">“{t.reason}”</div>
+                      <span className="r-val mono">
+                        {!simActive ? `${comp.packImages} img` : `${share}%`}
+                      </span>
                     </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {!simActive ? (
+            <div className="launch-box">
+              <button type="button" className="launch-btn mono" onClick={() => setSimActive(true)}>
+                Run live swarm simulation →
+              </button>
+            </div>
+          ) : (
+            <div className="quote-block">
+              <blockquote>“{excerpt.quote}”</blockquote>
+              <div className="quote-by mono">{excerpt.byline}</div>
+            </div>
+          )}
+        </aside>
+
+        <section className="map-column" aria-label="Live monochrome herding price map">
+          <DynamicDitherMap
+            day={day}
+            offer={offer}
+            simActive={simActive}
+            canReset={manualOffer !== null && timeMode}
+            onMoveOffer={(pos) =>
+              setManualOffer({
+                pricePerImg: pos.pricePerImg,
+                packImages: pos.packImages,
+                billingMode: offer.billingMode,
+              })
+            }
+            onResetAll={() => {
+              if (timeMode) setManualOffer(null);
+              else setManualOffer({ pricePerImg: 0.05, packImages: 100, billingMode: "credits" });
+            }}
+          />
+
+          {timeMode ? (
+            <div className="timeline-dock">
+              <button
+                type="button"
+                className="play-btn mono"
+                onClick={togglePlayTime}
+                aria-label={playingTime ? "Pause timeline" : "Play timeline"}
+              >
+                {playingTime ? "❚❚" : "▶"}
+              </button>
+
+              <div className="slider-wrap">
+                <input
+                  type="range"
+                  min={0}
+                  max={TOTAL_DAYS}
+                  step={1}
+                  value={day}
+                  onChange={(e) => {
+                    setPlayingTime(false);
+                    setDay(Number(e.target.value));
+                  }}
+                  className="time-range"
+                  aria-label="Move through time"
+                />
+                <div className="milestones mono">
+                  {MILESTONES.map((m) => (
+                    <button
+                      key={m.day}
+                      type="button"
+                      className={`ms-btn ${Math.abs(day - m.day) <= 3 ? "active" : ""}`}
+                      style={{ left: `${(m.day / TOTAL_DAYS) * 100}%` }}
+                      onClick={() => {
+                        setPlayingTime(false);
+                        setDay(m.day);
+                      }}
+                    >
+                      <span className="ms-date">{m.shortDate}</span>
+                      <span className="ms-lbl">{m.label}</span>
+                    </button>
                   ))}
                 </div>
               </div>
-            ) : (
-              <div className="evidence-box">
-                <div className="ev-head mono">
-                  <span>{selectedPin?.kind === "competitor" ? "KEENABLE RECORD" : "AGENT TRACE"}</span>
-                  <span>{selectedPin?.sourceNote ?? "INTERPOLATED FIELD"}</span>
-                </div>
-                <blockquote>
-                  “
-                  {selectedPin?.agentQuote ??
-                    "Click any pin or launch a 10-agent Boat probe to sample real decisions at this price point."}
-                  ”
-                </blockquote>
-                <div className="ev-meta mono">
-                  {selectedPin?.agentMeta ?? `${displayBand.label} · ${formatMoney(displayPriceCents)}`}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="rail-foot mono">
-            <span>ATKINSON 1-BIT DEMAND FIELD · KEENABLE OVERLAID POST-HOC</span>
-            <span>SELF-PRICED ON CREEM: 50 MISSIONS / €9 CREDITS</span>
-          </div>
-        </aside>
-
-        {/* RIGHT FIELD: THE INTERACTIVE DITHERED EQUILIBRIUM MAP */}
-        <section className="map-pane" aria-label="Interactive price-space equilibrium map">
-          <div className="map-toolbar">
-            <div className="toolbar-left mono">
-              <span>Y: BILLING STRUCTURE × X: OFFER PRICE (€1 → €25)</span>
-              <span className="sep-bar">|</span>
-              <span>DARKER STIPPLE = HIGHER CONVERSION</span>
             </div>
-
-            <div className="epoch-switcher mono" role="tablist" aria-label="Market snapshot month">
-              {EPOCH_ORDER.map((id) => {
-                const ep = EPOCH_SNAPSHOTS[id];
-                const active = id === epochId;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`epoch-btn ${active ? "active" : ""} ${id === "oct" ? "is-shock" : ""}`}
-                    onClick={() => handleEpochSwitch(id)}
-                  >
-                    {ep.shortLabel}
-                  </button>
-                );
-              })}
+          ) : simActive ? (
+            <div className="after-dock mono">
+              <span>
+                LIVE HERD: <strong>{stats.youPct}% YOU</strong> · {100 - stats.youPct - stats.exitCount}%
+                COMPETITORS · {stats.exitCount}% EXIT
+              </span>
+              <button type="button" className="time-enter-btn mono" onClick={handleToggleTimeMode}>
+                Time mode (Sep → Nov) →
+              </button>
             </div>
-          </div>
-
-          <PriceTopography
-            snapshot={snapshot}
-            lockedCoord={lockedCoord}
-            hoverCoord={hoverCoord}
-            selectedPin={selectedPin}
-            probing={probing}
-            onHoverCoord={setHoverCoord}
-            onLockCoord={handleLockCoord}
-          />
-
-          <div className="map-footer mono">
-            <span className="keenable-strip">
-              <span className={epochId === "oct" ? "sq sq-shock" : "sq sq-cobalt"} />
-              {snapshot.keenableBanner}
-            </span>
-            <span className="hint-right">CLICK ANY COORDINATE OR PIN TO INSPECT</span>
-          </div>
+          ) : null}
         </section>
       </main>
+
+      <InsightsDrawer open={insightsOpen} apiLabel={apiLabel} onClose={() => setInsightsOpen(false)} />
     </div>
   );
 }
