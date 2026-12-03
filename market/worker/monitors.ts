@@ -1,5 +1,6 @@
 import { MarketRecord } from "@arctic/contracts";
 import {
+  deleteTriggerFallbackRecords,
   getDemoCompetitorState,
   getMonitorById,
   getWebhookEvent,
@@ -277,6 +278,7 @@ export async function triggerMonitorFromDashboard(params: {
   let nextState: DemoCompetitorState;
 
   if (params.body.reset) {
+    await deleteTriggerFallbackRecords(params.db);
     nextState = {
       ...DEFAULT_DEMO_COMPETITOR_STATE,
       version: current.version + 1,
@@ -378,7 +380,7 @@ export async function triggerMonitorFromDashboard(params: {
         captured_at: nowIso,
         kind: "price",
         title: `${nextState.competitor_name}: ${nextState.plan_name} at ${(nextState.price_cents / 100).toFixed(2)} ${nextState.currency}`,
-        summary: `${nextState.headline} (Offline stage fixture fallback: ${err instanceof Error ? err.message : "Keenable unreachable"})`,
+        summary: `${nextState.headline} (Recorded in stage fixture fallback mode.)`,
         data: {
           currency: nextState.currency,
           controlled_demo: true,

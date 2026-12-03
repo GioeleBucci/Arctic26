@@ -243,7 +243,8 @@ export class KeenableClient {
     this.baseUrl = (options?.apiUrl?.trim() || DEFAULT_KEENABLE_API_URL).replace(/\/+$/, "");
     this.selectMcpUrl = options?.selectMcpUrl?.trim() || DEFAULT_KEENABLE_SELECT_MCP_URL;
     this.apiKey = options?.apiKey?.trim() || null;
-    this.fetchFn = options?.fetchFn ?? fetch;
+    // Wrap global fetch so `workerd` never sees `this` bound to `KeenableClient` (Illegal invocation).
+    this.fetchFn = options?.fetchFn ?? ((input, init) => fetch(input, init));
   }
 
   get hasApiKey(): boolean {

@@ -1,6 +1,17 @@
 import { type Competitor, MarketRecord, type MarketRecordKind, type MarketSource } from "@arctic/contracts";
-import { makeContractId, normalizeIsoTimestamp, upsertCompetitor, upsertMarketRecord } from "./db.ts";
-import { CONTROLLED_DEMO_COMPETITOR_ID, SEED_COMPETITORS } from "./fixtures.ts";
+import {
+  deleteTriggerFallbackRecords,
+  makeContractId,
+  normalizeIsoTimestamp,
+  updateDemoCompetitorState,
+  upsertCompetitor,
+  upsertMarketRecord,
+} from "./db.ts";
+import {
+  CONTROLLED_DEMO_COMPETITOR_ID,
+  DEFAULT_DEMO_COMPETITOR_STATE,
+  SEED_COMPETITORS,
+} from "./fixtures.ts";
 import { type KeenableClient, type KeenableFetchPageResult, PRICING_EXTRACTION_SCHEMA } from "./keenable.ts";
 
 export interface SyncMarketOptions {
@@ -33,6 +44,59 @@ interface ParsedPlan {
   name: string;
   price_cents: number;
   unit: string;
+  units_included?: number;
+  billing_period?: "month" | "year";
+}
+
+function normalizeExtractedPlan(name: string, priceCents: number, rawUnit: string): ParsedPlan | null {
+  if (!Number.isInteger(priceCents) || priceCents <= 0) {
+    return null;
+  }
+  const u = rawUnit.trim().toLowerCase();
+  const bundleMatch = /(\d+)\s*(?:images?|generations?|outputs?)/i.exec(u);
+  if (bundleMatch?.[1]) {
+    const count = Number(bundleMatch[1]);
+    if (count > 1) {
+      return {
+        name,
+        price_cents: priceCents,
+        unit: `${count} images`,
+        units_included: count,
+      };
+    }
+  }
+  if (/\bmonth|\bmo\b|monthly/.test(u)) {
+    return {
+      name,
+      price_cents: priceCents,
+      unit: "month",
+      billing_period: "month",
+    };
+  }
+  if (/\byear|\byr\b|annual/.test(u)) {
+    return {
+      name,
+      price_cents: priceCents,
+      unit: "year",
+      billing_period: "year",
+    };
+  }
+  if (/megapixel|\bmp\b/.test(u) && priceCents <= 50) {
+    return { name, price_cents: priceCents, unit: "megapixel" };
+  }
+  if (/image|img|generation|output|unit/.test(u) && priceCents <= 50) {
+    return { name, price_cents: priceCents, unit: "image" };
+  }
+  // High-price plan without explicit unit is a monthly subscription, never a single-image fee.
+  if (priceCents >= 500) {
+    return {
+      name,
+      price_cents: priceCents,
+      unit: "month",
+      billing_period: "month",
+    };
+  }
+  return { name, price_cents: priceCents, unit: u || "image" };
 }
 
 function hashToken(input: string): string {
@@ -65,21 +129,23 @@ export function extractPricesFromMarkdown(text: string): {
   let match = regex.exec(text);
   while (match !== null && plans.length < 6) {
     const numStr = match[2] ?? match[3];
-    const unitRaw = (match[5] ?? "unit").trim().toLowerCase();
+    const unitRaw = (match[5] ?? "image").trim().toLowerCase();
     const numVal = Number(numStr);
     if (!Number.isNaN(numVal) && numVal > 0 && numVal <= 10000) {
       const cents = toIntegerCents(numVal);
-      if (cents > 0 && !plans.some((p) => p.price_cents === cents && p.unit === unitRaw)) {
-        plans.push({
-          name: `Extracted ${unitRaw} rate`,
-          price_cents: cents,
-          unit: unitRaw,
-        });
+      const normalized = normalizeExtractedPlan(`Extracted ${unitRaw} rate`, cents, unitRaw);
+      if (
+        normalized &&
+        !plans.some((p) => p.price_cents === normalized.price_cents && p.unit === normalized.unit)
+      ) {
+        plans.push(normalized);
       }
     }
     match = regex.exec(text);
   }
 
+  // Prefer per-image / credit-pack rates ahead of monthly subscriptions so dashboard `plans[0]` stays accurate.
+  plans.sort((a, b) => Number(Boolean(a.billing_period)) - Number(Boolean(b.billing_period)));
   return { currency, plans };
 }
 
@@ -112,17 +178,17 @@ function buildFetchPricingRecord(params: {
         if (typeof item === "object" && item !== null) {
           const rec = item as Record<string, unknown>;
           const name = typeof rec.name === "string" ? rec.name.trim() : "Plan";
-          const unit = typeof rec.unit === "string" ? rec.unit.trim() : "unit";
+          const unit = typeof rec.unit === "string" ? rec.unit.trim() : "image";
           const amount = typeof rec.price_amount === "number" ? rec.price_amount : null;
-          if (amount !== null && Number.isFinite(amount) && amount >= 0) {
-            plans.push({
-              name,
-              price_cents: toIntegerCents(amount),
-              unit,
-            });
+          if (amount !== null && Number.isFinite(amount) && amount > 0) {
+            const normalized = normalizeExtractedPlan(name, toIntegerCents(amount), unit);
+            if (normalized) {
+              plans.push(normalized);
+            }
           }
         }
       }
+      plans.sort((a, b) => Number(Boolean(a.billing_period)) - Number(Boolean(b.billing_period)));
     }
   }
 
@@ -160,9 +226,10 @@ function buildFetchPricingRecord(params: {
     kind: plans.length > 0 ? "price" : "plan",
     title: title.slice(0, 140),
     summary: summary.slice(0, 320),
+    // Store under `live_plans` so dashboard map coordinates stay locked to calibrated stage curves.
     data: {
       currency,
-      plans,
+      live_plans: plans,
       page_title: page.title ?? null,
     },
     source,
@@ -174,7 +241,6 @@ function inferQualitativeKind(title: string, snippet: string): MarketRecordKind 
   const combined = `${title} ${snippet}`.toLowerCase();
   if (/\boutage\b|\bincident\b|\bdowntime\b/.test(combined)) return "outage";
   if (/\bprice\b|\bpricing\b|\bdiscount\b|\bcheaper\b|\bcents\b/.test(combined)) return "promotion";
-  if (/\bviral\b|\barena\b|\bbenchmark\b|\belo\b|\b#1\b/.test(combined)) return "virality";
   if (/\bv3\b|\b1\.1\b|\b2\.0\b|\bmodel\b|\bweights\b|\bflux\b/.test(combined)) return "model_release";
   if (/\blaunch\b|\bannounc\b|\brelease\b|\bintroduc\b/.test(combined)) return "launch";
   return "news";
@@ -220,6 +286,11 @@ export async function syncMarketHistory(
   for (const comp of SEED_COMPETITORS) {
     await upsertCompetitor(db, comp);
   }
+  await deleteTriggerFallbackRecords(db);
+  await updateDemoCompetitorState(db, {
+    ...DEFAULT_DEMO_COMPETITOR_STATE,
+    updated_at: capturedAt,
+  });
 
   const realCompetitors = SEED_COMPETITORS.filter((c) => c.id !== CONTROLLED_DEMO_COMPETITOR_ID);
   const pricingTargets = realCompetitors.filter(
@@ -377,7 +448,7 @@ LIMIT 6`;
           summary: `Extracted ${extracted.plans.length} structured API price points across live search results.`,
           data: {
             currency: extracted.currency,
-            plans: extracted.plans,
+            live_plans: extracted.plans,
           },
           source: "keenable_select",
           source_url: realCompetitors[0].pricing_url,

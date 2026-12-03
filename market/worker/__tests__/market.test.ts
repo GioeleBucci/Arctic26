@@ -64,6 +64,10 @@ function createMemoryMarketD1(seedInitial = true): { db: D1Database; store: Memo
     if (norm.startsWith("SELECT * FROM MARKET_RECORDS")) {
       return [...store.records];
     }
+    if (norm.startsWith("DELETE FROM MARKET_RECORDS WHERE ID LIKE 'MKT_TRIGFIX%'")) {
+      store.records = store.records.filter((r) => !String(r.id).startsWith("mkt_trigfix"));
+      return [];
+    }
     if (norm.startsWith("INSERT INTO MARKET_RECORDS")) {
       const row = {
         id: params[0],
@@ -484,7 +488,7 @@ describe("market worker, Keenable integration, and Standard Webhooks", () => {
   });
 
   it("syncs Keenable Fetch + Search records and handles 403 Time Machine gracefully", async () => {
-    const { db } = createMemoryMarketD1(true);
+    const { db, store } = createMemoryMarketD1(true);
     const mockFetch: typeof fetch = async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/v1/fetch")) {
@@ -553,5 +557,36 @@ describe("market worker, Keenable integration, and Standard Webhooks", () => {
     expect(syncBody.summary.time_machine.enabled).toBe(false);
     expect(syncBody.summary.time_machine.reason).toBe("time_machine_not_enabled");
     expect(syncBody.summary.time_machine.request_id).toBe("req_tm403");
+
+    // Live synced rows store `live_plans` (not `plans`) so calibrated dashboard map curves never shift.
+    const liveFetchRow = store.records.find((r) => r.source === "keenable_fetch");
+    expect(liveFetchRow).toBeDefined();
+    const liveData = JSON.parse(String(liveFetchRow?.data_json));
+    expect("plans" in liveData).toBe(false);
+    expect(liveData.live_plans[0].price_cents).toBe(5);
+  });
+
+  it("calls global fetch with unbound/globalThis receiver so Cloudflare Workers never throw Illegal invocation", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = function (this: unknown) {
+        if (this !== undefined && this !== globalThis) {
+          throw new TypeError("Illegal invocation: function called with incorrect `this` reference.");
+        }
+        return Promise.resolve(
+          Response.json({
+            query: "test",
+            results: [{ title: "fal.ai pricing", url: "https://fal.ai/pricing", snippet: "$0.03 per image" }],
+          }),
+        );
+      } as typeof fetch;
+
+      const { KeenableClient } = await import("../keenable.ts");
+      const client = new KeenableClient();
+      const res = await client.search({ query: "test" });
+      expect(res.results.length).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

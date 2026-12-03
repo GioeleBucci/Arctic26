@@ -262,6 +262,14 @@ export async function upsertMarketRecord(db: D1Database, record: MarketRecord): 
   return parsed;
 }
 
+export async function deleteTriggerFallbackRecords(db: D1Database): Promise<void> {
+  try {
+    await db.prepare("DELETE FROM market_records WHERE id LIKE 'mkt_trigfix%'").run();
+  } catch {
+    // Ignore if table is unavailable in fallback mode.
+  }
+}
+
 export async function listMonitors(db: D1Database | undefined): Promise<StoredMonitor[]> {
   if (!db) {
     return [];
