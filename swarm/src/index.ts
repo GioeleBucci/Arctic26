@@ -5,6 +5,7 @@ export * from "./agent/runner.ts";
 export * from "./agent/tools.ts";
 export * from "./boat/client.ts";
 export * from "./boat/snapshot.ts";
+export * from "./orchestrator/mock-client.ts";
 export * from "./orchestrator/prng.ts";
 export * from "./orchestrator/prompts.ts";
 export * from "./orchestrator/scheduler.ts";

@@ -47,12 +47,13 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
     `- Spending cap: ${formattedBudget}`,
     `- Name: ${persona.buyer_name}`,
     `- Work email: ${persona.buyer_email}`,
+    `- Billing address: 100 Mannerheimintie, Helsinki, ${card.postal_code}, ${card.country}`,
     `- Company purchasing card: ${card.number} (exp ${card.expiry_month}/${card.expiry_year}, CVC ${card.cvc}, postal ${card.postal_code}, country ${card.country})`,
     "",
     "How to work:",
     "1. Search the web for suitable services, open their pricing pages, and compare at least two real options when available.",
-    "2. Stay within your spending cap. Reject pricing models that do not fit the job.",
-    "3. If a service fits the job and budget and offers a self-serve checkout, proceed through checkout using your work email and company purchasing card.",
+    "2. Stay strictly within your spending cap. Reject pricing models that exceed your budget or do not fit the job.",
+    "3. If a service fits the job and budget and offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card until you see payment confirmation.",
     "4. If you prefer an alternative vendor, decide to build or self-host it yourself, or find no suitable option within budget, explain why clearly.",
     "5. Always call finish_mission when done.",
   ].join("\n");
@@ -139,6 +140,7 @@ export async function runBuyerAgent(
     new BrowserAgentToolchain({
       browserConfig: config.browser,
       searchEndpoint: config.search_endpoint,
+      searchSplice: config.search_splice,
     });
 
   const messages: ChatMessage[] = [

@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { BoatClient, type BoatVmType } from "../boat/client.ts";
+import { DEFAULT_TARGET_ORIGIN } from "../orchestrator/mock-client.ts";
 import { DEFAULT_VERDA_MODELS, type VerdaModelSpec } from "../orchestrator/prompts.ts";
 import { createExperiment, runExperiment } from "../orchestrator/scheduler.ts";
 import { SwarmStore } from "../server/store.ts";
@@ -61,7 +62,10 @@ async function main(): Promise<void> {
   const maxConcurrencyArg = getFlag(args, "--max-concurrency");
   const maxConcurrency =
     maxConcurrencyArg !== undefined ? parseIntFlag(maxConcurrencyArg, 1, "--max-concurrency") : undefined;
-  const targetOriginRaw = getFlag(args, "--target-origin");
+  const noTarget = args.includes("--no-target");
+  const targetOriginRaw = noTarget
+    ? undefined
+    : (getFlag(args, "--target-origin") ?? (process.env.MOCK_API_URL?.trim() || DEFAULT_TARGET_ORIGIN));
   const targetOrigin = targetOriginRaw ? new URL(targetOriginRaw).origin : undefined;
   const models = parseModelsFlag(getFlag(args, "--models"));
   const boatSnapshot = getFlag(args, "--snapshot") ?? (process.env.BOAT_SNAPSHOT?.trim() || undefined);

@@ -33,11 +33,14 @@ Adapted from the snippet on the Boat "Use from a coding agent" page.
 
 ## Status
 
-Implemented `swarm/src/boat/client.ts` (native `fetch` client), `swarm/src/boat/snapshot.ts`, and
-the parallel scheduler in `swarm/src/orchestrator/scheduler.ts`. Sandboxes default to `small`
-(2 vCPU, 4 GB RAM), `noEnv: true`, atomic `count` batching, per-command secret env, and
-unconditional `DELETE` with `X-Ascii-Confirm-Delete`.
+Verified live against `https://boat.dev/api/v1`:
 
-Local `boat` CLI is installed (`~/.local/bin/boat`), but nothing has run against the live Boat API yet.
-**Next steps:** run `boat login`, save `BOAT_API_KEY` to `.env`, run `boat limits --all --json`, and
-build the golden snapshot with `pnpm --filter @arctic/swarm snapshot:build`.
+- Live `GET /limits` confirmed active `box_100` plan (`maxActiveSandboxes: 300`, `startsPerMinute: 30`,
+  `hourLimit: 210`, `dayLimit: 840`, `2777.78` VM hours included).
+- Built and verified golden snapshot `shadow-market-buyer-v1` (`small` Ubuntu 24.04 VM, `noEnv: true`,
+  Node 24, Playwright Chromium, verified outbound HTTPS, and builder sandbox deleted cleanly in `finally`).
+- Implemented `swarm/src/boat/client.ts`, `swarm/src/boat/snapshot.ts`, `swarm/src/orchestrator/scheduler.ts`,
+  and the local test workbench (`http://127.0.0.1:4002`).
+
+**Next step:** run live multi-model buyer agents from `shadow-market-buyer-v1` against LumenFrame and
+verify Creem test-mode checkouts end-to-end.

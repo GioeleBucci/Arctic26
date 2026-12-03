@@ -235,11 +235,18 @@ export function renderWorkbenchHtml(): string {
           </label>
           <label>
             Max Steps
-            <input id="maxStepsInput" type="number" min="1" max="25" value="8" />
+            <input id="maxStepsInput" type="number" min="1" max="30" value="15" />
           </label>
           <label>
             Seed
             <input id="seedInput" type="number" value="42" />
+          </label>
+        </div>
+
+        <div class="grid-2" style="margin-top: 12px">
+          <label>
+            Target Product URL (neutrally spliced into web_search + Creem A/B checkout)
+            <input id="targetOriginInput" value="https://generative.derewah.workers.dev" placeholder="Leave blank for open web only" />
           </label>
         </div>
 
@@ -419,6 +426,21 @@ export function renderWorkbenchHtml(): string {
             lines.push("Verda: OK | " + data.verda.models.length + " live model(s): " + data.verda.models.join(", "));
           } else {
             lines.push("Verda: " + (data.verda?.error || "Not checked"));
+          }
+
+          if (data.mock?.ok) {
+            const h = data.mock.health;
+            lines.push(
+              "Demo Product (" + (h.brand || "mock") + "): OK | creem_mode=" + (h.creem_mode || "unknown") +
+              " | creem_ready=" + Boolean(h.creem_configured) +
+              " | webhooks=" + Boolean(h.creem_webhook_configured),
+            );
+          } else if (data.mock?.error) {
+            lines.push("Demo Product: " + data.mock.error);
+          }
+
+          if (data.env.target_origin && !el("targetOriginInput").value) {
+            el("targetOriginInput").value = data.env.target_origin;
           }
 
           const hasError = (data.env.boat_api_key_set && !data.boat?.ok) || (data.env.verda_api_key_set && !data.verda?.ok);
@@ -639,9 +661,10 @@ export function renderWorkbenchHtml(): string {
           mode: el("modeInput").value,
           agent_count: Number(el("agentCountInput").value || 1),
           vm_type: el("vmTypeInput").value,
-          max_steps: Number(el("maxStepsInput").value || 8),
+          max_steps: Number(el("maxStepsInput").value || 15),
           seed: Number(el("seedInput").value || 42),
           missions: [el("missionInput").value.trim()].filter(Boolean),
+          target_origin: el("targetOriginInput").value.trim() || null,
           allow_base_image: el("allowBaseImageInput").checked,
           sync: false,
         };

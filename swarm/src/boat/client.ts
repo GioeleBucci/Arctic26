@@ -90,7 +90,7 @@ export interface WaitUntilReadyOptions {
 const DEFAULT_BASE_URL = "https://boat.dev/api/v1";
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_COMMAND_TIMEOUT_SECONDS = 600;
-const READY_STATES = new Set(["running", "ready"]);
+const READY_STATES = new Set(["running", "ready", "idle"]);
 const TERMINAL_FAILURE_STATES = new Set(["failed", "error", "deleted", "terminated"]);
 
 export class BoatApiError extends Error {

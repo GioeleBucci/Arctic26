@@ -13,7 +13,7 @@ describe("contracts, IDs, and deterministic seeding", () => {
 
     const parsedExp = Experiment.parse(exp);
     expect(parsedExp.id).toMatch(/^exp_[A-Za-z0-9]+$/);
-    expect(parsedExp.variants.length).toBe(3);
+    expect(parsedExp.variants.length).toBe(4);
     for (const variant of parsedExp.variants) {
       const parsedVar = Variant.parse(variant);
       expect(parsedVar.id).toMatch(/^var_[A-Za-z0-9]+$/);
@@ -72,12 +72,15 @@ describe("contracts, IDs, and deterministic seeding", () => {
         "X-Pricing-Variant": plan.variant.id,
         "X-Run-Id": plan.runId,
       });
+      expect(plan.config.search_splice?.url).toBe("https://gen.example.com");
+      expect(plan.config.search_splice?.rank_index).toBeGreaterThanOrEqual(1);
+      expect(plan.config.search_splice?.rank_index).toBeLessThanOrEqual(4);
     }
   });
 
   it("distributes agents uniformly across fixed-price variants", () => {
     const exp = createExperiment({ name: "Uniform spread", seed: 77 });
-    const plans = planAgentAssignments(exp, { agentCount: 300 });
+    const plans = planAgentAssignments(exp, { agentCount: 400 });
     const counts = new Map<string, number>();
     for (const plan of plans) {
       counts.set(plan.variant.id, (counts.get(plan.variant.id) ?? 0) + 1);

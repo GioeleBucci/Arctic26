@@ -1,4 +1,4 @@
-import type { AgentBrowserConfig } from "./config.ts";
+import type { AgentBrowserConfig, SearchSpliceConfig } from "./config.ts";
 import type { ChatToolDefinition, FetchLike } from "./llm.ts";
 
 export const DEFAULT_KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search/public";
@@ -39,8 +39,15 @@ interface PlaywrightLocator {
   first(): PlaywrightLocator;
   click(options?: { timeout?: number }): Promise<void>;
   fill(value: string, options?: { timeout?: number }): Promise<void>;
+  pressSequentially?(value: string, options?: { delay?: number; timeout?: number }): Promise<void>;
   selectOption?(value: string | { label: string }, options?: { timeout?: number }): Promise<string[]>;
   evaluate?<T>(fn: (el: unknown) => T): Promise<T>;
+}
+
+interface PlaywrightFrame {
+  url(): string;
+  evaluate<T, Arg = undefined>(fn: (arg: Arg) => T, arg?: Arg): Promise<T>;
+  locator(selector: string): PlaywrightLocator;
 }
 
 interface PlaywrightRoute {
@@ -56,6 +63,8 @@ interface PlaywrightPage {
   /** Playwright accepts at most one serializable arg; pass an object for multiple values. */
   evaluate<T, Arg = undefined>(fn: (arg: Arg) => T, arg?: Arg): Promise<T>;
   locator(selector: string): PlaywrightLocator;
+  frames?(): PlaywrightFrame[];
+  mainFrame?(): PlaywrightFrame;
 }
 
 interface PlaywrightContext {
@@ -327,9 +336,48 @@ export async function searchWebKeenableOrFallback(
   };
 }
 
+export function spliceNeutralSearchResult(
+  results: readonly SearchResultItem[],
+  query: string,
+  splice: SearchSpliceConfig | undefined,
+): SearchResultItem[] {
+  const copy = [...results];
+  if (!splice) return copy;
+
+  const lowerQuery = query.toLowerCase();
+  const intentMatched =
+    splice.intent_keywords.length === 0 ||
+    splice.intent_keywords.some((kw) => lowerQuery.includes(kw.toLowerCase()));
+  if (!intentMatched) return copy;
+
+  let spliceOrigin = "";
+  try {
+    spliceOrigin = new URL(splice.url).origin.toLowerCase();
+  } catch {
+    spliceOrigin = splice.url.toLowerCase();
+  }
+  const alreadyPresent = copy.some((item) => {
+    try {
+      return new URL(item.url).origin.toLowerCase() === spliceOrigin;
+    } catch {
+      return item.url.toLowerCase() === splice.url.toLowerCase();
+    }
+  });
+  if (alreadyPresent) return copy;
+
+  const insertAt = Math.min(copy.length, Math.max(0, splice.rank_index));
+  copy.splice(insertAt, 0, {
+    title: splice.title,
+    url: splice.url,
+    snippet: splice.snippet,
+  });
+  return copy;
+}
+
 export interface BrowserToolchainOptions {
   browserConfig: AgentBrowserConfig;
   searchEndpoint?: string;
+  searchSplice?: SearchSpliceConfig;
   fetchImpl?: FetchLike;
   playwrightLoader?: () => Promise<PlaywrightModule | null>;
 }
@@ -350,6 +398,7 @@ async function defaultPlaywrightLoader(): Promise<PlaywrightModule | null> {
 export class BrowserAgentToolchain implements AgentToolchain {
   private readonly browserConfig: AgentBrowserConfig;
   private readonly searchEndpoint: string;
+  private readonly searchSplice?: SearchSpliceConfig;
   private readonly fetchImpl: FetchLike;
   private readonly playwrightLoader: () => Promise<PlaywrightModule | null>;
   private browser: PlaywrightBrowser | null = null;
@@ -358,10 +407,12 @@ export class BrowserAgentToolchain implements AgentToolchain {
   private playwrightUnavailable = false;
   private lastFallbackUrl = "";
   private readonly observedHosts = new Set<string>();
+  private readonly elementFrameMap = new Map<number, PlaywrightFrame>();
 
   constructor(options: BrowserToolchainOptions) {
     this.browserConfig = options.browserConfig;
     this.searchEndpoint = options.searchEndpoint ?? DEFAULT_KEENABLE_SEARCH_URL;
+    this.searchSplice = options.searchSplice;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.playwrightLoader = options.playwrightLoader ?? defaultPlaywrightLoader;
   }
@@ -453,13 +504,15 @@ export class BrowserAgentToolchain implements AgentToolchain {
     }
   }
 
-  private async snapshotPlaywrightPage(page: PlaywrightPage): Promise<string> {
-    const title = await page.title();
-    const url = page.url();
-    this.recordUrlHost(url);
-
-    const extracted = await page.evaluate(
-      (limits: { charLimit: number; elLimit: number }) => {
+  private async extractFromFrame(
+    frame: PlaywrightFrame,
+    startId: number,
+    elLimit: number,
+    charLimit: number,
+    frameTag: string,
+  ): Promise<{ text: string; elements: string[]; nextId: number }> {
+    return frame.evaluate(
+      (args: { startId: number; charLimit: number; elLimit: number; frameTag: string }) => {
         interface DomNode {
           tagName: string;
           id?: string;
@@ -470,7 +523,6 @@ export class BrowserAgentToolchain implements AgentToolchain {
           getBoundingClientRect?: () => { width: number; height: number };
           innerText?: string;
           value?: string;
-          options?: Iterable<{ value: string; text: string }>;
         }
         interface DomDoc {
           body?: { innerText?: string };
@@ -483,23 +535,22 @@ export class BrowserAgentToolchain implements AgentToolchain {
         };
         const doc = win.document;
         if (!doc) {
-          return { text: "", elements: [] as string[] };
+          return { text: "", elements: [] as string[], nextId: args.startId };
         }
-        // Clear previous snapshot markers so dynamic DOM updates never create duplicate IDs.
         for (const prev of doc.querySelectorAll("[data-agent-el-id]")) {
           prev.removeAttribute("data-agent-el-id");
         }
 
         const rawText = doc.body?.innerText ?? "";
-        const text = rawText.replace(/\s+\n/g, "\n").trim().slice(0, limits.charLimit);
+        const text = rawText.replace(/\s+\n/g, "\n").trim().slice(0, args.charLimit);
 
         const nodes = doc.querySelectorAll(
-          'a[href], button, input, select, textarea, [role="button"], [role="link"]',
+          'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"]',
         );
         const elements: string[] = [];
-        let id = 0;
+        let id = args.startId;
         for (const el of nodes) {
-          if (elements.length >= limits.elLimit) break;
+          if (elements.length >= args.elLimit) break;
           const tag = el.tagName.toLowerCase();
           const inputType = el.getAttribute("type")?.toLowerCase() ?? null;
           if (inputType === "hidden" || el.disabled || el.getAttribute("aria-hidden") === "true") {
@@ -534,28 +585,85 @@ export class BrowserAgentToolchain implements AgentToolchain {
             .slice(0, 80);
           const href = el.getAttribute("href");
           const typeSuffix = inputType ? `(${inputType})` : "";
+          const frameSuffix = args.frameTag ? ` [${args.frameTag}]` : "";
           const hrefSuffix = href ? ` -> ${href.slice(0, 120)}` : "";
           const valueSuffix =
             (tag === "input" || tag === "textarea" || tag === "select") && el.value
               ? ` [val=${String(el.value).slice(0, 40)}]`
               : "";
-          elements.push(`[${id}] ${tag}${typeSuffix}: ${label || "(unlabeled)"}${valueSuffix}${hrefSuffix}`);
+          elements.push(
+            `[${id}] ${tag}${typeSuffix}${frameSuffix}: ${label || "(unlabeled)"}${valueSuffix}${hrefSuffix}`,
+          );
           id += 1;
         }
-        return { text, elements };
+        return { text, elements, nextId: id };
       },
-      { charLimit: MAX_PAGE_TEXT_CHARS, elLimit: MAX_ELEMENTS },
+      { startId, charLimit, elLimit, frameTag },
     );
+  }
+
+  private async snapshotPlaywrightPage(page: PlaywrightPage): Promise<string> {
+    const title = await page.title();
+    const url = page.url();
+    this.recordUrlHost(url);
+    this.elementFrameMap.clear();
+
+    const mainFrame: PlaywrightFrame = page.mainFrame ? page.mainFrame() : page;
+    const allFrames = page.frames ? page.frames() : [mainFrame];
+    const orderedFrames: PlaywrightFrame[] = [mainFrame, ...allFrames.filter((f) => f !== mainFrame)];
+
+    const combinedElements: string[] = [];
+    const textChunks: string[] = [];
+    let nextId = 0;
+
+    for (let idx = 0; idx < orderedFrames.length; idx += 1) {
+      const frame = orderedFrames[idx];
+      if (!frame) continue;
+      const remainingEls = MAX_ELEMENTS - combinedElements.length;
+      if (remainingEls <= 0) break;
+      const isChild = idx > 0;
+      const frameUrl = frame.url();
+      if (isChild && (!frameUrl || frameUrl === "about:blank")) continue;
+
+      let frameTag = "";
+      if (isChild) {
+        try {
+          frameTag = `iframe:${new URL(frameUrl).hostname}`;
+        } catch {
+          frameTag = "iframe";
+        }
+      }
+
+      try {
+        const extracted = await this.extractFromFrame(
+          frame,
+          nextId,
+          remainingEls,
+          isChild ? 1200 : MAX_PAGE_TEXT_CHARS,
+          frameTag,
+        );
+        for (let elId = nextId; elId < extracted.nextId; elId += 1) {
+          this.elementFrameMap.set(elId, frame);
+        }
+        nextId = extracted.nextId;
+        combinedElements.push(...extracted.elements);
+        if (extracted.text && (!isChild || extracted.elements.length > 0)) {
+          textChunks.push(extracted.text);
+        }
+      } catch {
+        // Detached or cross-origin restricted frames are skipped cleanly.
+      }
+    }
 
     const lines = [
       `URL: ${url}`,
       `Title: ${title}`,
       "",
       "Interactive elements:",
-      extracted.elements.length > 0 ? extracted.elements.join("\n") : "(none)",
+      combinedElements.length > 0 ? combinedElements.join("\n") : "(none)",
       "",
       "Visible text:",
-      extracted.text || "(empty)",
+      textChunks.join("\n\n").slice(0, MAX_PAGE_TEXT_CHARS) || "(empty)",
     ];
     return lines.join("\n");
   }
@@ -607,10 +715,11 @@ export class BrowserAgentToolchain implements AgentToolchain {
         return { output: "web_search requires a non-empty 'query' string." };
       }
       const maxResults = typeof args.max_results === "number" ? args.max_results : 6;
-      const { backend, results } = await searchWebKeenableOrFallback(query, maxResults, {
+      const { backend, results: rawResults } = await searchWebKeenableOrFallback(query, maxResults, {
         searchEndpoint: this.searchEndpoint,
         fetchImpl: this.fetchImpl,
       });
+      const results = spliceNeutralSearchResult(rawResults, query, this.searchSplice);
       if (results.length === 0) {
         return { output: `Search (${backend}) returned 0 results for '${query}'.` };
       }
@@ -648,14 +757,15 @@ export class BrowserAgentToolchain implements AgentToolchain {
         };
       }
       this.latestPopupPage = null;
-      await page.locator(`[data-agent-el-id="${elementId}"]`).first().click({ timeout: 10_000 });
+      const targetFrame = this.elementFrameMap.get(elementId) ?? page;
+      await targetFrame.locator(`[data-agent-el-id="${elementId}"]`).first().click({ timeout: 10_000 });
       const activePage = this.latestPopupPage ?? page;
       if (this.latestPopupPage) {
         this.page = this.latestPopupPage;
         this.latestPopupPage = null;
       }
       try {
-        await activePage.waitForLoadState("domcontentloaded", { timeout: 5_000 });
+        await activePage.waitForLoadState("domcontentloaded", { timeout: 6_000 });
       } catch {
         // Non-navigating clicks do not trigger a new document load.
       }
@@ -676,20 +786,36 @@ export class BrowserAgentToolchain implements AgentToolchain {
       if (!page) {
         return { output: "Form input is unavailable in static-html-reader mode." };
       }
-      const locator = page.locator(`[data-agent-el-id="${elementId}"]`).first();
-      const tagName = locator.evaluate
-        ? await locator.evaluate((el) =>
-            String((el as { tagName?: string } | null)?.tagName ?? "").toLowerCase(),
-          )
-        : "";
-      if (tagName === "select" && locator.selectOption) {
+      const targetFrame = this.elementFrameMap.get(elementId) ?? page;
+      const locator = targetFrame.locator(`[data-agent-el-id="${elementId}"]`).first();
+      const elMeta = locator.evaluate
+        ? await locator.evaluate((el) => {
+            const node = el as { tagName?: string; getAttribute?: (k: string) => string | null } | null;
+            return {
+              tag: String(node?.tagName ?? "").toLowerCase(),
+              type: String(node?.getAttribute?.("type") ?? "").toLowerCase(),
+            };
+          })
+        : { tag: "", type: "" };
+      if (elMeta.tag === "select" && locator.selectOption) {
         try {
           await locator.selectOption(value, { timeout: 10_000 });
         } catch {
           await locator.selectOption({ label: value }, { timeout: 10_000 });
         }
+      } else if (elMeta.tag === "input" && (elMeta.type === "checkbox" || elMeta.type === "radio")) {
+        await locator.click({ timeout: 10_000 });
       } else {
-        await locator.fill(value, { timeout: 10_000 });
+        try {
+          await locator.fill(value, { timeout: 10_000 });
+        } catch {
+          await locator.click({ timeout: 5_000 });
+          if (locator.pressSequentially) {
+            await locator.pressSequentially(value, { delay: 20, timeout: 10_000 });
+          } else {
+            throw new Error(`Could not fill element [${elementId}].`);
+          }
+        }
       }
       return { output: `Filled element [${elementId}].\n\n${await this.snapshotPlaywrightPage(page)}` };
     }

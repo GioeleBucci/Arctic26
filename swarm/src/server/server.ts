@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Experiment } from "@arctic/contracts";
 import { BoatClient, type BoatLimits, type BoatVmType, type FetchLike } from "../boat/client.ts";
 import { type BuildSnapshotResult, buildGoldenSnapshot } from "../boat/snapshot.ts";
+import { checkMockHealth, DEFAULT_TARGET_ORIGIN } from "../orchestrator/mock-client.ts";
 import {
   DEFAULT_MISSIONS,
   DEFAULT_PERSONAS,
@@ -270,15 +271,20 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           ? await fetchVerdaModels(verdaBaseUrl, verdaApiKey, fetchImpl)
           : { ok: false as const, error: "VERDA_API_KEY is missing in .env." };
 
+        const targetOrigin = env.MOCK_API_URL || DEFAULT_TARGET_ORIGIN;
+        const mockStatus = await checkMockHealth(targetOrigin, fetchImpl);
+
         sendJson(res, 200, {
           env: {
             boat_api_key_set: Boolean(boatApiKey),
             boat_snapshot: boatSnapshot,
             verda_api_key_set: Boolean(verdaApiKey),
             verda_base_url: verdaBaseUrl,
+            target_origin: targetOrigin,
           },
           boat: boatStatus,
           verda: verdaStatus,
+          mock: mockStatus,
           default_models: DEFAULT_VERDA_MODELS,
           personas: DEFAULT_PERSONAS,
           default_missions: DEFAULT_MISSIONS,
@@ -495,10 +501,17 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           return;
         }
 
+        const env = resolveRuntimeEnv(options);
         let targetOrigin: string | undefined;
-        if (body.target_origin !== undefined) {
+        if (body.target_origin === undefined) {
+          targetOrigin = env.MOCK_API_URL || DEFAULT_TARGET_ORIGIN;
+        } else if (body.target_origin === null || body.target_origin === "") {
+          targetOrigin = undefined;
+        } else {
           if (typeof body.target_origin !== "string") {
-            sendJson(res, 400, { error: "target_origin must be an http(s) URL string." });
+            sendJson(res, 400, {
+              error: "target_origin must be an http(s) URL string, empty string, or null.",
+            });
             return;
           }
           try {
@@ -513,7 +526,6 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           }
         }
 
-        const env = resolveRuntimeEnv(options);
         const verdaApiKey = env.VERDA_API_KEY ?? "";
         const verdaBaseUrl = env.VERDA_BASE_URL ?? DEFAULT_VERDA_BASE_URL;
         if (!verdaApiKey && !options.executeExperiment) {
@@ -640,6 +652,8 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           verdaApiKey,
           maxConcurrency: typeof body.max_concurrency === "number" ? body.max_concurrency : undefined,
           targetOrigin,
+          mockAdminKey: env.MOCK_ADMIN_KEY,
+          mockFetchImpl: fetchImpl,
           targetVendorNames: Array.isArray(body.target_vendor_names)
             ? body.target_vendor_names.filter((v): v is string => typeof v === "string")
             : undefined,

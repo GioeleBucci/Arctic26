@@ -266,6 +266,19 @@ describe("SwarmStore and HTTP server", () => {
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
+        if (url.endsWith("/api/health")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              db: true,
+              brand: "LumenFrame",
+              creem_mode: "test",
+              creem_configured: true,
+              creem_webhook_configured: true,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
         return new Response("not found", { status: 404 });
       },
       executeExperiment: async (opts) => {
@@ -309,6 +322,7 @@ describe("SwarmStore and HTTP server", () => {
         env: { boat_api_key_set: boolean; verda_api_key_set: boolean; boat_snapshot: string };
         boat: { ok: boolean; limits: { maxConcurrent: number; startsPerMinute: number } };
         verda: { ok: boolean; models: string[] };
+        mock: { ok: boolean; health: { brand: string; creem_mode: string; creem_configured: boolean } };
       };
       expect(preflight.env.boat_api_key_set).toBe(true);
       expect(preflight.env.verda_api_key_set).toBe(true);
@@ -317,6 +331,9 @@ describe("SwarmStore and HTTP server", () => {
       expect(preflight.boat.limits.maxConcurrent).toBe(300);
       expect(preflight.verda.ok).toBe(true);
       expect(preflight.verda.models).toEqual(["kimi-k3-1-pro", "deepseek-4-1-flash-1017"]);
+      expect(preflight.mock.ok).toBe(true);
+      expect(preflight.mock.health.brand).toBe("LumenFrame");
+      expect(preflight.mock.health.creem_mode).toBe("test");
 
       const runRes = await fetch(`${base}/experiments/run`, {
         method: "POST",

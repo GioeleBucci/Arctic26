@@ -7,8 +7,15 @@ import {
   extractAgentOutputFromStdout,
   type TargetMatcherConfig,
 } from "../agent/config.ts";
+import type { FetchLike } from "../agent/llm.ts";
 import { type RunBuyerAgentOptions, runBuyerAgent } from "../agent/runner.ts";
 import type { BoatClient, BoatSandbox, BoatVmType } from "../boat/client.ts";
+import {
+  buildLumenFrameSearchSplice,
+  createMockSession,
+  DEFAULT_TARGET_VENDOR_NAME,
+  registerMockExperiment,
+} from "./mock-client.ts";
 import { createPrng, makeContractId } from "./prng.ts";
 import {
   buildPersonaSystemInstructions,
@@ -77,6 +84,9 @@ export interface RunExperimentOptions extends PlanAssignmentsOptions {
   verdaApiKey: string;
   maxConcurrency?: number;
   traceBaseUrl?: string;
+  mockAdminKey?: string;
+  mockFetchImpl?: FetchLike;
+  skipMockRegistration?: boolean;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   onRunComplete?: (run: AgentRun, trace: AgentTrace) => Promise<void> | void;
@@ -92,34 +102,48 @@ export interface RunExperimentResult {
 
 export const DEFAULT_VARIANT_DRAFTS: readonly VariantDraft[] = [
   {
-    id: "var_credits500",
-    label: "Credits, 100 images for 5 EUR",
+    id: "var_credits390",
+    label: "Credits, 150 images for 3.90 EUR",
     pricing_model: "credits",
-    price_cents: 500,
+    price_cents: 390,
+    currency: "EUR",
+    unit: "150 images",
+    units_included: 150,
+    billing_period: null,
+    creem_product_id: "prod_1yvWOoXyZHTyzsAomTuRoj",
+  },
+  {
+    id: "var_once190",
+    label: "One time, 60 images for 1.90 EUR",
+    pricing_model: "one_time",
+    price_cents: 190,
+    currency: "EUR",
+    unit: "60 images",
+    units_included: 60,
+    billing_period: null,
+    creem_product_id: "prod_5m7R9qyIkGN2rbSQHSz4Zy",
+  },
+  {
+    id: "var_sub1200",
+    label: "Monthly, 12 EUR, 600 images",
+    pricing_model: "subscription",
+    price_cents: 1200,
+    currency: "EUR",
+    unit: "month",
+    units_included: 600,
+    billing_period: "month",
+    creem_product_id: "prod_4evqiHnDVQMnn5l5ymilTA",
+  },
+  {
+    id: "var_usage250",
+    label: "Usage, 2.50 EUR per 100 images",
+    pricing_model: "usage",
+    price_cents: 250,
     currency: "EUR",
     unit: "100 images",
     units_included: 100,
     billing_period: null,
-  },
-  {
-    id: "var_sub1500",
-    label: "Monthly, 15 EUR, 500 images",
-    pricing_model: "subscription",
-    price_cents: 1500,
-    currency: "EUR",
-    unit: "month",
-    units_included: 500,
-    billing_period: "month",
-  },
-  {
-    id: "var_once300",
-    label: "One time, 3 EUR, 50 images",
-    pricing_model: "one_time",
-    price_cents: 300,
-    currency: "EUR",
-    unit: "50 images",
-    units_included: 50,
-    billing_period: null,
+    creem_product_id: "prod_5yNzCho8dXnZLFpTvOsCFl",
   },
 ];
 
@@ -198,7 +222,7 @@ export function planAgentAssignments(
   const personas = options.personas && options.personas.length > 0 ? options.personas : DEFAULT_PERSONAS;
   const missions = options.missions && options.missions.length > 0 ? options.missions : DEFAULT_MISSIONS;
   const baseUrl = options.verdaBaseUrl ?? process.env.VERDA_BASE_URL ?? DEFAULT_VERDA_BASE_URL;
-  const maxSteps = options.maxSteps ?? 12;
+  const maxSteps = options.maxSteps ?? 15;
   const timeoutMs = options.timeoutMs ?? 240_000;
   const headless = options.headless ?? false;
 
@@ -210,11 +234,18 @@ export function planAgentAssignments(
     normalizedTargetOrigin = new URL(options.targetOrigin).origin;
   }
 
+  const vendorNames =
+    options.targetVendorNames && options.targetVendorNames.length > 0
+      ? [...options.targetVendorNames]
+      : normalizedTargetOrigin
+        ? [DEFAULT_TARGET_VENDOR_NAME]
+        : undefined;
+
   const targetMatcher: TargetMatcherConfig | undefined =
-    normalizedTargetOrigin || (options.targetVendorNames && options.targetVendorNames.length > 0)
+    normalizedTargetOrigin || vendorNames
       ? {
           origins: normalizedTargetOrigin ? [normalizedTargetOrigin] : undefined,
-          vendor_names: options.targetVendorNames ? [...options.targetVendorNames] : undefined,
+          vendor_names: vendorNames,
         }
       : undefined;
 
@@ -234,6 +265,8 @@ export function planAgentAssignments(
     const mission = prng.pick(missions);
     const runSeed = prng.nextInt(0x7fffffff);
     const runId = makeContractId("run", `${prng.nextAlnum(8)}${i + 1}`);
+    // Seeded neutral organic search rank between positions 2 and 5 (0-indexed 1..4).
+    const spliceRankIndex = 1 + prng.nextInt(4);
 
     const extraHeadersByOrigin: Record<string, Record<string, string>> | undefined = normalizedTargetOrigin
       ? {
@@ -242,6 +275,10 @@ export function planAgentAssignments(
             "X-Run-Id": runId,
           },
         }
+      : undefined;
+
+    const searchSplice = normalizedTargetOrigin
+      ? buildLumenFrameSearchSplice(normalizedTargetOrigin, spliceRankIndex)
       : undefined;
 
     const config: AgentRunConfig = {
@@ -277,6 +314,7 @@ export function planAgentAssignments(
       timeout_ms: timeoutMs,
       sandbox_id: null,
       search_endpoint: options.searchEndpoint,
+      search_splice: searchSplice,
       target_matcher: targetMatcher,
     };
 
@@ -444,8 +482,59 @@ async function executeOneBoatAgent(params: {
 export async function runExperiment(options: RunExperimentOptions): Promise<RunExperimentResult> {
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
-  const validatedExp = validateExperiment({ ...options.experiment, status: "running" });
+  let validatedExp = validateExperiment({ ...options.experiment, status: "running" });
+
+  // Register experiment + opaque per-run sessions on mock/ (LumenFrame) so Creem test products
+  // exist for every variant and every checkout webhook carries { experiment_id, variant_id, run_id }.
+  let normalizedTargetOrigin: string | undefined;
+  if (options.targetOrigin) {
+    normalizedTargetOrigin = new URL(options.targetOrigin).origin;
+    if (!options.skipMockRegistration) {
+      const hydrated = await registerMockExperiment(normalizedTargetOrigin, validatedExp, {
+        adminKey: options.mockAdminKey,
+        fetchImpl: options.mockFetchImpl,
+      });
+      if (hydrated) {
+        try {
+          validatedExp = validateExperiment({ ...hydrated, status: "running" });
+        } catch {
+          // Keep locally validated experiment if mock returns a partial shape.
+        }
+      }
+    }
+  }
+
   const plans = planAgentAssignments(validatedExp, options);
+
+  if (normalizedTargetOrigin && !options.skipMockRegistration) {
+    await Promise.all(
+      plans.map(async (plan) => {
+        const session = await createMockSession(
+          normalizedTargetOrigin,
+          {
+            experiment_id: validatedExp.id,
+            variant_id: plan.variant.id,
+            run_id: plan.runId,
+          },
+          {
+            adminKey: options.mockAdminKey,
+            fetchImpl: options.mockFetchImpl,
+          },
+        );
+        if (session) {
+          const existing = plan.config.browser.extra_headers_by_origin?.[normalizedTargetOrigin] ?? {};
+          plan.config.browser.extra_headers_by_origin = {
+            ...plan.config.browser.extra_headers_by_origin,
+            [normalizedTargetOrigin]: {
+              ...existing,
+              [session.header_name]: session.header_value,
+            },
+          };
+        }
+      }),
+    );
+  }
+
   const runs: AgentRun[] = [];
   const traces: AgentTrace[] = [];
   const cleanupErrors: string[] = [];

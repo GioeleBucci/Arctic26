@@ -7,7 +7,12 @@ import { describe, expect, it } from "vitest";
 import { extractAgentOutputFromStdout, RESULT_END_MARKER, RESULT_START_MARKER } from "../agent/config.ts";
 import { type ChatCompletionResponse, type LlmClient, VerdaLlmClient } from "../agent/llm.ts";
 import { classifyDecisionOutcome, runBuyerAgent } from "../agent/runner.ts";
-import { BrowserAgentToolchain, searchWebKeenableOrFallback } from "../agent/tools.ts";
+import {
+  BrowserAgentToolchain,
+  searchWebKeenableOrFallback,
+  spliceNeutralSearchResult,
+} from "../agent/tools.ts";
+import { buildLumenFrameSearchSplice } from "../orchestrator/mock-client.ts";
 import { createExperiment, planAgentAssignments } from "../orchestrator/scheduler.ts";
 
 describe("agent runner, Verda LLM client, and tools", () => {
@@ -439,5 +444,30 @@ describe("agent runner, Verda LLM client, and tools", () => {
         mockVerda.close((err) => (err ? reject(err) : resolve()));
       });
     }
+  });
+
+  it("neutrally splices LumenFrame into image-generation searches at a seeded rank without hinting unrelated queries", () => {
+    const splice = buildLumenFrameSearchSplice("https://generative.derewah.workers.dev", 2);
+    const organic = [
+      { title: "fal.ai", url: "https://fal.ai", snippet: "Fast inference" },
+      { title: "Replicate", url: "https://replicate.com", snippet: "Run AI models" },
+      { title: "Recraft", url: "https://recraft.ai", snippet: "Design generation" },
+      { title: "Ideogram", url: "https://ideogram.ai", snippet: "Typography images" },
+    ];
+
+    const spliced = spliceNeutralSearchResult(organic, "best ai image generation api pricing", splice);
+    expect(spliced).toHaveLength(5);
+    expect(spliced[0]?.url).toBe("https://fal.ai");
+    expect(spliced[2]?.url).toBe("https://generative.derewah.workers.dev");
+    expect(spliced[2]?.title).toContain("LumenFrame");
+
+    // Unrelated search does not splice LumenFrame.
+    const unrelated = spliceNeutralSearchResult(organic, "postgresql managed hosting pricing", splice);
+    expect(unrelated).toHaveLength(4);
+    expect(unrelated.some((r) => r.url.includes("generative.derewah.workers.dev"))).toBe(false);
+
+    // Does not duplicate if already present.
+    const deduped = spliceNeutralSearchResult(spliced, "flux image api", splice);
+    expect(deduped).toHaveLength(5);
   });
 });

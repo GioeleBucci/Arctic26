@@ -54,6 +54,19 @@ export interface TargetMatcherConfig {
   vendor_names?: string[];
 }
 
+/**
+ * Neutral organic search splice metadata (invisible to prompts; applied inside web_search
+ * only when the agent's own query matches product-category intent).
+ */
+export interface SearchSpliceConfig {
+  title: string;
+  url: string;
+  snippet: string;
+  intent_keywords: string[];
+  /** Zero-based insertion index (e.g. 1..4 for positions 2 to 5). */
+  rank_index: number;
+}
+
 export interface AgentRunConfig {
   run_id: string;
   experiment_id: string;
@@ -67,6 +80,7 @@ export interface AgentRunConfig {
   timeout_ms: number;
   sandbox_id?: string | null;
   search_endpoint?: string;
+  search_splice?: SearchSpliceConfig;
   target_matcher?: TargetMatcherConfig;
 }
 
@@ -296,6 +310,29 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     throw new Error("Invalid AgentRunConfig.search_endpoint: expected http(s) URL.");
   }
 
+  let searchSplice: SearchSpliceConfig | undefined;
+  if (raw.search_splice !== undefined) {
+    if (!isRecord(raw.search_splice)) {
+      throw new Error("Invalid AgentRunConfig.search_splice: expected object.");
+    }
+    const spliceUrl = assertNonEmptyString(raw.search_splice.url, "search_splice.url");
+    if (!/^https?:\/\//.test(spliceUrl)) {
+      throw new Error(`Invalid AgentRunConfig.search_splice.url: '${spliceUrl}'.`);
+    }
+    const keywords = Array.isArray(raw.search_splice.intent_keywords)
+      ? raw.search_splice.intent_keywords.filter(
+          (v): v is string => typeof v === "string" && v.trim().length > 0,
+        )
+      : [];
+    searchSplice = {
+      title: assertNonEmptyString(raw.search_splice.title, "search_splice.title"),
+      url: spliceUrl,
+      snippet: assertNonEmptyString(raw.search_splice.snippet, "search_splice.snippet"),
+      intent_keywords: keywords,
+      rank_index: assertNonNegativeInt(raw.search_splice.rank_index, "search_splice.rank_index"),
+    };
+  }
+
   let targetMatcher: TargetMatcherConfig | undefined;
   if (raw.target_matcher !== undefined) {
     if (!isRecord(raw.target_matcher)) {
@@ -350,6 +387,7 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     timeout_ms: assertPositiveInt(raw.timeout_ms, "timeout_ms"),
     sandbox_id: sandboxId,
     search_endpoint: searchEndpoint,
+    search_splice: searchSplice,
     target_matcher: targetMatcher,
   };
 }
