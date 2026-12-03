@@ -55,9 +55,6 @@ button {
 .is-low {
   color: var(--shock);
 }
-.muted-cell {
-  color: var(--muted);
-}
 
 .dot-live {
   width: 6px;
@@ -75,11 +72,11 @@ button {
   display: inline-block;
 }
 
-.dot-settled {
+.dot-confirmed {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--cobalt);
+  background: var(--pine);
   display: inline-block;
 }
 
@@ -131,6 +128,27 @@ button {
   justify-content: space-between;
 }
 
+.brand {
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--fjord);
+}
+
+.hero-brand {
+  background: rgba(246, 248, 251, 0.94);
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+}
+
+.wordmark {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+}
+
 .hero-center {
   position: relative;
   z-index: 3;
@@ -148,7 +166,7 @@ button {
   letter-spacing: 0.12em;
   color: var(--slate);
   margin-bottom: 18px;
-  background: rgba(246, 248, 251, 0.85);
+  background: rgba(246, 248, 251, 0.88);
   padding: 4px 12px;
   border: 1px solid var(--line);
 }
@@ -231,7 +249,7 @@ button {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   STAGE 2: UNIFIED SINGLE-PAGE TOPBAR + FULL-SIZE CONSISTENT MAP
+   STAGE 2: TOPBAR + RESTORED LEFT RAIL + LIVE MAP
    ═══════════════════════════════════════════════════════════════════════════ */
 .unified-page {
   min-height: 100vh;
@@ -261,43 +279,70 @@ button {
   gap: 20px;
 }
 
-.brand {
-  border: none;
-  background: transparent;
+.run-meter {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  color: var(--fjord);
+  gap: 12px;
 }
 
-.hero-brand {
-  background: rgba(246, 248, 251, 0.94);
-  border: 1px solid var(--line);
-  padding: 6px 12px;
-}
-
-.wordmark {
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 0.16em;
-}
-
-.run-status-pill {
+.meter-segs {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 11px;
+  gap: 3px;
+}
+
+.m-seg {
+  width: 14px;
+  height: 7px;
+  background: var(--ice);
   border: 1px solid var(--line-strong);
-  background: var(--white);
-  font-size: 10.5px;
-  letter-spacing: 0.05em;
-  color: var(--fjord);
-  font-weight: 600;
+  transition:
+    background 220ms ease,
+    border-color 220ms ease;
 }
 
-.run-status-pill.is-running {
+.m-seg.done {
+  background: var(--fjord);
+  border-color: var(--fjord);
+}
+
+.m-seg.active {
+  background: var(--cobalt);
   border-color: var(--cobalt);
-  color: var(--cobalt);
+  animation: pulse-blink 0.9s ease-in-out infinite;
+}
+
+.m-seg.confirmed {
+  background: var(--pine);
+  border-color: var(--pine);
+}
+
+.meter-label {
+  font-size: 11px;
+  color: var(--slate);
+  font-weight: 500;
+}
+
+.topbar-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: transparent;
+  pointer-events: none;
+}
+
+.topbar-progress-fill {
+  height: 100%;
+  background: var(--cobalt);
+  transition:
+    width 500ms ease,
+    background 260ms ease;
+}
+
+.topbar-progress-fill.confirmed {
+  background: var(--pine);
 }
 
 .top-actions {
@@ -313,8 +358,6 @@ button {
   color: var(--fjord);
   padding: 6px 12px;
   font-size: 11px;
-  display: inline-flex;
-  align-items: center;
 }
 
 .ghost-btn:hover {
@@ -349,7 +392,7 @@ button {
   font-weight: 600;
 }
 
-/* Full-Viewport Consistent Map Split */
+/* Left Rail + Full-Height Map */
 .map-viewport {
   height: calc(100vh - 52px);
   min-height: 640px;
@@ -551,7 +594,7 @@ button {
   color: var(--muted);
 }
 
-/* Map Stage */
+/* Map Column */
 .map-column {
   display: flex;
   flex-direction: column;
@@ -605,6 +648,24 @@ button {
 .swarm-canvas {
   pointer-events: none;
   z-index: 3;
+}
+
+/* True Circular DOM Breadcrumb Dots */
+.crumb-dot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--white);
+  border: 2px solid var(--cobalt);
+  z-index: 5;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(10, 19, 34, 0.16);
+}
+
+.crumb-dot.is-confirmed {
+  border-color: var(--pine);
 }
 
 /* Bold Axes */
@@ -688,8 +749,8 @@ button {
 }
 
 .comp-icon-box {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   background: var(--white);
   border: 1.5px solid var(--fjord);
   display: grid;
@@ -720,7 +781,7 @@ button {
 
 .comp-card {
   position: absolute;
-  left: 42px;
+  left: 44px;
   white-space: nowrap;
   background: rgba(255, 255, 255, 0.96);
   border: 1.5px solid var(--fjord);
@@ -753,7 +814,7 @@ button {
 
 .comp-marker.flip .comp-card {
   left: auto;
-  right: 42px;
+  right: 44px;
   text-align: right;
 }
 
@@ -774,7 +835,7 @@ button {
   color: var(--slate);
 }
 
-/* Live Moving LUMENFRAME Character Marker */
+/* Live Moving LUMENFRAME Marker */
 .you-marker {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -830,7 +891,16 @@ button {
     0 4px 14px rgba(29, 78, 216, 0.32);
   display: grid;
   place-items: center;
-  transition: transform 140ms ease;
+  transition:
+    transform 140ms ease,
+    background 280ms ease;
+}
+
+.you-marker.is-confirmed .you-icon-box {
+  background: var(--pine);
+  box-shadow:
+    0 0 0 2px var(--pine),
+    0 4px 14px rgba(11, 110, 91, 0.34);
 }
 
 .you-marker.dragging .you-icon-box {
@@ -852,11 +922,19 @@ button {
   box-shadow: 0 3px 12px rgba(10, 19, 34, 0.22);
 }
 
+.you-marker.is-confirmed .you-card {
+  background: var(--pine);
+}
+
 .you-k {
   font-size: 9px;
   letter-spacing: 0.08em;
   color: #93c5fd;
   font-weight: 600;
+}
+
+.you-marker.is-confirmed .you-k {
+  color: #a7f3d0;
 }
 
 .you-v {
@@ -906,7 +984,103 @@ button {
   color: var(--cobalt);
 }
 
-/* Pull-Up History Handle */
+/* Confirmed Re-run Popup */
+.confirm-popup {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1.5px solid var(--pine);
+  box-shadow: 0 10px 30px rgba(11, 110, 91, 0.16);
+  padding: 12px 16px;
+  min-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: pop-in 240ms ease;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.cp-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.cp-badge {
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.cp-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.cp-main {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.cp-main strong {
+  font-size: 22px;
+  color: var(--fjord);
+}
+
+.cp-main span {
+  font-size: 11px;
+  color: var(--slate);
+}
+
+.cp-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.cp-rerun-btn {
+  border: 1px solid var(--pine);
+  background: var(--pine);
+  color: var(--white);
+  padding: 6px 13px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cp-rerun-btn:hover {
+  background: #085546;
+}
+
+.cp-inspect-link {
+  font-size: 11px;
+  color: var(--slate);
+}
+
+.cp-inspect-link:hover {
+  color: var(--fjord);
+  text-decoration: underline;
+}
+
+/* Pull-Up History Handle + Drawer */
 .time-pull-tab {
   position: absolute;
   bottom: 0;
@@ -1059,10 +1233,10 @@ button {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   STAGE 3: BELOW-THE-FOLD LIVE SWARM TELEMETRY & CHECKOUT FUNNEL
+   STAGE 3: COHESIVE, SIMPLIFIED NORDIC DITHERED BREAKDOWN
    ═══════════════════════════════════════════════════════════════════════════ */
 .telemetry-section {
-  padding: 48px 32px 72px;
+  padding: 44px 32px 72px;
   background: var(--snow);
 }
 
@@ -1071,7 +1245,7 @@ button {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 22px;
 }
 
 .sec-head {
@@ -1079,7 +1253,7 @@ button {
   justify-content: space-between;
   align-items: flex-end;
   gap: 20px;
-  padding-bottom: 18px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--line-strong);
 }
 
@@ -1097,14 +1271,6 @@ button {
   letter-spacing: -0.03em;
 }
 
-.sec-head-right {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 11px;
-  color: var(--slate);
-}
-
 .boat-note {
   padding: 10px 14px;
   background: var(--white);
@@ -1114,229 +1280,255 @@ button {
   color: var(--fjord);
 }
 
-/* 5-Column Real-Time Metric Strip */
-.metric-strip {
+/* 01 · Simple 4-Column Live Ledger */
+.kpi-ledger {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   border: 1px solid var(--line-strong);
   background: var(--white);
 }
 
-.m-cell {
-  padding: 18px 20px;
+.kl-cell {
+  padding: 18px 22px;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
-.m-cell:last-child {
+.kl-cell:last-child {
   border-right: none;
 }
 
-.m-lbl {
+.kl-k {
   font-size: 10px;
   letter-spacing: 0.08em;
   color: var(--muted);
 }
 
-.m-val {
-  font-size: 32px;
+.kl-v {
+  font-size: 34px;
   font-weight: 700;
   letter-spacing: -0.04em;
   line-height: 1;
   color: var(--fjord);
 }
 
-.m-sub {
-  font-size: 10.5px;
+.kl-dim {
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.kl-sub {
+  font-size: 11px;
   color: var(--slate);
 }
 
-/* Checkout Phase Pipeline */
-.funnel-panel,
-.ledger-panel {
+.kl-bar {
+  height: 4px;
+  background: var(--ice);
+  margin-top: 4px;
+}
+
+.kl-bar-fill {
+  height: 100%;
+  transition: width 260ms ease;
+}
+
+/* Cards */
+.viz-card {
   background: var(--white);
   border: 1px solid var(--line-strong);
 }
 
-.panel-bar {
+.viz-head {
   padding: 11px 18px;
   border-bottom: 1px solid var(--line);
   background: var(--snow);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--slate);
 }
 
-.panel-bar strong {
+.viz-head strong {
   color: var(--fjord);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
 }
 
-.phase-grid {
+/* 02 · Atkinson-Dithered Checkout Pipeline */
+.pipeline-stage {
+  position: relative;
+  overflow: hidden;
+  padding: 14px 20px;
+}
+
+.pipeline-dither-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  opacity: 0.34;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pipeline-svg {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* 03 & 04 · 2-Column Split */
+.viz-2col {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: 1fr 1.15fr;
+  gap: 22px;
+  align-items: stretch;
 }
 
-.phase-cell {
-  padding: 16px 16px 18px;
-  border-right: 1px solid var(--line);
+/* 03 · Simple Price Walk Bars */
+.walk-body {
+  padding: 24px 22px 20px;
+  height: 290px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 
-.phase-cell:last-child {
-  border-right: none;
+.walk-bars {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+  gap: 14px;
+  align-items: end;
 }
 
-.phase-cell.is-checkout {
-  background: #fafcff;
-}
-
-.phase-top {
+.walk-col {
+  height: 100%;
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 10.5px;
-  color: var(--muted);
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
-.phase-top strong {
-  font-size: 24px;
-  color: var(--fjord);
+.walk-cut {
+  font-size: 12px;
   font-weight: 700;
+  color: var(--fjord);
 }
 
-.phase-cell.is-checkout .phase-top strong {
-  color: var(--cobalt);
-}
-
-.phase-name {
-  font-size: 14px;
-  font-weight: 600;
-  margin-top: 2px;
-}
-
-.phase-sub {
-  font-size: 11.5px;
-  color: var(--slate);
-  margin-bottom: 10px;
-}
-
-.phase-bar-bg {
-  height: 5px;
-  background: var(--ice);
+.walk-track {
+  flex: 1;
+  width: 100%;
+  max-width: 44px;
+  background: var(--snow);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: flex-end;
   overflow: hidden;
 }
 
-.phase-bar-fill {
-  height: 100%;
-  background: var(--fjord);
-  transition: width 320ms ease;
-}
-
-.phase-bar-fill.is-blue {
-  background: var(--cobalt);
-}
-
-/* Two-Column Ledger: Tried Prices + Live Agent Feed */
-.ledger-grid {
-  display: grid;
-  grid-template-columns: 1fr 1.15fr;
-  gap: 20px;
-  align-items: start;
-}
-
-.tried-table-wrap {
-  max-height: 360px;
-  overflow-y: auto;
-}
-
-.tried-table {
+.walk-bar {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
+  background: repeating-linear-gradient(-45deg, #0a1322, #0a1322 2px, #ffffff 2px, #ffffff 5px);
+  border-top: 1.5px solid var(--fjord);
+  transition: height 280ms ease;
 }
 
-.tried-table th {
-  text-align: left;
-  padding: 10px 14px;
-  font-size: 10px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+.walk-bar.is-latest {
+  background: var(--cobalt);
+  border-top-color: transparent;
+}
+
+.walk-price {
+  font-size: 11px;
+  color: var(--fjord);
+}
+
+.walk-step {
+  font-size: 9.5px;
   color: var(--muted);
+}
+
+/* 04 · Calm Live Buyer Feed */
+.feed-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.feed-row {
+  padding: 12px 18px;
   border-bottom: 1px solid var(--line);
-  background: var(--white);
-  position: sticky;
-  top: 0;
+  border-left: 3px solid var(--line-strong);
 }
 
-.tried-table td {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.tried-table tr.is-latest {
-  background: #eff6ff;
-}
-
-.ticket-list {
-  max-height: 360px;
-  overflow-y: auto;
-}
-
-.ticket-row {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.ticket-row:last-child {
+.feed-row:last-child {
   border-bottom: none;
 }
 
-.ticket-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 10.5px;
-  color: var(--slate);
-  margin-bottom: 5px;
+.feed-row.phase-rule-buying {
+  border-left-color: var(--cobalt);
 }
 
-.phase-pill {
-  padding: 2px 7px;
-  font-size: 9.5px;
+.feed-row.phase-rule-confirmed,
+.feed-row.phase-rule-rebuying {
+  border-left-color: var(--pine);
+}
+
+.feed-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.feed-phase {
+  color: var(--fjord);
   font-weight: 600;
   letter-spacing: 0.06em;
-  border: 1px solid var(--line-strong);
-  background: var(--snow);
-  color: var(--fjord);
 }
 
-.phase-pill.phase-buying {
-  border-color: var(--cobalt);
-  color: var(--cobalt);
-  background: #eff6ff;
+.feed-unit {
+  color: var(--slate);
 }
 
-.phase-pill.phase-confirmed,
-.phase-pill.phase-rebuying {
-  border-color: var(--pine);
+.feed-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-live {
+  margin-right: 6px;
+  padding: 1px 4px;
+  border: 1px solid var(--pine);
   color: var(--pine);
-  background: #ecfdf5;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
-.ticket-reason {
+.feed-quote {
   font-family: var(--font-serif);
   font-style: italic;
-  font-size: 15px;
-  line-height: 1.38;
+  font-size: 14.5px;
+  line-height: 1.35;
   color: var(--fjord);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1040px) {
@@ -1349,15 +1541,12 @@ button {
     border-bottom: 1px solid var(--line);
   }
   .dither-map {
-    min-height: 520px;
+    min-height: 500px;
   }
-  .metric-strip {
+  .kpi-ledger {
     grid-template-columns: repeat(2, 1fr);
   }
-  .phase-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .ledger-grid {
+  .viz-2col {
     grid-template-columns: 1fr;
   }
 }
