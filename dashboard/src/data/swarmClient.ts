@@ -1,7 +1,7 @@
 import { AgentRun, Experiment, type PricingModel, Purchase, type Variant } from "@arctic/contracts";
 
-// Public Cloudflare Worker endpoints (deployed via deploy-swarm.yml and deploy-mock.yml).
-export const DEFAULT_SWARM_API_BASE = "https://arctic26-swarm.derewah.workers.dev";
+// Same-origin dashboard proxy (backed by the internal SWARM_SERVICE binding) and public mock origin.
+export const DEFAULT_SWARM_API_BASE = "/api/simulation";
 export const DEFAULT_MOCK_TARGET_URL = "https://generative.derewah.workers.dev";
 
 export interface SwarmModelSpec {

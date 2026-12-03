@@ -39,7 +39,7 @@ export interface SwarmWorkerEnv {
  * Routes same-account *.workers.dev requests through Cloudflare Service Bindings
  * to avoid Cloudflare Error 1042, while sending all external traffic over normal fetch.
  */
-function createServiceAwareFetch(
+export function createServiceAwareFetch(
   env: SwarmWorkerEnv,
   mockOrigin: string,
   selfOrigin: string,
@@ -54,12 +54,24 @@ function createServiceAwareFetch(
       origin = "";
     }
     if (origin && origin === mockOrigin && env.MOCK_SERVICE) {
+      if (input instanceof Request) {
+        const req = init ? new Request(input, init) : input;
+        return env.MOCK_SERVICE.fetch(
+          req as unknown as Parameters<Fetcher["fetch"]>[0],
+        ) as unknown as Promise<Response>;
+      }
       return env.MOCK_SERVICE.fetch(
         rawUrl,
         init as Parameters<Fetcher["fetch"]>[1],
       ) as unknown as Promise<Response>;
     }
     if (origin && origin === selfOrigin && env.SELF_SERVICE) {
+      if (input instanceof Request) {
+        const req = init ? new Request(input, init) : input;
+        return env.SELF_SERVICE.fetch(
+          req as unknown as Parameters<Fetcher["fetch"]>[0],
+        ) as unknown as Promise<Response>;
+      }
       return env.SELF_SERVICE.fetch(
         rawUrl,
         init as Parameters<Fetcher["fetch"]>[1],
@@ -71,6 +83,14 @@ function createServiceAwareFetch(
 
 const EXP_ID_RE = /^exp_[A-Za-z0-9]+$/;
 const RUN_ID_RE = /^run_[A-Za-z0-9]+$/;
+const SAFE_FORWARDED_PREFIX_RE = /^(\/[A-Za-z0-9_-]+)+$/;
+
+function sanitizeForwardedPrefix(raw: string | null): string {
+  if (!raw) return "";
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  return SAFE_FORWARDED_PREFIX_RE.test(trimmed) ? trimmed : "";
+}
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -407,14 +427,16 @@ export async function handleSwarmWorkerRequest(
       const boatSnapshot = env.BOAT_SNAPSHOT?.trim() || snapshotJob.result?.snapshotName || null;
       const targetOrigin = env.MOCK_API_URL?.trim() || DEFAULT_TARGET_ORIGIN;
 
-      let boatStatus: { ok: true; limits: Omit<BoatLimits, "raw"> } | { ok: false; error: string };
-      if (!boatApiKey) {
-        boatStatus = { ok: false, error: "BOAT_API_KEY is not configured on this Worker." };
-      } else {
+      const checkBoatStatus = async (): Promise<
+        { ok: true; limits: Omit<BoatLimits, "raw"> } | { ok: false; error: string }
+      > => {
+        if (!boatApiKey) {
+          return { ok: false, error: "BOAT_API_KEY is not configured on this Worker." };
+        }
         try {
           const client = new BoatClient({ apiKey: boatApiKey, fetchImpl });
           const limits = await client.getLimits();
-          boatStatus = {
+          return {
             ok: true,
             limits: {
               canStart: limits.canStart,
@@ -428,11 +450,12 @@ export async function handleSwarmWorkerRequest(
             },
           };
         } catch (err) {
-          boatStatus = { ok: false, error: err instanceof Error ? err.message : String(err) };
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
         }
-      }
+      };
 
-      const [verdaStatus, mockStatus] = await Promise.all([
+      const [boatStatus, verdaStatus, mockStatus] = await Promise.all([
+        checkBoatStatus(),
         verdaApiKey
           ? fetchVerdaModels(verdaBaseUrl, verdaApiKey, fetchImpl)
           : Promise.resolve({ ok: false as const, error: "VERDA_API_KEY is not configured on this Worker." }),
@@ -800,6 +823,7 @@ export async function handleSwarmWorkerRequest(
       }
 
       const origin = url.origin;
+      const publicPrefix = sanitizeForwardedPrefix(request.headers.get("x-forwarded-prefix"));
       const internalToken = await computeInternalToken(verdaApiKey);
       const maxConcurrency =
         typeof body.max_concurrency === "number" &&
@@ -820,7 +844,7 @@ export async function handleSwarmWorkerRequest(
             nextIdx += 1;
             const plan = plans[idx];
             if (!plan) return;
-            const traceUrl = `${origin}/traces/${encodeURIComponent(runningExp.id)}/${encodeURIComponent(plan.runId)}`;
+            const traceUrl = `${origin}${publicPrefix}/traces/${encodeURIComponent(runningExp.id)}/${encodeURIComponent(plan.runId)}`;
             try {
               // Fan out each agent to its own Worker invocation so subrequest limits apply per agent.
               const resp = await fetchImpl(`${origin}/api/internal/run-agent`, {

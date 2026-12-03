@@ -335,7 +335,7 @@ export function App() {
   async function handleLaunchRealBoatBatch() {
     if (!swarm.swarmOnline) {
       setBoatLaunchNote(
-        `Local Boat/HTTP swarm engine offline at ${swarm.swarmBase}. Start with: pnpm --filter @arctic/swarm run server`,
+        `Swarm engine is offline at ${swarm.swarmBase}. Wait for connection or check the SWARM_SERVICE Worker binding.`,
       );
       return;
     }

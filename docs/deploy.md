@@ -1,20 +1,33 @@
 # Deploy
 
-Four public Cloudflare Workers share one D1 database.
+Four Cloudflare Workers share one D1 database. Three are public and one (`arctic26-swarm`) is internal only.
 
-| Site          | Folder       | Worker               | URL now                                          | Domain later              |
-| ------------- | ------------ | -------------------- | ------------------------------------------------ | ------------------------- |
-| Dashboard     | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev> | `dashboard.<our domain>`  |
-| Mock site     | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>         | `generative.<our domain>` |
-| Market worker | `market/`    | `arctic26-market`    | <https://arctic26-market.derewah.workers.dev>    | `market.<our domain>`     |
-| Swarm worker  | `swarm/`     | `arctic26-swarm`     | <https://arctic26-swarm.derewah.workers.dev>     | `swarm.<our domain>`      |
+| Site          | Folder       | Worker               | URL now                                                                                       | Domain later              |
+| ------------- | ------------ | -------------------- | --------------------------------------------------------------------------------------------- | ------------------------- |
+| Dashboard     | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev>                                              | `dashboard.<our domain>`  |
+| Mock site     | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>                                                      | `generative.<our domain>` |
+| Market worker | `market/`    | `arctic26-market`    | <https://arctic26-market.derewah.workers.dev>                                                 | `market.<our domain>`     |
+| Swarm worker  | `swarm/`     | `arctic26-swarm`     | Internal (`workers_dev: false`); served at `/simulation` and `/api/simulation/*` on Dashboard | Internal Service Binding  |
 
-Both answer `GET /api/health` with `{"ok":true,"db":true}` when the Worker and D1 are up.
+Public Workers answer `GET /api/health` with `{"ok":true,"db":true}` when the Worker and D1 are up.
+The swarm runner UI lives at <https://arctic26-dashboard.derewah.workers.dev/simulation> and calls
+same-origin `/api/simulation/*` routes.
 
 | Shared resource | Value                                                                     |
 | --------------- | ------------------------------------------------------------------------- |
 | D1 database     | `arctic26`, binding `DB`, migrations in `db/migrations/` (`db/README.md`) |
 | Account         | Davide's personal Cloudflare account (`a9a5397e0e67af6cd69a9fa0e258fa6b`) |
+
+## Service Bindings
+
+Workers talk to same-account Workers over Cloudflare Service Bindings instead of public `*.workers.dev` URLs. This avoids Cloudflare Error 1042 and keeps `arctic26-swarm` private.
+
+| Caller Worker        | Binding         | Target Worker    | Purpose                                                                                   |
+| -------------------- | --------------- | ---------------- | ----------------------------------------------------------------------------------------- |
+| `arctic26-dashboard` | `SWARM_SERVICE` | `arctic26-swarm` | Proxies allowlisted `/api/simulation/*` routes with `x-forwarded-prefix: /api/simulation` |
+| `arctic26-dashboard` | `MOCK_SERVICE`  | `generative`     | Checks mock product health from `GET /api/mock/health`                                    |
+| `arctic26-swarm`     | `MOCK_SERVICE`  | `generative`     | Registers experiments, creates sessions, and runs agent HTTP calls against LumenFrame     |
+| `arctic26-swarm`     | `SELF_SERVICE`  | `arctic26-swarm` | Fans out each buyer agent to `/api/internal/run-agent` in a fresh Worker invocation       |
 
 The mock Worker is named `generative` on purpose. Its URL is public and the buyer agents read it.
 
@@ -76,7 +89,9 @@ cd ../mock && pnpm run deploy
 
 `mise run dev` starts both: the dashboard with Vite (Worker and a local D1 inside), and the mock site
 with `wrangler dev` on port 8701. Apply migrations to each local database with
-`pnpm --filter @arctic/<dashboard|mock> db:migrate:local`.
+`pnpm --filter @arctic/<dashboard|mock> db:migrate:local`. On `localhost` and `127.0.0.1`,
+`/api/simulation/*` falls back to `SWARM_DEV_URL` (default `http://127.0.0.1:4002`) when
+`SWARM_SERVICE` is not bound.
 
 The local runtime supports compatibility dates up to the `workerd` version that wrangler ships. If it
 says the date is too new, set `compatibility_date` in that folder's `wrangler.jsonc` to an older day.

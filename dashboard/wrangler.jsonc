@@ -17,6 +17,16 @@
       "database_id": "f0b22970-87c2-4eaa-905b-4eae7ecf4c47",
       "migrations_dir": "../db/migrations"
     }
+  ],
+  "services": [
+    {
+      "binding": "SWARM_SERVICE",
+      "service": "arctic26-swarm"
+    },
+    {
+      "binding": "MOCK_SERVICE",
+      "service": "generative"
+    }
   ]
   // When the zone exists, serve on a custom domain (the deploy token then needs zone permissions):
   // "routes": [{ "pattern": "dashboard.example.com", "custom_domain": true }]

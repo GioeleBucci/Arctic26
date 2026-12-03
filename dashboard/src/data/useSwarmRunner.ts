@@ -115,16 +115,10 @@ export interface SharedSwarmState {
  * Swarm Runner (/simulation) reflect the exact same running swarm & agent decisions.
  */
 export function useSwarmRunner(): SharedSwarmState {
-  const [swarmBase, setSwarmBaseRaw] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem("arctic_swarm_base") || DEFAULT_SWARM_API_BASE;
-    } catch {
-      return DEFAULT_SWARM_API_BASE;
-    }
-  });
+  const [swarmBase, setSwarmBaseRaw] = useState<string>(DEFAULT_SWARM_API_BASE);
   const [preflight, setPreflight] = useState<SwarmPreflightResponse | null>(null);
   const [swarmOnline, setSwarmOnline] = useState<boolean>(false);
-  const [preflightLoading, setPreflightLoading] = useState<boolean>(false);
+  const [preflightLoading, setPreflightLoading] = useState<boolean>(true);
 
   const [d1Experiments, setD1Experiments] = useState<Experiment[]>([SEED_EXPERIMENT]);
   const [d1DbLive, setD1DbLive] = useState<boolean>(false);

@@ -1,7 +1,10 @@
 import { Experiment, Purchase, type Variant } from "@arctic/contracts";
 
-interface Env {
+export interface Env {
   DB: D1Database;
+  SWARM_SERVICE?: Fetcher;
+  MOCK_SERVICE?: Fetcher;
+  SWARM_DEV_URL?: string;
 }
 
 interface ExperimentDbRow {
@@ -46,6 +49,76 @@ interface PurchaseDbRow {
 }
 
 const MOCK_PUBLIC_ORIGIN = "https://generative.derewah.workers.dev";
+const SIMULATION_PROXY_PREFIX = "/api/simulation";
+const DEFAULT_SWARM_DEV_URL = "http://127.0.0.1:4002";
+
+const EXP_ITEM_RE = /^\/experiments\/exp_[A-Za-z0-9]+$/;
+const EXP_RUNS_RE = /^\/experiments\/exp_[A-Za-z0-9]+\/runs$/;
+const TRACE_ITEM_RE = /^\/traces\/exp_[A-Za-z0-9]+\/run_[A-Za-z0-9]+$/;
+
+function isLocalHost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1";
+}
+
+function isMiniflareUnavailableResponse(res: Response): boolean {
+  if (res.status !== 503) return false;
+  const contentType = res.headers.get("content-type") ?? "";
+  return !contentType.toLowerCase().includes("application/json");
+}
+
+function isAllowedSimulationRoute(method: string, strippedPath: string): boolean {
+  if (method === "GET") {
+    return (
+      strippedPath === "/health" ||
+      strippedPath === "/api/health" ||
+      strippedPath === "/api/preflight" ||
+      strippedPath === "/api/snapshot/status" ||
+      strippedPath === "/experiments" ||
+      EXP_ITEM_RE.test(strippedPath) ||
+      EXP_RUNS_RE.test(strippedPath) ||
+      TRACE_ITEM_RE.test(strippedPath)
+    );
+  }
+  if (method === "POST") {
+    return strippedPath === "/api/snapshot/build" || strippedPath === "/experiments/run";
+  }
+  return false;
+}
+
+function withNoStore(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+function buildSimulationForwardHeaders(incoming: Headers): Headers {
+  const headers = new Headers(incoming);
+  headers.delete("x-swarm-internal");
+  headers.delete("x-forwarded-prefix");
+  headers.delete("host");
+  headers.delete("connection");
+  headers.delete("keep-alive");
+  headers.delete("transfer-encoding");
+  headers.delete("content-length");
+  headers.set("x-forwarded-prefix", SIMULATION_PROXY_PREFIX);
+  return headers;
+}
+
+function buildForwardInit(
+  method: string,
+  forwardHeaders: Headers,
+  bodyBuffer: ArrayBuffer | undefined,
+): RequestInit {
+  return {
+    method,
+    headers: new Headers(forwardHeaders),
+    body: bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer.slice(0) : undefined,
+  };
+}
 
 function rowToVariant(row: VariantDbRow): Variant {
   return {
@@ -81,130 +154,231 @@ function rowToPurchase(row: PurchaseDbRow): Purchase {
   });
 }
 
+async function handleSimulationProxy(
+  request: Request,
+  url: URL,
+  method: string,
+  env: Env,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  const rawSuffix = url.pathname.slice(SIMULATION_PROXY_PREFIX.length);
+  const strippedPath = rawSuffix.replace(/\/+$/, "") || "/";
+
+  if (!isAllowedSimulationRoute(method, strippedPath)) {
+    return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const forwardHeaders = buildSimulationForwardHeaders(request.headers);
+  const bodyBuffer = method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
+
+  const local = isLocalHost(url.hostname);
+  const upstreamUrl = `${url.origin}${strippedPath}${url.search}`;
+
+  if (env.SWARM_SERVICE) {
+    try {
+      const boundRes = await env.SWARM_SERVICE.fetch(
+        upstreamUrl,
+        buildForwardInit(method, forwardHeaders, bodyBuffer),
+      );
+      if (!(local && isMiniflareUnavailableResponse(boundRes))) {
+        return withNoStore(boundRes);
+      }
+      await boundRes.body?.cancel();
+    } catch (err) {
+      if (!local) {
+        return Response.json(
+          {
+            error: "swarm_service_unavailable",
+            message: err instanceof Error ? err.message : "Swarm service request failed.",
+          },
+          { status: 502, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
+  } else if (!local) {
+    return Response.json(
+      {
+        error: "swarm_service_unavailable",
+        message: "SWARM_SERVICE binding is not configured.",
+      },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  // Local dev fallback only (localhost / 127.0.0.1) when SWARM_SERVICE is absent or disconnected.
+  const devBase = (env.SWARM_DEV_URL?.trim() || DEFAULT_SWARM_DEV_URL).replace(/\/+$/, "");
+  const devUrl = `${devBase}${strippedPath}${url.search}`;
+  try {
+    const devRes = await fetchImpl(devUrl, buildForwardInit(method, forwardHeaders, bodyBuffer));
+    return withNoStore(devRes);
+  } catch (err) {
+    return Response.json(
+      {
+        error: "swarm_service_unavailable",
+        message: err instanceof Error ? err.message : "Local swarm dev server is unreachable.",
+      },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+}
+
+export async function handleDashboardRequest(
+  request: Request,
+  env: Env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+
+  if (url.pathname === SIMULATION_PROXY_PREFIX || url.pathname.startsWith(`${SIMULATION_PROXY_PREFIX}/`)) {
+    return handleSimulationProxy(request, url, method, env, fetchImpl);
+  }
+
+  if (method === "GET" && url.pathname === "/api/health") {
+    const row = await env.DB.prepare("select 1 as ok").first<{ ok: number }>();
+    return Response.json({ ok: true, db: row?.ok === 1 });
+  }
+
+  if (method === "GET" && url.pathname === "/api/mock/experiments") {
+    try {
+      const expRows = await env.DB.prepare(
+        "SELECT * FROM mock_experiments ORDER BY created_at DESC",
+      ).all<ExperimentDbRow>();
+      const varRows = await env.DB.prepare("SELECT * FROM mock_variants").all<VariantDbRow>();
+
+      const byExp = new Map<string, Variant[]>();
+      for (const v of varRows.results) {
+        const list = byExp.get(v.experiment_id) ?? [];
+        list.push(rowToVariant(v));
+        byExp.set(v.experiment_id, list);
+      }
+
+      const experiments: Experiment[] = [];
+      for (const exp of expRows.results) {
+        const variants = byExp.get(exp.id) ?? [];
+        if (variants.length > 0) {
+          const parsed = Experiment.safeParse({ ...exp, variants });
+          if (parsed.success) {
+            experiments.push(parsed.data);
+          }
+        }
+      }
+
+      return Response.json({ experiments, db_live: true });
+    } catch (err) {
+      return Response.json(
+        {
+          experiments: [],
+          db_live: false,
+          error: err instanceof Error ? err.message : "Failed to read mock_experiments from D1.",
+        },
+        { status: 200 },
+      );
+    }
+  }
+
+  if (method === "GET" && url.pathname === "/api/mock/purchases") {
+    try {
+      const verifiedOnly = url.searchParams.get("verified") === "true";
+      const expFilter = url.searchParams.get("experiment_id");
+      const clauses: string[] = [];
+      const params: unknown[] = [];
+
+      if (verifiedOnly) {
+        clauses.push("verified = 1");
+      }
+      if (expFilter) {
+        clauses.push("experiment_id = ?");
+        params.push(expFilter);
+      }
+
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+      const stmt = env.DB.prepare(`SELECT * FROM mock_purchases ${where} ORDER BY created_at DESC LIMIT 200`);
+      const rows =
+        params.length > 0 ? await stmt.bind(...params).all<PurchaseDbRow>() : await stmt.all<PurchaseDbRow>();
+
+      const purchases: Purchase[] = [];
+      for (const row of rows.results) {
+        try {
+          purchases.push(rowToPurchase(row));
+        } catch {
+          // Skip malformed rows rather than breaking the entire ledger.
+        }
+      }
+
+      const verified = purchases.filter((p) => p.verified && p.status === "paid");
+      const verifiedRevenueCents = verified.reduce((acc, p) => acc + p.amount_cents, 0);
+
+      return Response.json({
+        purchases,
+        verified_count: verified.length,
+        verified_revenue_cents: verifiedRevenueCents,
+        db_live: true,
+      });
+    } catch (err) {
+      return Response.json(
+        {
+          purchases: [],
+          verified_count: 0,
+          verified_revenue_cents: 0,
+          db_live: false,
+          error: err instanceof Error ? err.message : "Failed to read mock_purchases from D1.",
+        },
+        { status: 200 },
+      );
+    }
+  }
+
+  if (method === "GET" && url.pathname === "/api/mock/health") {
+    try {
+      const target = url.searchParams.get("origin") || MOCK_PUBLIC_ORIGIN;
+      const parsedTarget = new URL(target);
+      if (parsedTarget.protocol !== "http:" && parsedTarget.protocol !== "https:") {
+        throw new Error("Invalid origin protocol.");
+      }
+      const healthUrl = `${parsedTarget.origin}/api/health`;
+      const init: RequestInit = { headers: { Accept: "application/json" } };
+      const local = isLocalHost(url.hostname);
+
+      let res: Response | null = null;
+      if (parsedTarget.origin === MOCK_PUBLIC_ORIGIN && env.MOCK_SERVICE) {
+        try {
+          const boundRes = await env.MOCK_SERVICE.fetch(healthUrl, init);
+          if (!(local && isMiniflareUnavailableResponse(boundRes))) {
+            res = boundRes;
+          } else {
+            await boundRes.body?.cancel();
+          }
+        } catch (err) {
+          if (!local) {
+            throw err;
+          }
+        }
+      }
+
+      if (!res) {
+        res = await fetchImpl(healthUrl, init);
+      }
+
+      if (!res.ok) {
+        await res.body?.cancel();
+        return Response.json({ ok: false, status: res.status });
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      return Response.json(data);
+    } catch (err) {
+      return Response.json({
+        ok: false,
+        error: err instanceof Error ? err.message : "Unreachable",
+      });
+    }
+  }
+
+  return Response.json({ error: "not_found" }, { status: 404 });
+}
+
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    const method = request.method.toUpperCase();
-
-    if (method === "GET" && url.pathname === "/api/health") {
-      const row = await env.DB.prepare("select 1 as ok").first<{ ok: number }>();
-      return Response.json({ ok: true, db: row?.ok === 1 });
-    }
-
-    if (method === "GET" && url.pathname === "/api/mock/experiments") {
-      try {
-        const expRows = await env.DB.prepare(
-          "SELECT * FROM mock_experiments ORDER BY created_at DESC",
-        ).all<ExperimentDbRow>();
-        const varRows = await env.DB.prepare("SELECT * FROM mock_variants").all<VariantDbRow>();
-
-        const byExp = new Map<string, Variant[]>();
-        for (const v of varRows.results) {
-          const list = byExp.get(v.experiment_id) ?? [];
-          list.push(rowToVariant(v));
-          byExp.set(v.experiment_id, list);
-        }
-
-        const experiments: Experiment[] = [];
-        for (const exp of expRows.results) {
-          const variants = byExp.get(exp.id) ?? [];
-          if (variants.length > 0) {
-            const parsed = Experiment.safeParse({ ...exp, variants });
-            if (parsed.success) {
-              experiments.push(parsed.data);
-            }
-          }
-        }
-
-        return Response.json({ experiments, db_live: true });
-      } catch (err) {
-        return Response.json(
-          {
-            experiments: [],
-            db_live: false,
-            error: err instanceof Error ? err.message : "Failed to read mock_experiments from D1.",
-          },
-          { status: 200 },
-        );
-      }
-    }
-
-    if (method === "GET" && url.pathname === "/api/mock/purchases") {
-      try {
-        const verifiedOnly = url.searchParams.get("verified") === "true";
-        const expFilter = url.searchParams.get("experiment_id");
-        const clauses: string[] = [];
-        const params: unknown[] = [];
-
-        if (verifiedOnly) {
-          clauses.push("verified = 1");
-        }
-        if (expFilter) {
-          clauses.push("experiment_id = ?");
-          params.push(expFilter);
-        }
-
-        const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-        const stmt = env.DB.prepare(
-          `SELECT * FROM mock_purchases ${where} ORDER BY created_at DESC LIMIT 200`,
-        );
-        const rows =
-          params.length > 0
-            ? await stmt.bind(...params).all<PurchaseDbRow>()
-            : await stmt.all<PurchaseDbRow>();
-
-        const purchases: Purchase[] = [];
-        for (const row of rows.results) {
-          try {
-            purchases.push(rowToPurchase(row));
-          } catch {
-            // Skip malformed rows rather than breaking the entire ledger.
-          }
-        }
-
-        const verified = purchases.filter((p) => p.verified && p.status === "paid");
-        const verifiedRevenueCents = verified.reduce((acc, p) => acc + p.amount_cents, 0);
-
-        return Response.json({
-          purchases,
-          verified_count: verified.length,
-          verified_revenue_cents: verifiedRevenueCents,
-          db_live: true,
-        });
-      } catch (err) {
-        return Response.json(
-          {
-            purchases: [],
-            verified_count: 0,
-            verified_revenue_cents: 0,
-            db_live: false,
-            error: err instanceof Error ? err.message : "Failed to read mock_purchases from D1.",
-          },
-          { status: 200 },
-        );
-      }
-    }
-
-    if (method === "GET" && url.pathname === "/api/mock/health") {
-      try {
-        const target = url.searchParams.get("origin") || MOCK_PUBLIC_ORIGIN;
-        const parsedTarget = new URL(target);
-        const res = await fetch(`${parsedTarget.origin}/api/health`, {
-          headers: { Accept: "application/json" },
-        });
-        if (!res.ok) {
-          return Response.json({ ok: false, status: res.status });
-        }
-        const data = (await res.json()) as Record<string, unknown>;
-        return Response.json(data);
-      } catch (err) {
-        return Response.json({
-          ok: false,
-          error: err instanceof Error ? err.message : "Unreachable",
-        });
-      }
-    }
-
-    return Response.json({ error: "not_found" }, { status: 404 });
+    return handleDashboardRequest(request, env);
   },
 } satisfies ExportedHandler<Env>;
