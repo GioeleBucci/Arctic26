@@ -8,6 +8,7 @@ import {
   type MapScaleConfig,
   type OfferPosition,
 } from "../data/marketField.ts";
+import type { CreemCurvePoint } from "../data/swarmClient.ts";
 
 interface DynamicDitherMapProps {
   day: number;
@@ -15,7 +16,9 @@ interface DynamicDitherMapProps {
   competitors: CompetitorSpec[];
   scale: MapScaleConfig;
   showHistoryTrails: boolean;
-  onMoveOffer: (next: { pricePerImg: number; packImages: number }) => void;
+  curvePoints: CreemCurvePoint[];
+  activePointId: string | null;
+  onSelectCurveIndex: (index: number) => void;
   onResetAll: () => void;
   canReset: boolean;
 }
@@ -84,7 +87,9 @@ export function DynamicDitherMap({
   competitors,
   scale,
   showHistoryTrails,
-  onMoveOffer,
+  curvePoints,
+  activePointId,
+  onSelectCurveIndex,
   onResetAll,
   canReset,
 }: DynamicDitherMapProps) {
@@ -103,7 +108,7 @@ export function DynamicDitherMap({
   );
 
   const [view, setView] = useState<Viewport>(() => defaultViewForScale(scale));
-  const [dragMode, setDragMode] = useState<"none" | "pan" | "offer">("none");
+  const [dragMode, setDragMode] = useState<"none" | "pan">("none");
   const dragOrigin = useRef<{ clientX: number; clientY: number; startView: Viewport } | null>(null);
 
   // Recenter viewport cleanly when user flips between Live Market (1c-10c) and Mock (2c-14c)
@@ -146,27 +151,6 @@ export function DynamicDitherMap({
       yPct: ((maxPack - packImages) / (maxPack - minPack)) * 100,
     }),
     [minPrice, maxPrice, minPack, maxPack],
-  );
-
-  const clientToWorld = useCallback(
-    (clientX: number, clientY: number) => {
-      const el = stageRef.current;
-      if (!el) return null;
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return null;
-      const nx = (clientX - rect.left) / rect.width;
-      const ny = (clientY - rect.top) / rect.height;
-      const rawPrice = Math.max(
-        scale.minPrice,
-        Math.min(scale.maxPrice, minPrice + nx * (maxPrice - minPrice)),
-      );
-      const packImages = Math.max(15, Math.min(460, maxPack - ny * (maxPack - minPack)));
-      return {
-        pricePerImg: Math.round(rawPrice * 500) / 500, // €0.002 precision
-        packImages: Math.round(packImages / 5) * 5,
-      };
-    },
-    [minPrice, maxPrice, minPack, maxPack, scale.minPrice, scale.maxPrice],
   );
 
   const renderMonochromeContours = useCallback((coarse: Float32Array) => {
@@ -397,17 +381,10 @@ export function DynamicDitherMap({
   }, [renderMonochromeContours]);
 
   function handleSurfaceDown(e: React.PointerEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).closest("[data-handle='offer']")) return;
     if ((e.target as HTMLElement).closest("[data-handle='control']")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragMode("pan");
     dragOrigin.current = { clientX: e.clientX, clientY: e.clientY, startView: view };
-  }
-
-  function handleOfferDown(e: React.PointerEvent<HTMLButtonElement>) {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDragMode("offer");
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
@@ -425,9 +402,6 @@ export function DynamicDitherMap({
         ),
         centerPack: Math.max(80, Math.min(410, sv.centerPack + dy * sv.spanPack)),
       });
-    } else if (dragMode === "offer") {
-      const pt = clientToWorld(e.clientX, e.clientY);
-      if (pt) onMoveOffer(pt);
     }
   }
 
@@ -462,6 +436,15 @@ export function DynamicDitherMap({
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
   const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day));
   const packTicks = [50, 150, 250, 350, 450];
+
+  const curveScreenPoints = curvePoints.map((pt) => {
+    const pos = worldToPct(pt.pricePerImg, pt.packImages);
+    return { pt, xPct: pos.xPct, yPct: pos.yPct };
+  });
+
+  const curvePolyline = curveScreenPoints
+    .map((p) => `${(p.xPct * 10).toFixed(1)},${(p.yPct * 10).toFixed(1)}`)
+    .join(" ");
 
   const isPanned =
     Math.abs(view.centerPrice - scale.defaultCenterPrice) > 0.002 ||
@@ -527,6 +510,30 @@ export function DynamicDitherMap({
             })
           : null}
 
+        {curveScreenPoints.length >= 2 ? (
+          <g>
+            <polyline
+              points={curvePolyline}
+              fill="none"
+              stroke="#FFFFFF"
+              strokeOpacity="0.88"
+              strokeWidth="7"
+              strokeLinecap="square"
+              strokeLinejoin="miter"
+            />
+            <polyline
+              points={curvePolyline}
+              fill="none"
+              stroke="#1D4ED8"
+              strokeOpacity="0.92"
+              strokeWidth="2.8"
+              strokeDasharray="8 5"
+              strokeLinecap="square"
+              strokeLinejoin="miter"
+            />
+          </g>
+        ) : null}
+
         <g stroke="#1D4ED8" strokeOpacity="0.3" strokeWidth="1" strokeDasharray="4 4">
           <line x1={offerScreen.xPct * 10} y1="0" x2={offerScreen.xPct * 10} y2="1000" />
           <line x1="0" y1={offerScreen.yPct * 10} x2="1000" y2={offerScreen.yPct * 10} />
@@ -590,15 +597,30 @@ export function DynamicDitherMap({
         );
       })}
 
-      <button
-        type="button"
-        data-handle="offer"
-        className={`you-marker ${dragMode === "offer" ? "dragging" : ""}`}
+      {/* Creem Test-Price Nodes along the Curve */}
+      {curveScreenPoints.map(({ pt, xPct, yPct }, idx) => {
+        if (xPct < -4 || xPct > 104 || yPct < -4 || yPct > 104) return null;
+        const isActive = pt.id === activePointId;
+        return (
+          <button
+            key={pt.id}
+            type="button"
+            data-handle="control"
+            className={`curve-node mono ${isActive ? "active" : ""} ${pt.creemProductId ? "is-creem" : ""}`}
+            style={{ left: `${xPct}%`, top: `${yPct}%` }}
+            onClick={() => onSelectCurveIndex(idx)}
+            title={`${pt.label}${pt.creemProductId ? ` · Creem ${pt.creemProductId}` : ""}`}
+            aria-label={`Select Creem test price ${pt.shortLabel}`}
+          >
+            <span className="curve-node-dot" />
+            <span className="curve-node-tag">€{pt.pricePerImg.toFixed(3)}</span>
+          </button>
+        );
+      })}
+
+      <div
+        className="you-marker is-guided"
         style={{ left: `${offerScreen.xPct}%`, top: `${offerScreen.yPct}%` }}
-        onPointerDown={handleOfferDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        aria-label="Drag your offer across price per image and pack size"
       >
         <span className="you-icon-box">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -609,12 +631,12 @@ export function DynamicDitherMap({
           </svg>
         </span>
         <span className={`you-card mono ${offerScreen.xPct > 64 ? "flip" : ""}`}>
-          <span className="you-k">YOU · DRAG</span>
+          <span className="you-k">LUMENFRAME · CREEM TEST</span>
           <span className="you-v">
             €{offer.pricePerImg.toFixed(3)}/img · {formatOfferHeadline(offer)}
           </span>
         </span>
-      </button>
+      </div>
 
       <div className="map-controls mono" data-handle="control">
         <button type="button" onClick={() => zoomBy(0.8)} aria-label="Zoom in">

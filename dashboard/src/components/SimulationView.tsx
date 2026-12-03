@@ -1,25 +1,23 @@
-import type { AgentRun, Experiment, PricingModel, Purchase, Variant } from "@arctic/contracts";
+import type { AgentRun, Experiment, PricingModel, Purchase } from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fixtureAgentRuns, fixtureExperiments, fixturePurchases } from "../data/marketField.ts";
 import {
   buildBoatSnapshot,
   computeExperimentAnalytics,
+  DEFAULT_CREEM_CURVE_POINTS,
   DEFAULT_MOCK_TARGET_URL,
   DEFAULT_SWARM_API_BASE,
+  type ExperimentAnalytics,
   FALLBACK_PERSONAS,
   FALLBACK_VERDA_MODELS,
   fetchBoatSnapshotStatus,
   fetchLiveMockExperiments,
-  fetchLiveMockHealth,
   fetchLiveMockPurchases,
   fetchSwarmExperiments,
   fetchSwarmPreflight,
   fetchSwarmRunsForExperiment,
   fetchSwarmTrace,
   launchSwarmExperiment,
-  type MockHealthPayload,
   type SwarmAgentTrace,
-  type SwarmPersonaSummary,
   type SwarmPreflightResponse,
   type SwarmSnapshotStatus,
   type SwarmVariantDraft,
@@ -29,257 +27,277 @@ interface SimulationViewProps {
   onBackToMap: () => void;
 }
 
-type RightTab = "decisions" | "purchases";
-type OutcomeFilter = "all" | "bought_target" | "bought_competitor" | "other";
+interface EditableVariant {
+  draftKey: string;
+  enabled: boolean;
+  id?: string;
+  label: string;
+  pricing_model: PricingModel;
+  price_euros: string;
+  units_included: string;
+  creem_product_id?: string | null;
+}
 
-const SWARM_URL_STORAGE_KEY = "calibre.swarm_api_url";
+type ResultTab = "summary" | "decisions" | "orders";
+type DecisionFilter = "all" | "bought_target" | "bought_competitor" | "gave_up";
 
-function loadInitialSwarmUrl(): string {
-  try {
-    const saved = window.localStorage.getItem(SWARM_URL_STORAGE_KEY);
-    if (saved?.trim()) return saved.trim();
-  } catch {
-    // Ignore storage access errors in private contexts.
+const AGENT_PRESETS = [3, 5, 10, 20, 30] as const;
+
+const MODEL_LABELS: Record<PricingModel, string> = {
+  credits: "Credit Pack",
+  one_time: "Starter Pack",
+  subscription: "Monthly Plan",
+  usage: "Pay-As-You-Go",
+};
+
+const SEED_EXPERIMENT: Experiment = {
+  id: "exp_live01",
+  name: "LumenFrame Creem Test Lineup",
+  status: "done",
+  created_at: "2026-12-03T12:00:00Z",
+  seed: 42,
+  assignment: "uniform_random",
+  parent_experiment_id: null,
+  notes: "Creem test-mode pricing lineup for LumenFrame.",
+  variants: DEFAULT_CREEM_CURVE_POINTS.slice(0, 4).map((p) => ({
+    id: p.id,
+    experiment_id: "exp_live01",
+    label: p.label,
+    pricing_model: p.pricingModel,
+    price_cents: p.priceCents,
+    currency: p.currency,
+    unit: "image",
+    units_included: p.packImages,
+    billing_period: p.pricingModel === "subscription" ? "month" : null,
+    creem_product_id: p.creemProductId,
+  })),
+};
+
+function formatEuroCents(cents: number, currency = "EUR"): string {
+  const symbol = currency === "USD" ? "$" : "€";
+  return `${symbol}${(cents / 100).toFixed(2)}`;
+}
+
+function shortModelName(modelId: string): string {
+  const parts = modelId.split("/");
+  return parts[parts.length - 1] ?? modelId;
+}
+
+function outcomeBadge(outcome: AgentRun["outcome"]): { label: string; cls: string } {
+  switch (outcome) {
+    case "bought_target":
+      return { label: "BOUGHT", cls: "is-target" };
+    case "bought_competitor":
+      return { label: "RIVAL", cls: "is-rival" };
+    case "built_it_myself":
+      return { label: "BUILT OWN", cls: "is-abandon" };
+    case "gave_up":
+      return { label: "NO BUY", cls: "is-abandon" };
+    case "error":
+      return { label: "ERROR", cls: "is-fail" };
+    default:
+      return { label: "RUNNING", cls: "is-pending" };
   }
-  return DEFAULT_SWARM_API_BASE;
 }
 
-function formatEur(cents: number, currency = "EUR"): string {
-  const sym = currency === "EUR" ? "€" : currency === "USD" ? "$" : `${currency} `;
-  return `${sym}${(cents / 100).toFixed(2)}`;
-}
-
-function formatPerImage(variant: Variant): string {
-  if (!variant.units_included || variant.units_included <= 0) {
-    return `${formatEur(variant.price_cents, variant.currency)}/${variant.unit}`;
-  }
-  const perImg = variant.price_cents / 100 / variant.units_included;
-  const sym = variant.currency === "EUR" ? "€" : variant.currency === "USD" ? "$" : `${variant.currency} `;
-  return `${sym}${perImg.toFixed(3)}/img`;
-}
-
-function variantToDraft(v: Variant): SwarmVariantDraft & { enabled: boolean; draftKey: string } {
-  return {
+function toEditableVariants(exp: Experiment): EditableVariant[] {
+  return exp.variants.map((v, idx) => ({
+    draftKey: v.id || `variant_${idx}`,
+    enabled: true,
     id: v.id,
     label: v.label,
     pricing_model: v.pricing_model,
-    price_cents: v.price_cents,
-    currency: v.currency,
-    unit: v.unit,
-    units_included: v.units_included,
-    billing_period: v.billing_period,
+    price_euros: (v.price_cents / 100).toFixed(2),
+    units_included: v.units_included ? String(v.units_included) : "100",
     creem_product_id: v.creem_product_id,
-    enabled: true,
-    draftKey: v.id,
-  };
+  }));
 }
 
-/**
- * /simulation — CALIBRE Swarm Control Room.
- *
- * Integrates Gioele's swarm runner (pure-HTTP fast default + opt-in Boat VM sandboxing,
- * Verda model selection, preflight checks, snapshot builder, and step-by-step trace viewer)
- * with live Cloudflare D1 mock_experiments and verified Creem mock_purchases.
- */
 export function SimulationView({ onBackToMap }: SimulationViewProps) {
-  // Swarm runner connection & preflight
-  const [swarmApiBase, setSwarmApiBase] = useState<string>(loadInitialSwarmUrl);
-  const [swarmOnline, setSwarmOnline] = useState<boolean>(false);
-  const [swarmFixtureMode, setSwarmFixtureMode] = useState<boolean>(true);
+  // Swarm connection & preflight
+  const [swarmBase, setSwarmBase] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem("arctic_swarm_base") || DEFAULT_SWARM_API_BASE;
+    } catch {
+      return DEFAULT_SWARM_API_BASE;
+    }
+  });
   const [preflight, setPreflight] = useState<SwarmPreflightResponse | null>(null);
-  const [preflightBusy, setPreflightBusy] = useState<boolean>(false);
-  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [swarmOnline, setSwarmOnline] = useState<boolean>(false);
+  const [preflightLoading, setPreflightLoading] = useState<boolean>(false);
 
-  // Live D1 mock state (always available from Cloudflare Worker DB)
-  const [mockExperiments, setMockExperiments] = useState<Experiment[]>(fixtureExperiments);
-  const [mockDbLive, setMockDbLive] = useState<boolean>(false);
-  const [purchases, setPurchases] = useState<Purchase[]>(fixturePurchases);
-  const [purchasesDbLive, setPurchasesDbLive] = useState<boolean>(false);
-  const [mockHealth, setMockHealth] = useState<MockHealthPayload | null>(null);
+  // Live D1 data (LumenFrame Creem experiments + verified purchases)
+  const [d1Experiments, setD1Experiments] = useState<Experiment[]>([SEED_EXPERIMENT]);
+  const [d1DbLive, setD1DbLive] = useState<boolean>(false);
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [verifiedRevenueCents, setVerifiedRevenueCents] = useState<number>(0);
 
-  // Live swarm experiments & selected run results
+  // Swarm experiments & runs
   const [swarmExperiments, setSwarmExperiments] = useState<Experiment[]>([]);
-  const [selectedExpId, setSelectedExpId] = useState<string>("");
-  const [runs, setRuns] = useState<AgentRun[]>(fixtureAgentRuns);
-  const [runsSource, setRunsSource] = useState<"live" | "fixture">("fixture");
+  const [selectedExpId, setSelectedExpId] = useState<string>(SEED_EXPERIMENT.id);
+  const [selectedRuns, setSelectedRuns] = useState<AgentRun[]>([]);
+  const [runsLoading, setRunsLoading] = useState<boolean>(false);
+  const [expectedRunCount, setExpectedRunCount] = useState<number>(10);
 
-  // Launch form state (matches Gioele's ba07f19 pure-HTTP default + opt-in Boat VM)
+  // Simple primary launcher state
   const [sandboxInBoat, setSandboxInBoat] = useState<boolean>(false);
-  const [experimentName, setExperimentName] = useState<string>("LumenFrame pricing grid");
-  const [targetOrigin, setTargetOrigin] = useState<string>(DEFAULT_MOCK_TARGET_URL);
-  const [agentCount, setAgentCount] = useState<number>(5);
-  const [seed, setSeed] = useState<number>(42);
-  const [maxSteps, setMaxSteps] = useState<number>(15);
-  const [selectedModels, setSelectedModels] = useState<string[]>(["deepseek-4-1-flash-1017", "glm-5-4"]);
-  const [variantDrafts, setVariantDrafts] = useState<
-    Array<SwarmVariantDraft & { enabled: boolean; draftKey: string }>
-  >(() => (fixtureExperiments[0]?.variants ?? []).map(variantToDraft));
+  const [agentCount, setAgentCount] = useState<number>(10);
+  const [variantDrafts, setVariantDrafts] = useState<EditableVariant[]>(() =>
+    toEditableVariants(SEED_EXPERIMENT),
+  );
+  const [draftsHydrated, setDraftsHydrated] = useState<boolean>(false);
 
-  // Advanced overrides & Boat snapshot controls
+  // Advanced launcher state (tucked in collapsible panel)
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
+  const [maxConcurrency, setMaxConcurrency] = useState<number>(12);
+  const [seed, setSeed] = useState<number>(42);
+  const [maxSteps, setMaxSteps] = useState<number>(14);
+  const [targetOrigin, setTargetOrigin] = useState<string>(DEFAULT_MOCK_TARGET_URL);
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [personaId, setPersonaId] = useState<string>("");
-  const [budgetEurInput, setBudgetEurInput] = useState<string>("");
-  const [promptVariantInput, setPromptVariantInput] = useState<string>("");
+  const [budgetEuros, setBudgetEuros] = useState<string>("");
+  const [promptVariant, setPromptVariant] = useState<string>("");
   const [customMission, setCustomMission] = useState<string>("");
-  const [vmType, setVmType] = useState<"small" | "default" | "large" | "xlarge">("small");
-  const [boatSnapshot, setBoatSnapshot] = useState<string>("shadow-market-buyer-v1");
+  const [vmType, setVmType] = useState<"small" | "default">("small");
+  const [boatSnapshot, setBoatSnapshot] = useState<string>("");
   const [allowBaseImage, setAllowBaseImage] = useState<boolean>(false);
   const [snapshotStatus, setSnapshotStatus] = useState<SwarmSnapshotStatus | null>(null);
-  const [snapshotBusy, setSnapshotBusy] = useState<boolean>(false);
 
-  // Launch lifecycle & UI state
-  const [launchBusy, setLaunchBusy] = useState<boolean>(false);
-  const [launchError, setLaunchError] = useState<string | null>(null);
-  const [launchInfo, setLaunchInfo] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<RightTab>("decisions");
-  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
-  const [verifiedOnlyPurchases, setVerifiedOnlyPurchases] = useState<boolean>(false);
+  // Launch & UI tabs
+  const [launching, setLaunching] = useState<boolean>(false);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<ResultTab>("summary");
+  const [decisionFilter, setDecisionFilter] = useState<DecisionFilter>("all");
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [traceMap, setTraceMap] = useState<Record<string, SwarmAgentTrace | "loading" | "missing">>({});
 
-  // Expandable step traces
-  const [expandedRunIds, setExpandedRunIds] = useState<Record<string, boolean>>({});
-  const [tracesByRunId, setTracesByRunId] = useState<Record<string, SwarmAgentTrace | "loading" | string>>(
-    {},
-  );
-
-  // Persist swarm URL changes
-  useEffect(() => {
+  const loadD1Data = useCallback(async () => {
     try {
-      window.localStorage.setItem(SWARM_URL_STORAGE_KEY, swarmApiBase);
+      const [expsRes, purchRes] = await Promise.all([fetchLiveMockExperiments(), fetchLiveMockPurchases()]);
+      if (expsRes.experiments.length > 0) {
+        setD1Experiments(expsRes.experiments);
+      }
+      setD1DbLive(expsRes.db_live);
+      setPurchases(purchRes.purchases);
+      setVerifiedRevenueCents(purchRes.verified_revenue_cents);
+      const firstExp = expsRes.experiments[0];
+      if (!draftsHydrated && firstExp) {
+        setVariantDrafts(toEditableVariants(firstExp));
+        setDraftsHydrated(true);
+      }
     } catch {
-      // Ignore storage errors.
+      setD1DbLive(false);
     }
-  }, [swarmApiBase]);
+  }, [draftsHydrated]);
 
-  // 1. Hydrate live D1 mock_experiments + mock_purchases + mock health
-  const refreshMockD1 = useCallback(async () => {
-    const [expRes, purRes, healthRes] = await Promise.allSettled([
-      fetchLiveMockExperiments(),
-      fetchLiveMockPurchases(),
-      fetchLiveMockHealth(targetOrigin),
-    ]);
+  const loadSwarmData = useCallback(async () => {
+    setPreflightLoading(true);
+    try {
+      const [pf, expsRes, snap] = await Promise.all([
+        fetchSwarmPreflight(swarmBase),
+        fetchSwarmExperiments(swarmBase),
+        fetchBoatSnapshotStatus(swarmBase).catch(() => null),
+      ]);
+      setPreflight(pf);
+      setSwarmOnline(true);
+      setSwarmExperiments(expsRes.experiments);
+      if (snap) setSnapshotStatus(snap);
 
-    if (expRes.status === "fulfilled" && expRes.value.experiments.length > 0) {
-      setMockExperiments(expRes.value.experiments);
-      setMockDbLive(expRes.value.db_live);
-      // Pre-populate editable variant grid from the latest live D1 experiment on first load
-      setVariantDrafts((prev) => {
-        const isStillFixture = prev.some((v) => v.id === "var_credits500" && !v.creem_product_id);
-        const latest = expRes.value.experiments[0];
-        if (latest && (prev.length === 0 || isStillFixture)) {
-          return latest.variants.map(variantToDraft);
-        }
-        return prev;
-      });
+      if (pf.env.target_origin && targetOrigin === DEFAULT_MOCK_TARGET_URL) {
+        setTargetOrigin(pf.env.target_origin);
+      }
+      if (pf.env.boat_snapshot && !boatSnapshot) {
+        setBoatSnapshot(pf.env.boat_snapshot);
+      }
+      const liveModels = pf.verda.ok ? pf.verda.models : [];
+      const fallbackModel = pf.default_models[0]?.id ?? FALLBACK_VERDA_MODELS[0]?.id ?? "";
+      const firstLive = liveModels[0] ?? fallbackModel;
+      if (firstLive) {
+        setSelectedModels((prev) => (prev.length > 0 ? prev : [firstLive]));
+      }
+    } catch {
+      setSwarmOnline(false);
+    } finally {
+      setPreflightLoading(false);
     }
+  }, [swarmBase, targetOrigin, boatSnapshot]);
 
-    if (purRes.status === "fulfilled") {
-      if (purRes.value.db_live) {
-        setPurchases(purRes.value.purchases);
-        setPurchasesDbLive(true);
+  useEffect(() => {
+    void loadD1Data();
+  }, [loadD1Data]);
+
+  useEffect(() => {
+    void loadSwarmData();
+  }, [loadSwarmData]);
+
+  const allExperiments = useMemo(() => {
+    const map = new Map<string, { exp: Experiment; source: "swarm" | "d1" }>();
+    for (const exp of swarmExperiments) {
+      map.set(exp.id, { exp, source: "swarm" });
+    }
+    for (const exp of d1Experiments) {
+      if (!map.has(exp.id)) {
+        map.set(exp.id, { exp, source: "d1" });
       }
     }
+    return [...map.values()].sort((a, b) => b.exp.created_at.localeCompare(a.exp.created_at));
+  }, [swarmExperiments, d1Experiments]);
 
-    if (healthRes.status === "fulfilled") {
-      setMockHealth(healthRes.value);
+  useEffect(() => {
+    const first = allExperiments[0];
+    if (!first) return;
+    if (!selectedExpId || !allExperiments.some((item) => item.exp.id === selectedExpId)) {
+      setSelectedExpId(first.exp.id);
     }
-  }, [targetOrigin]);
+  }, [allExperiments, selectedExpId]);
 
-  // 2. Hydrate live swarm experiments & runs
-  const refreshSwarmData = useCallback(
-    async (preferredExpId?: string) => {
-      try {
-        const { fixture_mode, experiments } = await fetchSwarmExperiments(swarmApiBase);
-        setSwarmOnline(true);
-        setSwarmFixtureMode(fixture_mode);
-        setSwarmExperiments(experiments);
-
-        const targetId = preferredExpId || selectedExpId || experiments[0]?.id || "";
-        if (targetId) {
-          setSelectedExpId(targetId);
-          const runData = await fetchSwarmRunsForExperiment(swarmApiBase, targetId);
-          setRuns(runData.runs);
-          setRunsSource(runData.fixture_mode ? "fixture" : "live");
-        }
-      } catch {
-        setSwarmOnline(false);
-      }
-    },
-    [swarmApiBase, selectedExpId],
+  const activeEntry = useMemo(
+    () => allExperiments.find((item) => item.exp.id === selectedExpId) ?? allExperiments[0] ?? null,
+    [allExperiments, selectedExpId],
   );
 
-  const runPreflight = useCallback(async () => {
-    setPreflightBusy(true);
-    setPreflightError(null);
+  // Load runs for active experiment
+  const loadActiveRuns = useCallback(async () => {
+    if (activeEntry?.source !== "swarm" || !swarmOnline) {
+      setSelectedRuns([]);
+      return;
+    }
+    setRunsLoading(true);
     try {
-      const data = await fetchSwarmPreflight(swarmApiBase);
-      setPreflight(data);
-      setSwarmOnline(true);
-      if (data.env.boat_snapshot) {
-        setBoatSnapshot(data.env.boat_snapshot);
-      }
-      if (data.verda.ok && data.verda.models.length > 0) {
-        const liveModels = data.verda.models;
-        const liveSet = new Set(liveModels);
-        setSelectedModels((prev) => {
-          const kept = prev.filter((m) => liveSet.has(m));
-          return kept.length > 0 ? kept : liveModels.slice(0, 2);
-        });
-      }
-      await refreshSwarmData();
-    } catch (err) {
-      setSwarmOnline(false);
-      setPreflight(null);
-      setPreflightError(
-        err instanceof Error
-          ? `Swarm API unreachable at ${swarmApiBase} (${err.message}). Start locally with: node swarm/src/server/server.ts`
-          : "Swarm API unreachable.",
-      );
+      const res = await fetchSwarmRunsForExperiment(swarmBase, activeEntry.exp.id);
+      setSelectedRuns(res.runs);
+    } catch {
+      // Keep last known runs during transient drops
     } finally {
-      setPreflightBusy(false);
+      setRunsLoading(false);
     }
-  }, [swarmApiBase, refreshSwarmData]);
+  }, [activeEntry, swarmOnline, swarmBase]);
 
   useEffect(() => {
-    void refreshMockD1();
-    void runPreflight();
-  }, [refreshMockD1, runPreflight]);
+    void loadActiveRuns();
+  }, [loadActiveRuns]);
 
-  // Combined experiment list (live swarm experiments first, then D1 mock experiments, then fixtures)
-  const availableExperiments = useMemo(() => {
-    if (swarmOnline && swarmExperiments.length > 0) {
-      return swarmExperiments;
-    }
-    if (mockDbLive && mockExperiments.length > 0) {
-      return mockExperiments;
-    }
-    return fixtureExperiments;
-  }, [swarmOnline, swarmExperiments, mockDbLive, mockExperiments]);
-
-  const activeExperiment = useMemo(() => {
-    return (
-      availableExperiments.find((e) => e.id === selectedExpId) ??
-      availableExperiments[0] ??
-      fixtureExperiments[0] ??
-      null
-    );
-  }, [availableExperiments, selectedExpId]);
-
-  const isRunningExperiment = activeExperiment?.status === "running";
-
-  // Poll while an experiment is running on the swarm server (and keep D1 Creem webhooks fresh)
+  // 1-second live streaming poll while an experiment is running (matches Gioele's ee37e85 pool)
   useEffect(() => {
-    if (!swarmOnline || !isRunningExperiment || !activeExperiment) return;
+    if (!swarmOnline || activeEntry?.exp.status !== "running") return;
+    const expId = activeEntry.exp.id;
     const timer = window.setInterval(() => {
-      void refreshSwarmData(activeExperiment.id);
-      void refreshMockD1();
-    }, 2500);
+      void fetchSwarmExperiments(swarmBase)
+        .then((res) => setSwarmExperiments(res.experiments))
+        .catch(() => {});
+      void fetchSwarmRunsForExperiment(swarmBase, expId)
+        .then((res) => setSelectedRuns(res.runs))
+        .catch(() => {});
+      void loadD1Data();
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [swarmOnline, isRunningExperiment, activeExperiment, refreshSwarmData, refreshMockD1]);
+  }, [swarmOnline, activeEntry?.exp.status, activeEntry?.exp.id, swarmBase, loadD1Data]);
 
-  // Poll Boat snapshot build while running
+  // Poll Boat snapshot build only while running
   useEffect(() => {
     if (!swarmOnline || snapshotStatus?.status !== "running") return;
     const timer = window.setInterval(() => {
-      void fetchBoatSnapshotStatus(swarmApiBase)
+      void fetchBoatSnapshotStatus(swarmBase)
         .then((st) => {
           setSnapshotStatus(st);
           if (st.status === "done" && st.result?.snapshotName) {
@@ -287,976 +305,903 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
           }
         })
         .catch(() => {});
-    }, 2500);
+    }, 2000);
     return () => window.clearInterval(timer);
-  }, [swarmOnline, snapshotStatus?.status, swarmApiBase]);
+  }, [swarmOnline, snapshotStatus?.status, swarmBase]);
 
-  // Compute executive pricing analytics (conversion, Wilson 95% CI, expected revenue, robustness)
-  const analytics = useMemo(
-    () => computeExperimentAnalytics(activeExperiment, runs, purchases),
-    [activeExperiment, runs, purchases],
-  );
-
-  const verifiedPurchases = useMemo(
-    () => purchases.filter((p) => p.verified && p.status === "paid"),
-    [purchases],
-  );
-  const verifiedRevenueCents = useMemo(
-    () => verifiedPurchases.reduce((sum, p) => sum + p.amount_cents, 0),
-    [verifiedPurchases],
-  );
-
-  const displayedPurchases = useMemo(
-    () => (verifiedOnlyPurchases ? purchases.filter((p) => p.verified) : purchases),
-    [purchases, verifiedOnlyPurchases],
+  const analytics: ExperimentAnalytics = useMemo(
+    () => computeExperimentAnalytics(activeEntry?.exp ?? null, selectedRuns, purchases),
+    [activeEntry, selectedRuns, purchases],
   );
 
   const filteredRuns = useMemo(() => {
-    if (outcomeFilter === "all") return runs;
-    if (outcomeFilter === "bought_target") return runs.filter((r) => r.outcome === "bought_target");
-    if (outcomeFilter === "bought_competitor") return runs.filter((r) => r.outcome === "bought_competitor");
-    return runs.filter(
-      (r) => r.outcome === "built_it_myself" || r.outcome === "gave_up" || r.outcome === "error",
-    );
-  }, [runs, outcomeFilter]);
-
-  const modelChoices = useMemo(() => {
-    if (preflight?.verda.ok && preflight.verda.models.length > 0) {
-      return preflight.verda.models.map((id) => ({
-        id,
-        label: preflight.default_models.find((m) => m.id === id)?.label ?? id,
-      }));
+    if (decisionFilter === "all") return selectedRuns;
+    if (decisionFilter === "gave_up") {
+      return selectedRuns.filter(
+        (r) => r.outcome === "gave_up" || r.outcome === "built_it_myself" || r.outcome === "error",
+      );
     }
-    return FALLBACK_VERDA_MODELS.map((m) => ({ id: m.id, label: m.label }));
-  }, [preflight]);
+    return selectedRuns.filter((r) => r.outcome === decisionFilter);
+  }, [selectedRuns, decisionFilter]);
 
-  const personaChoices: SwarmPersonaSummary[] = preflight?.personas ?? FALLBACK_PERSONAS;
+  const verifiedOrders = useMemo(() => purchases.filter((p) => p.verified), [purchases]);
+
+  function handleModeSwitch(useBoat: boolean) {
+    setSandboxInBoat(useBoat);
+    setMaxConcurrency(useBoat ? 4 : 12);
+    if (useBoat && !boatSnapshot) {
+      setAdvancedOpen(true);
+    }
+  }
+
+  function handleSaveSwarmBase(next: string) {
+    setSwarmBase(next);
+    try {
+      window.localStorage.setItem("arctic_swarm_base", next);
+    } catch {
+      // ignore
+    }
+  }
 
   function toggleModel(modelId: string) {
     setSelectedModels((prev) =>
       prev.includes(modelId)
         ? prev.length > 1
-          ? prev.filter((id) => id !== modelId)
+          ? prev.filter((m) => m !== modelId)
           : prev
         : [...prev, modelId],
     );
   }
 
-  function updateVariantPrice(index: number, eurText: string) {
-    const parsed = Number.parseFloat(eurText);
-    const cents = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) : 100;
-    setVariantDrafts((prev) =>
-      prev.map((v, i) => (i === index ? { ...v, price_cents: Math.max(100, cents) } : v)),
-    );
-  }
-
-  function toggleVariantEnabled(index: number) {
-    setVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, enabled: !v.enabled } : v)));
-  }
-
-  function addCustomVariant() {
-    const idx = variantDrafts.length + 1;
-    setVariantDrafts((prev) => [
-      ...prev,
-      {
-        label: `Custom Pack #${idx} (100 images)`,
-        pricing_model: "credits" as PricingModel,
-        price_cents: 490,
-        currency: "EUR",
-        unit: "100 images",
-        units_included: 100,
-        billing_period: null,
-        creem_product_id: null,
-        enabled: true,
-        draftKey: `custom_${Date.now()}_${idx}`,
-      },
-    ]);
-  }
-
-  async function handleSelectExperiment(expId: string) {
-    setSelectedExpId(expId);
-    setExpandedRunIds({});
-    if (!swarmOnline) return;
-    try {
-      const data = await fetchSwarmRunsForExperiment(swarmApiBase, expId);
-      setRuns(data.runs);
-      setRunsSource(data.fixture_mode ? "fixture" : "live");
-    } catch {
-      // Keep previous runs on transient error.
-    }
+  function updateVariantDraft(draftKey: string, patch: Partial<EditableVariant>) {
+    setVariantDrafts((prev) => prev.map((v) => (v.draftKey === draftKey ? { ...v, ...patch } : v)));
   }
 
   async function handleLaunchSwarm() {
-    setLaunchError(null);
-    setLaunchInfo(null);
-
-    const activeVariants = variantDrafts
+    if (launching) return;
+    const enabledVariants: SwarmVariantDraft[] = variantDrafts
       .filter((v) => v.enabled)
-      .map(({ enabled: _ignored, draftKey: _key, ...rest }) => rest);
-    if (activeVariants.length === 0) {
-      setLaunchError("Enable at least one pricing variant before launching.");
+      .map((v) => {
+        const euros = Number.parseFloat(v.price_euros);
+        const cents = Number.isFinite(euros) && euros > 0 ? Math.round(euros * 100) : 390;
+        const units = Number.parseInt(v.units_included, 10);
+        return {
+          id: v.id,
+          label: v.label.trim() || MODEL_LABELS[v.pricing_model],
+          pricing_model: v.pricing_model,
+          price_cents: cents,
+          currency: "EUR",
+          unit: "image",
+          units_included: Number.isFinite(units) && units > 0 ? units : 100,
+          billing_period: v.pricing_model === "subscription" ? "month" : null,
+          creem_product_id: v.creem_product_id ?? null,
+        };
+      });
+
+    if (enabledVariants.length === 0) {
+      setFeedback({ tone: "err", text: "Select at least one Creem test price." });
       return;
     }
 
-    setLaunchBusy(true);
+    const fallbackModelId = preflight?.default_models[0]?.id ?? FALLBACK_VERDA_MODELS[0]?.id ?? "";
+    const modelsToUse = selectedModels.length > 0 ? selectedModels : fallbackModelId ? [fallbackModelId] : [];
+    if (modelsToUse.length === 0) {
+      setFeedback({
+        tone: "err",
+        text: "Swarm server offline or no Verda model available. Start the local swarm server first.",
+      });
+      return;
+    }
+
+    setLaunching(true);
+    setFeedback(null);
     try {
-      const payload = {
-        name: experimentName.trim() || `Swarm run (${sandboxInBoat ? "Boat VM" : "Pure-HTTP"})`,
+      const budgetCents =
+        budgetEuros.trim() !== "" && Number.isFinite(Number(budgetEuros))
+          ? Math.round(Number(budgetEuros) * 100)
+          : undefined;
+      const pv =
+        promptVariant.trim() !== "" && Number.isFinite(Number(promptVariant))
+          ? Number(promptVariant)
+          : undefined;
+
+      const launched = await launchSwarmExperiment(swarmBase, {
+        name: `LumenFrame · ${sandboxInBoat ? "Boat VM" : "HTTP"} (${agentCount} agents)`,
         sandbox_in_boat: sandboxInBoat,
         agent_count: agentCount,
+        max_concurrency: maxConcurrency,
         seed,
         max_steps: maxSteps,
-        models: selectedModels,
-        target_origin: targetOrigin.trim(),
-        variants: activeVariants,
-        ...(personaId ? { persona_id: personaId } : {}),
-        ...(budgetEurInput.trim()
-          ? { budget_cents: Math.round(Number.parseFloat(budgetEurInput) * 100) }
-          : {}),
-        ...(promptVariantInput !== "" ? { prompt_variant: Number(promptVariantInput) } : {}),
-        ...(customMission.trim() ? { missions: [customMission.trim()] } : {}),
-        ...(sandboxInBoat
-          ? {
-              vm_type: vmType,
-              boat_snapshot: boatSnapshot.trim() || undefined,
-              allow_base_image: allowBaseImage,
-            }
-          : {}),
-      };
+        models: modelsToUse,
+        target_origin: targetOrigin.trim() || DEFAULT_MOCK_TARGET_URL,
+        variants: enabledVariants,
+        persona_id: personaId || undefined,
+        budget_cents: budgetCents,
+        prompt_variant: pv,
+        missions: customMission.trim() ? [customMission.trim()] : undefined,
+        vm_type: sandboxInBoat ? vmType : undefined,
+        boat_snapshot: sandboxInBoat && boatSnapshot.trim() ? boatSnapshot.trim() : undefined,
+        allow_base_image: sandboxInBoat ? allowBaseImage : undefined,
+      });
 
-      const started = await launchSwarmExperiment(swarmApiBase, payload);
-      setSelectedExpId(started.experiment.id);
-      setLaunchInfo(
-        `Started ${started.experiment.id} (${agentCount} agents · ${sandboxInBoat ? "Boat VM Chromium" : "Pure-HTTP fast mode"} · seed ${seed}). Polling live results every 2.5s…`,
-      );
-      await refreshSwarmData(started.experiment.id);
-      await refreshMockD1();
+      setExpectedRunCount(agentCount);
+      setSwarmExperiments((prev) => [
+        launched.experiment,
+        ...prev.filter((e) => e.id !== launched.experiment.id),
+      ]);
+      setSelectedExpId(launched.experiment.id);
+      setSelectedRuns([]);
+      setActiveTab("summary");
+      setFeedback({
+        tone: "ok",
+        text: `Launched ${agentCount} buyer agents (${sandboxInBoat ? "Boat VM" : `Fast HTTP · ${maxConcurrency}× parallel`}). Streaming results every 1s.`,
+      });
     } catch (err) {
-      setLaunchError(err instanceof Error ? err.message : "Failed to launch swarm.");
+      setFeedback({
+        tone: "err",
+        text: err instanceof Error ? err.message : "Could not launch swarm experiment.",
+      });
     } finally {
-      setLaunchBusy(false);
+      setLaunching(false);
     }
   }
 
   async function handleBuildSnapshot() {
-    setSnapshotBusy(true);
-    setLaunchError(null);
     try {
-      const safeSize = vmType === "default" ? "default" : "small";
-      await buildBoatSnapshot(swarmApiBase, boatSnapshot.trim() || "shadow-market-buyer-v1", safeSize);
-      const st = await fetchBoatSnapshotStatus(swarmApiBase);
+      const snapName = boatSnapshot.trim() || "chromium-ready";
+      await buildBoatSnapshot(swarmBase, snapName, vmType);
+      const st = await fetchBoatSnapshotStatus(swarmBase);
       setSnapshotStatus(st);
     } catch (err) {
-      setLaunchError(err instanceof Error ? err.message : "Snapshot build failed.");
-    } finally {
-      setSnapshotBusy(false);
+      setFeedback({
+        tone: "err",
+        text: err instanceof Error ? err.message : "Failed to start Boat snapshot build.",
+      });
     }
   }
 
   async function handleToggleTrace(run: AgentRun) {
-    const nextOpen = !expandedRunIds[run.id];
-    setExpandedRunIds((prev) => ({ ...prev, [run.id]: nextOpen }));
-    if (!nextOpen || tracesByRunId[run.id]) return;
-
-    if (!swarmOnline) {
-      setTracesByRunId((prev) => ({
-        ...prev,
-        [run.id]: "Step traces require a running local swarm server (node swarm/src/server/server.ts).",
-      }));
+    if (expandedRunId === run.id) {
+      setExpandedRunId(null);
       return;
     }
-
-    setTracesByRunId((prev) => ({ ...prev, [run.id]: "loading" }));
+    setExpandedRunId(run.id);
+    if (traceMap[run.id] || !activeEntry) return;
+    setTraceMap((prev) => ({ ...prev, [run.id]: "loading" }));
     try {
-      const trace = await fetchSwarmTrace(swarmApiBase, run.experiment_id, run.id);
-      setTracesByRunId((prev) => ({ ...prev, [run.id]: trace }));
-    } catch (err) {
-      setTracesByRunId((prev) => ({
-        ...prev,
-        [run.id]: err instanceof Error ? err.message : "Trace unavailable.",
-      }));
+      const trace = await fetchSwarmTrace(swarmBase, activeEntry.exp.id, run.id);
+      setTraceMap((prev) => ({ ...prev, [run.id]: trace }));
+    } catch {
+      setTraceMap((prev) => ({ ...prev, [run.id]: "missing" }));
     }
   }
 
-  const creemLiveReady = Boolean(mockHealth?.creem_configured && mockHealth?.creem_webhook_configured);
+  const availableModels = useMemo(() => {
+    if (preflight?.verda.ok && preflight.verda.models.length > 0) {
+      return preflight.verda.models;
+    }
+    return (preflight?.default_models ?? FALLBACK_VERDA_MODELS).map((m) => m.id);
+  }, [preflight]);
+
+  const personasList = preflight?.personas ?? FALLBACK_PERSONAS;
+  const isRunning = activeEntry?.exp.status === "running";
+  const progressPct =
+    expectedRunCount > 0 ? Math.min(100, Math.round((selectedRuns.length / expectedRunCount) * 100)) : 0;
+
+  const winningVariant = analytics.winner;
+  const firstVariant = activeEntry?.exp.variants[0] ?? null;
 
   return (
     <main className="sim-page">
-      {/* HEADER */}
-      <div className="sim-head">
+      {/* Calm Header */}
+      <header className="sim-header">
         <div>
-          <div className="sim-kicker mono">
-            SIM2REAL SWARM RUNNER · PURE-HTTP OR BOAT VM · CREEM TEST MODE
-          </div>
-          <h1>
-            Test your price on <em>autonomous</em> buyers.
+          <div className="sim-eyebrow mono">SWARM RUNNER · REAL CREEM CHECKOUTS</div>
+          <h1 className="sim-title">
+            Test prices on <em>real</em> buyer agents.
           </h1>
+          <p className="sim-lead">
+            Launch autonomous agents against your Creem test plans and watch which price wins in real time.
+          </p>
         </div>
 
-        <div className="sim-head-actions mono">
-          <span className="sim-badge">
-            <span className={purchasesDbLive ? "dot-live" : "dot-amber"} />
-            {purchasesDbLive ? `D1 LIVE · ${verifiedPurchases.length} CREEM VERIFIED` : "D1 FIXTURE FALLBACK"}
+        <div className="sim-status-row mono">
+          <span className={`sim-pill ${d1DbLive ? "is-ok" : "is-warn"}`}>
+            <span className={d1DbLive ? "dot-live" : "dot-amber"} />
+            {d1DbLive ? "Creem D1 Live" : "Creem Seed"}
           </span>
-          <span className="sim-badge">
-            <span className={swarmOnline ? "dot-live" : "dot-amber"} />
-            {swarmOnline
-              ? swarmFixtureMode
-                ? "SWARM ONLINE · FIXTURES"
-                : "SWARM ONLINE · LIVE"
-              : "SWARM OFFLINE · FIXTURE"}
+          <span className={`sim-pill ${swarmOnline ? "is-ok" : "is-muted"}`}>
+            <span className={swarmOnline ? "dot-live" : "dot-off"} />
+            {swarmOnline ? "Swarm Engine Online" : "Swarm Engine Offline"}
           </span>
-          <button
-            type="button"
-            className="ghost-btn"
-            onClick={() => {
-              void refreshMockD1();
-              void runPreflight();
-            }}
-          >
-            Refresh
-          </button>
           <button type="button" className="ghost-btn" onClick={onBackToMap}>
             ← Price Map
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* EXECUTIVE FINDINGS STRIP (The pitch numbers at a glance) */}
-      <section className="sim-kpi-strip" aria-label="Experiment findings summary">
-        <div className="sim-kpi-card">
-          <div className="sim-kpi-lbl mono">RECOMMENDED VARIANT</div>
-          {analytics.winner ? (
-            <>
-              <div className="sim-kpi-val">
-                {formatEur(analytics.winner.variant.price_cents, analytics.winner.variant.currency)}{" "}
-                <span className="sim-kpi-unit mono">{analytics.winner.variant.pricing_model}</span>
-              </div>
-              <div className="sim-kpi-sub mono">
-                {analytics.winner.variant.label} · {formatPerImage(analytics.winner.variant)}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="sim-kpi-val">Awaiting runs</div>
-              <div className="sim-kpi-sub mono">Launch a swarm to rank variants</div>
-            </>
-          )}
-        </div>
-
-        <div className="sim-kpi-card">
-          <div className="sim-kpi-lbl mono">
-            TARGET MARKET CUT ({runsSource === "live" ? "LIVE" : "FIXTURE"})
-          </div>
+      {/* 3 Calm Summary Metrics */}
+      <section className="sim-kpi-grid" aria-label="Experiment summary">
+        <article className="sim-kpi-card">
+          <div className="sim-kpi-label mono">WINNING TEST PRICE</div>
           <div className="sim-kpi-val mono">
-            <span
-              className={
-                analytics.overallConversionPct >= 50
+            {winningVariant
+              ? formatEuroCents(winningVariant.variant.price_cents, winningVariant.variant.currency)
+              : firstVariant
+                ? formatEuroCents(firstVariant.price_cents, firstVariant.currency)
+                : "€3.90"}
+          </div>
+          <div className="sim-kpi-sub mono">
+            {winningVariant
+              ? `${MODEL_LABELS[winningVariant.variant.pricing_model]} · ${winningVariant.variant.units_included ?? 100} img`
+              : "Run agents to find the winning price"}
+          </div>
+        </article>
+
+        <article className="sim-kpi-card">
+          <div className="sim-kpi-label mono">AGENTS BUYING LUMENFRAME</div>
+          <div
+            className={`sim-kpi-val mono ${
+              analytics.validRuns > 0
+                ? analytics.overallConversionPct >= 50
                   ? "is-high"
-                  : analytics.overallConversionPct <= 30 && analytics.validRuns > 0
+                  : analytics.overallConversionPct <= 30
                     ? "is-low"
                     : ""
-              }
-            >
-              {analytics.overallConversionPct.toFixed(1)}%
-            </span>
-            <span className="sim-kpi-ci"> ± {analytics.overallCiHalfPct.toFixed(1)}%</span>
+                : ""
+            }`}
+          >
+            {analytics.validRuns > 0 ? `${Math.round(analytics.overallConversionPct)}%` : "—"}
           </div>
           <div className="sim-kpi-sub mono">
-            n={analytics.validRuns} valid · {analytics.boughtTarget} target · {analytics.boughtCompetitor}{" "}
-            rival · {analytics.builtMyself} DIY
+            {analytics.validRuns > 0
+              ? `${analytics.boughtTarget} of ${analytics.validRuns} valid runs (±${Math.round(analytics.overallCiHalfPct)}%)${isRunning ? " · streaming" : ""}`
+              : `${activeEntry?.exp.variants.length ?? 4} Creem test plans ready`}
           </div>
-        </div>
+        </article>
 
-        <div className="sim-kpi-card">
-          <div className="sim-kpi-lbl mono">VERIFIED CREEM CHECKOUTS (D1)</div>
-          <div className="sim-kpi-val mono is-high">
-            {verifiedPurchases.length}
-            <span className="sim-kpi-ci"> · {formatEur(verifiedRevenueCents)}</span>
-          </div>
+        <article className="sim-kpi-card">
+          <div className="sim-kpi-label mono">CREEM WEBHOOK VERIFIED</div>
+          <div className="sim-kpi-val mono is-high">{verifiedOrders.length} orders</div>
           <div className="sim-kpi-sub mono">
-            {creemLiveReady
-              ? "Webhook HMAC-SHA256 active · Creem test mode"
-              : `${purchases.length} total orders recorded in D1`}
+            {formatEuroCents(verifiedRevenueCents)} confirmed in test mode
           </div>
-        </div>
-
-        <div className="sim-kpi-card">
-          <div className="sim-kpi-lbl mono">INTEGRITY &amp; INFERENCE COST</div>
-          <div className="sim-kpi-val mono">
-            {analytics.mentionsTestCount}/{analytics.totalRuns}
-            <span className="sim-kpi-ci"> test hints</span>
-          </div>
-          <div className="sim-kpi-sub mono">
-            {analytics.paraphrasesEvaluated > 0
-              ? `Robustness ${analytics.paraphrasesConsistent}/${analytics.paraphrasesEvaluated} paraphrases · `
-              : ""}
-            Avg {formatEur(analytics.avgCostCents)}/agent
-          </div>
-        </div>
+        </article>
       </section>
 
-      {/* VARIANT COMPARISON ANALYTICS TABLE */}
-      {analytics.variants.length > 0 ? (
-        <section className="sim-panel sim-matrix-panel">
+      {/* Clean 2-Column Workspace */}
+      <div className="sim-workspace">
+        {/* LEFT: Simple, Intuitive Launch Card */}
+        <section className="sim-panel sim-launch" aria-label="Launch buyer swarm">
           <div className="sim-panel-head">
-            <div
-              className="sim-panel-title mono"
-              style={{ marginBottom: 0, paddingBottom: 0, border: "none" }}
-            >
-              VARIANT COMPARISON · {activeExperiment?.name ?? "EXPERIMENT"} ({activeExperiment?.id})
-            </div>
-            <span className="sim-inline-meta mono">
-              Seed {activeExperiment?.seed ?? seed} · Assignment:{" "}
-              {activeExperiment?.assignment ?? "uniform_random"} ·{" "}
-              {runsSource === "live" ? "LIVE SWARM" : "FIXTURE RUNS"}
+            <h2>New Run</h2>
+            <span className="mono sim-subtle">
+              {sandboxInBoat ? "Chromium Boat VM" : `HTTP · ${maxConcurrency}× parallel`}
             </span>
           </div>
 
-          <div className="sim-matrix-wrap">
-            <table className="sim-matrix mono">
-              <thead>
-                <tr>
-                  <th>VARIANT</th>
-                  <th>MODEL</th>
-                  <th>PRICE</th>
-                  <th>CREEM TEST PRODUCT</th>
-                  <th>SAMPLE</th>
-                  <th>TARGET CUT (95% CI)</th>
-                  <th>REV / 100 AGENTS</th>
-                  <th>CREEM VERIFIED</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analytics.variants.map((m) => (
-                  <tr key={m.variant.id} className={m.isWinner ? "is-winner" : ""}>
-                    <td className="sim-td-label">
-                      <span className="sv-label">{m.variant.label}</span>
-                      {m.isWinner ? <span className="sim-tag-win">WINNER</span> : null}
-                    </td>
-                    <td>{m.variant.pricing_model}</td>
-                    <td>
-                      <strong>{formatEur(m.variant.price_cents, m.variant.currency)}</strong>
-                      <div className="sim-td-sub">{formatPerImage(m.variant)}</div>
-                    </td>
-                    <td>{m.variant.creem_product_id ?? "auto on launch"}</td>
-                    <td>
-                      n={m.validRuns}
-                      {m.errors > 0 ? ` (${m.errors} err)` : ""}
-                    </td>
-                    <td
-                      className={
-                        m.conversionPct >= 50
-                          ? "is-high"
-                          : m.validRuns > 0 && m.conversionPct <= 25
-                            ? "is-low"
-                            : ""
-                      }
-                    >
-                      {m.validRuns > 0 ? `${m.conversionPct.toFixed(1)}% ± ${m.ciHalfPct.toFixed(1)}%` : "—"}
-                    </td>
-                    <td>
-                      {m.validRuns > 0 ? formatEur(m.expectedRevenuePer100Cents, m.variant.currency) : "—"}
-                    </td>
-                    <td className={m.verifiedCreemCount > 0 ? "is-high" : ""}>
-                      {m.verifiedCreemCount > 0
-                        ? `${m.verifiedCreemCount} (${formatEur(m.verifiedCreemCents, m.variant.currency)})`
-                        : "0"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
-
-      {/* MAIN 2-COLUMN CONTROL ROOM */}
-      <div className="sim-grid">
-        {/* LEFT COLUMN: Launch Config + Gioele's Pure-HTTP / Boat VM Workbench */}
-        <section className="sim-panel">
-          <div className="sim-panel-title mono">01 · EXPERIMENT LAUNCHER &amp; PREFLIGHT</div>
-
-          {/* Execution Mode Toggle (Gioele ba07f19: default Pure-HTTP, opt-in Boat VM) */}
+          {/* 1. Runner Mode */}
           <div className="sim-field">
-            <span className="sim-label-text mono">EXECUTION ENGINE</span>
-            <div className="sim-seg-2 mono" role="tablist" aria-label="Execution mode">
+            <div className="sim-label mono">1. RUNNER MODE</div>
+            <div className="sim-seg mono" role="tablist" aria-label="Runner mode">
               <button
                 type="button"
                 role="tab"
                 aria-selected={!sandboxInBoat}
-                className={!sandboxInBoat ? "mode-btn active" : "mode-btn"}
-                onClick={() => setSandboxInBoat(false)}
+                className={!sandboxInBoat ? "sim-seg-btn active" : "sim-seg-btn"}
+                onClick={() => handleModeSwitch(false)}
               >
-                Pure-HTTP (Fast · Default)
+                Fast HTTP
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={sandboxInBoat}
-                className={sandboxInBoat ? "mode-btn active" : "mode-btn"}
-                onClick={() => setSandboxInBoat(true)}
+                className={sandboxInBoat ? "sim-seg-btn active" : "sim-seg-btn"}
+                onClick={() => handleModeSwitch(true)}
               >
-                Boat VM Sandbox (Chromium)
-              </button>
-            </div>
-            <div className="sim-hint">
-              {sandboxInBoat
-                ? "Forks one isolated Ubuntu VM per agent with Playwright Chromium & full Creem card checkout."
-                : "Runs agents directly over HTTP with <a href> / <form> checkout parsing — zero VM boot latency."}
-            </div>
-          </div>
-
-          {/* Swarm API Endpoint + Preflight Status */}
-          <div className="sim-field">
-            <label htmlFor="sim-swarm-url" className="mono">
-              SWARM RUNNER API (`node swarm/src/server/server.ts`)
-            </label>
-            <div className="sim-inline-row">
-              <input
-                id="sim-swarm-url"
-                type="url"
-                value={swarmApiBase}
-                onChange={(e) => setSwarmApiBase(e.target.value)}
-                className="sim-input mono"
-                style={{ flex: 1 }}
-              />
-              <button
-                type="button"
-                className="ghost-btn mono"
-                disabled={preflightBusy}
-                onClick={() => void runPreflight()}
-              >
-                {preflightBusy ? "Checking…" : "Preflight"}
+                Boat VM
               </button>
             </div>
           </div>
 
-          {/* Live Readiness Chips */}
-          <div className="sim-chips mono">
-            <span className={`sim-chip ${preflight?.verda.ok ? "ok" : "warn"}`}>
-              VERDA: {preflight?.verda.ok ? `${preflight.verda.models.length} MODELS` : "UNCHECKED"}
-            </span>
-            <span className={`sim-chip ${creemLiveReady ? "ok" : "warn"}`}>
-              LUMENFRAME: {creemLiveReady ? "CREEM TEST LIVE" : mockHealth?.ok ? "ONLINE" : "CHECK"}
-            </span>
-            <span className={`sim-chip ${preflight?.boat.ok ? "ok" : ""}`}>
-              BOAT:{" "}
-              {preflight?.boat.ok
-                ? `${preflight.boat.limits.currentSandboxes}/${preflight.boat.limits.maxConcurrent} VMs`
-                : sandboxInBoat
-                  ? "KEY NEEDED"
-                  : "OPT-IN"}
-            </span>
-          </div>
-
-          {preflightError ? <div className="sim-notice sim-notice-warn mono">{preflightError}</div> : null}
-
-          <div className="sim-field" style={{ marginTop: "14px" }}>
-            <label htmlFor="sim-exp-name" className="mono">
-              EXPERIMENT NAME
-            </label>
-            <input
-              id="sim-exp-name"
-              type="text"
-              value={experimentName}
-              onChange={(e) => setExperimentName(e.target.value)}
-              className="sim-input"
-            />
-          </div>
-
-          <div className="sim-row-3">
-            <div className="sim-field">
-              <label htmlFor="sim-agents" className="mono">
-                AGENTS
-              </label>
-              <select
-                id="sim-agents"
-                value={agentCount}
-                onChange={(e) => setAgentCount(Number(e.target.value))}
-                className="sim-input mono"
-              >
-                <option value={1}>1 (smoke)</option>
-                <option value={3}>3</option>
-                <option value={5}>5</option>
-                <option value={10}>10 (stage live)</option>
-                <option value={20}>20</option>
-                <option value={30}>30</option>
-                <option value={50}>50 (full grid)</option>
-              </select>
-            </div>
-
-            <div className="sim-field">
-              <label htmlFor="sim-seed" className="mono">
-                SEED
-              </label>
-              <input
-                id="sim-seed"
-                type="number"
-                value={seed}
-                onChange={(e) => setSeed(Number(e.target.value))}
-                className="sim-input mono"
-              />
-            </div>
-
-            <div className="sim-field">
-              <label htmlFor="sim-steps" className="mono">
-                MAX STEPS
-              </label>
-              <input
-                id="sim-steps"
-                type="number"
-                min={3}
-                max={30}
-                value={maxSteps}
-                onChange={(e) => setMaxSteps(Number(e.target.value))}
-                className="sim-input mono"
-              />
-            </div>
-          </div>
-
-          {/* Verda Model Roster Multi-Select */}
+          {/* 2. Agent Count */}
           <div className="sim-field">
-            <span className="sim-label-text mono">VERDA OPEN-WEIGHT MODELS</span>
-            <div className="sim-model-grid mono">
-              {modelChoices.map((m) => {
-                const active = selectedModels.includes(m.id);
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={active ? "sim-model-btn active" : "sim-model-btn"}
-                    onClick={() => toggleModel(m.id)}
-                  >
-                    {active ? "■ " : "□ "}
-                    {m.id}
-                  </button>
-                );
-              })}
+            <div className="sim-label mono">2. BUYER AGENTS</div>
+            <div className="sim-preset-row mono">
+              {AGENT_PRESETS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={agentCount === n ? "sim-chip active" : "sim-chip"}
+                  onClick={() => setAgentCount(n)}
+                >
+                  {n}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Editable Fixed-Price Variants (Hydrated from Live D1) */}
-          <div className="sim-subhead-row">
-            <span className="sim-subhead mono" style={{ margin: 0 }}>
-              FIXED-PRICE VARIANTS ({mockDbLive ? "FROM LIVE D1" : "FIXTURE"})
-            </span>
-            <button type="button" className="sim-mini-link mono" onClick={addCustomVariant}>
-              + Add variant
-            </button>
-          </div>
-          <div className="sim-variants">
-            {variantDrafts.map((v, idx) => (
-              <div key={v.draftKey} className={`sim-var-row ${v.enabled ? "" : "is-disabled"}`}>
-                <label className="sim-var-check">
-                  <input type="checkbox" checked={v.enabled} onChange={() => toggleVariantEnabled(idx)} />
-                  <div>
-                    <div className="sv-label">{v.label}</div>
-                    <div className="sv-meta mono">
-                      {v.pricing_model} · {v.unit} · {v.creem_product_id ?? "new Creem product"}
-                    </div>
+          {/* 3. Creem Test Prices */}
+          <div className="sim-field">
+            <div className="sim-label-row mono">
+              <span className="sim-label">3. CREEM TEST PRICES</span>
+              <span className="sim-subtle">{variantDrafts.filter((v) => v.enabled).length} active</span>
+            </div>
+
+            <div className="sim-variant-list">
+              {variantDrafts.map((v) => (
+                <div key={v.draftKey} className={`sim-variant-row ${v.enabled ? "" : "is-off"}`}>
+                  <label className="sim-variant-check">
+                    <input
+                      type="checkbox"
+                      checked={v.enabled}
+                      onChange={(e) => updateVariantDraft(v.draftKey, { enabled: e.target.checked })}
+                    />
+                    <span className="sim-variant-name">{MODEL_LABELS[v.pricing_model]}</span>
+                    {v.creem_product_id ? <span className="sim-creem-badge mono">Creem</span> : null}
+                  </label>
+
+                  <div className="sim-variant-inputs mono">
+                    <span className="sim-euro">€</span>
+                    <input
+                      type="number"
+                      step="0.10"
+                      min="0.10"
+                      className="sim-price-input mono"
+                      value={v.price_euros}
+                      onChange={(e) => updateVariantDraft(v.draftKey, { price_euros: e.target.value })}
+                      aria-label={`Price in euros for ${v.label}`}
+                    />
                   </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 4. Launch CTA */}
+          <button
+            type="button"
+            className="sim-primary-btn mono"
+            disabled={launching || !swarmOnline}
+            onClick={() => void handleLaunchSwarm()}
+          >
+            {launching ? "Launching swarm…" : `Run ${agentCount} buyer agents →`}
+          </button>
+
+          {!swarmOnline ? (
+            <p className="sim-hint mono">
+              Local swarm server not detected at <code>{swarmBase}</code>. Start it with{" "}
+              <code>pnpm --filter @arctic/swarm run server</code> or click Reconnect below.
+            </p>
+          ) : null}
+
+          {feedback ? (
+            <div className={`sim-feedback mono ${feedback.tone === "err" ? "is-err" : "is-ok"}`}>
+              {feedback.text}
+            </div>
+          ) : null}
+
+          {/* Collapsible Advanced Settings (keeps main UI calm!) */}
+          <details
+            className="sim-advanced"
+            open={advancedOpen}
+            onToggle={(e) => setAdvancedOpen((e.target as HTMLDetailsElement).open)}
+          >
+            <summary className="sim-advanced-summary mono">
+              <span>Advanced settings & Boat VM</span>
+              <span>{advancedOpen ? "▴" : "▾"}</span>
+            </summary>
+
+            <div className="sim-advanced-body">
+              <div className="sim-adv-row">
+                <label className="sim-label mono" htmlFor="swarm-url-input">
+                  SWARM SERVER URL
                 </label>
-                <div className="sim-price-edit mono">
-                  <span>€</span>
+                <div className="sim-inline-group">
                   <input
-                    type="number"
-                    step="0.10"
-                    min="1.00"
-                    value={(v.price_cents / 100).toFixed(2)}
-                    onChange={(e) => updateVariantPrice(idx, e.target.value)}
-                    aria-label={`Price in EUR for ${v.label}`}
-                    className="sim-price-input mono"
+                    id="swarm-url-input"
+                    type="url"
+                    className="sim-input mono"
+                    value={swarmBase}
+                    onChange={(e) => handleSaveSwarmBase(e.target.value)}
                   />
+                  <button
+                    type="button"
+                    className="sim-mini-btn mono"
+                    disabled={preflightLoading}
+                    onClick={() => void loadSwarmData()}
+                  >
+                    {preflightLoading ? "…" : "Reconnect"}
+                  </button>
                 </div>
               </div>
-            ))}
-          </div>
 
-          {/* Collapsible Advanced Overrides & Boat Snapshot */}
-          <details className="sim-details" open={sandboxInBoat}>
-            <summary className="mono">
-              ADVANCED OVERRIDES{sandboxInBoat ? " & BOAT VM SNAPSHOT" : " (PERSONA, BUDGET, PARAPHRASE)"}
-            </summary>
-            <div className="sim-details-body">
-              <div className="sim-field">
-                <label htmlFor="sim-target" className="mono">
-                  TARGET PRODUCT ORIGIN (NEUTRAL SEARCH SPLICE)
+              <div className="sim-adv-grid">
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">PARALLEL WORKERS</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={25}
+                    className="sim-input mono"
+                    value={maxConcurrency}
+                    onChange={(e) => setMaxConcurrency(Math.max(1, Number(e.target.value) || 1))}
+                  />
                 </label>
-                <input
-                  id="sim-target"
-                  type="url"
-                  value={targetOrigin}
-                  onChange={(e) => setTargetOrigin(e.target.value)}
-                  className="sim-input mono"
-                />
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">SEED</span>
+                  <input
+                    type="number"
+                    className="sim-input mono"
+                    value={seed}
+                    onChange={(e) => setSeed(Number(e.target.value) || 42)}
+                  />
+                </label>
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">MAX STEPS</span>
+                  <input
+                    type="number"
+                    min={4}
+                    max={40}
+                    className="sim-input mono"
+                    value={maxSteps}
+                    onChange={(e) => setMaxSteps(Math.max(4, Number(e.target.value) || 14))}
+                  />
+                </label>
               </div>
 
-              <div className="sim-row-2">
-                <div className="sim-field">
-                  <label htmlFor="sim-persona" className="mono">
-                    PERSONA OVERRIDE
-                  </label>
+              {availableModels.length > 0 ? (
+                <div className="sim-adv-row">
+                  <div className="sim-label mono">VERDA MODELS</div>
+                  <div className="sim-model-chips mono">
+                    {availableModels.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={selectedModels.includes(m) ? "sim-chip active" : "sim-chip"}
+                        onClick={() => toggleModel(m)}
+                      >
+                        {shortModelName(m)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="sim-adv-grid-2">
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">PERSONA</span>
                   <select
-                    id="sim-persona"
+                    className="sim-input mono"
                     value={personaId}
                     onChange={(e) => setPersonaId(e.target.value)}
-                    className="sim-input mono"
                   >
-                    <option value="">All personas (seeded spread)</option>
-                    {personaChoices.map((p) => (
+                    <option value="">All personas (random)</option>
+                    {personasList.map((p) => (
                       <option key={p.persona_id} value={p.persona_id}>
-                        {p.persona_id} (€{(p.budget_cents / 100).toFixed(0)})
+                        {p.persona_label} (€{(p.budget_cents / 100).toFixed(0)})
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div className="sim-field">
-                  <label htmlFor="sim-budget" className="mono">
-                    BUDGET € (OPT)
-                  </label>
+                </label>
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">BUDGET (€)</span>
                   <input
-                    id="sim-budget"
                     type="number"
-                    min="1"
                     placeholder="Auto"
-                    value={budgetEurInput}
-                    onChange={(e) => setBudgetEurInput(e.target.value)}
                     className="sim-input mono"
+                    value={budgetEuros}
+                    onChange={(e) => setBudgetEuros(e.target.value)}
                   />
-                </div>
+                </label>
               </div>
 
-              <div className="sim-row-2">
-                <div className="sim-field">
-                  <label htmlFor="sim-mission" className="mono">
-                    CUSTOM MISSION (OPTIONAL, ZERO TARGET HINTS)
-                  </label>
+              <div className="sim-adv-grid-2">
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">PROMPT VARIANT</span>
                   <input
-                    id="sim-mission"
-                    type="text"
-                    placeholder="Leave blank to rotate default missions"
-                    value={customMission}
-                    onChange={(e) => setCustomMission(e.target.value)}
-                    className="sim-input"
-                  />
-                </div>
-
-                <div className="sim-field">
-                  <label htmlFor="sim-paraphrase" className="mono">
-                    PARAPHRASE
-                  </label>
-                  <select
-                    id="sim-paraphrase"
-                    value={promptVariantInput}
-                    onChange={(e) => setPromptVariantInput(e.target.value)}
+                    type="number"
+                    placeholder="Random"
+                    min={0}
+                    max={Math.max(0, (preflight?.prompt_count ?? 10) - 1)}
                     className="sim-input mono"
-                  >
-                    <option value="">All 5 (0–4)</option>
-                    <option value="0">#0</option>
-                    <option value="1">#1</option>
-                    <option value="2">#2</option>
-                    <option value="3">#3</option>
-                    <option value="4">#4</option>
-                  </select>
-                </div>
+                    value={promptVariant}
+                    onChange={(e) => setPromptVariant(e.target.value)}
+                  />
+                </label>
+                <label className="sim-adv-cell">
+                  <span className="sim-label mono">TARGET ORIGIN</span>
+                  <input
+                    type="url"
+                    className="sim-input mono"
+                    value={targetOrigin}
+                    onChange={(e) => setTargetOrigin(e.target.value)}
+                  />
+                </label>
               </div>
+
+              <label className="sim-adv-cell">
+                <span className="sim-label mono">CUSTOM MISSION (OPTIONAL)</span>
+                <input
+                  type="text"
+                  placeholder="Leave blank for default buyer missions…"
+                  className="sim-input"
+                  value={customMission}
+                  onChange={(e) => setCustomMission(e.target.value)}
+                />
+              </label>
 
               {sandboxInBoat ? (
                 <div className="sim-boat-box">
-                  <div className="sim-subhead mono" style={{ marginTop: 0 }}>
-                    BOAT VM SANDBOX SETTINGS
-                  </div>
-                  <div className="sim-row-2">
-                    <div className="sim-field">
-                      <label htmlFor="sim-snapshot" className="mono">
-                        GOLDEN SNAPSHOT NAME
-                      </label>
+                  <div className="sim-label mono">BOAT VM SANDBOX</div>
+                  <div className="sim-adv-grid-2">
+                    <label className="sim-adv-cell">
+                      <span className="sim-subtle mono">VM Size</span>
+                      <select
+                        className="sim-input mono"
+                        value={vmType}
+                        onChange={(e) => setVmType(e.target.value as "small" | "default")}
+                      >
+                        <option value="small">small</option>
+                        <option value="default">default</option>
+                      </select>
+                    </label>
+                    <label className="sim-adv-cell">
+                      <span className="sim-subtle mono">Snapshot</span>
                       <input
-                        id="sim-snapshot"
                         type="text"
+                        placeholder="chromium-ready"
+                        className="sim-input mono"
                         value={boatSnapshot}
                         onChange={(e) => setBoatSnapshot(e.target.value)}
-                        className="sim-input mono"
                       />
-                    </div>
-                    <div className="sim-field">
-                      <label htmlFor="sim-vm" className="mono">
-                        VM SIZE
-                      </label>
-                      <select
-                        id="sim-vm"
-                        value={vmType}
-                        onChange={(e) =>
-                          setVmType(e.target.value as "small" | "default" | "large" | "xlarge")
-                        }
-                        className="sim-input mono"
-                      >
-                        <option value="small">small (2 vCPU)</option>
-                        <option value="default">default (4 vCPU)</option>
-                        <option value="large">large</option>
-                      </select>
-                    </div>
+                    </label>
                   </div>
-                  <div className="sim-inline-row" style={{ justifyContent: "space-between" }}>
-                    <label className="sim-inline-check mono">
+
+                  <div className="sim-boat-actions mono">
+                    <label className="sim-check-inline">
                       <input
                         type="checkbox"
                         checked={allowBaseImage}
                         onChange={(e) => setAllowBaseImage(e.target.checked)}
                       />
-                      Allow base image
+                      <span>Allow base image</span>
                     </label>
                     <button
                       type="button"
-                      className="ghost-btn mono"
-                      disabled={snapshotBusy || !swarmOnline}
+                      className="sim-mini-btn mono"
+                      disabled={!swarmOnline || snapshotStatus?.status === "running"}
                       onClick={() => void handleBuildSnapshot()}
                     >
-                      {snapshotBusy || snapshotStatus?.status === "running"
-                        ? "Building snapshot…"
-                        : "Build Golden Snapshot"}
+                      {snapshotStatus?.status === "running" ? "Building…" : "Build Snapshot"}
                     </button>
                   </div>
-                  {snapshotStatus && snapshotStatus.status !== "idle" ? (
-                    <div className="sim-notice mono">
-                      Snapshot: <strong>{snapshotStatus.status}</strong>
-                      {snapshotStatus.error ? ` — ${snapshotStatus.error}` : ""}
-                      {snapshotStatus.logs.length > 0 ? `\n${snapshotStatus.logs.slice(-4).join("\n")}` : ""}
-                    </div>
-                  ) : null}
                 </div>
               ) : null}
             </div>
           </details>
-
-          <button
-            type="button"
-            className="sim-launch-btn mono"
-            disabled={launchBusy || !swarmOnline}
-            onClick={() => void handleLaunchSwarm()}
-          >
-            {launchBusy
-              ? "Launching experiment…"
-              : !swarmOnline
-                ? "Start local swarm server to launch (`node swarm/src/server/server.ts`)"
-                : sandboxInBoat
-                  ? `Run ${agentCount}-agent Boat VM swarm →`
-                  : `Run ${agentCount}-agent Pure-HTTP swarm →`}
-          </button>
-
-          {launchError ? <div className="sim-notice sim-notice-err mono">{launchError}</div> : null}
-          {launchInfo ? <div className="sim-notice mono">{launchInfo}</div> : null}
         </section>
 
-        {/* RIGHT COLUMN: Live Decisions, Step Traces & Verified Creem Ledger */}
-        <section className="sim-panel">
-          <div className="sim-panel-head">
-            <div
-              className="sim-panel-title mono"
-              style={{ marginBottom: 0, paddingBottom: 0, border: "none" }}
-            >
-              02 · BUYER AGENT DECISIONS &amp; CREEM LEDGER
-            </div>
-            <div className="sim-inline-row">
+        {/* RIGHT: Calm Results & Decisions */}
+        <section className="sim-panel sim-results" aria-label="Experiment results">
+          <div className="sim-results-bar">
+            <div className="sim-exp-picker">
+              <label className="sim-label mono" htmlFor="exp-select">
+                EXPERIMENT
+              </label>
               <select
-                aria-label="Select experiment"
-                value={activeExperiment?.id ?? ""}
-                onChange={(e) => void handleSelectExperiment(e.target.value)}
-                className="sim-select-compact mono"
+                id="exp-select"
+                className="sim-select mono"
+                value={activeEntry?.exp.id ?? ""}
+                onChange={(e) => {
+                  setSelectedExpId(e.target.value);
+                  setExpandedRunId(null);
+                }}
               >
-                {availableExperiments.map((exp) => (
-                  <option key={exp.id} value={exp.id}>
-                    {exp.id} · {exp.name} ({exp.status})
+                {allExperiments.map((item) => (
+                  <option key={item.exp.id} value={item.exp.id}>
+                    {item.exp.name} [{item.source === "swarm" ? "SWARM" : d1DbLive ? "D1 LIVE" : "SEED"}]
                   </option>
                 ))}
               </select>
             </div>
+
+            <div className="sim-results-actions mono">
+              {isRunning ? (
+                <span className="sim-live-badge">
+                  <span className="dot-live" />
+                  LIVE · {selectedRuns.length} completed
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="sim-mini-btn mono"
+                onClick={() => {
+                  void loadD1Data();
+                  void loadSwarmData();
+                  void loadActiveRuns();
+                }}
+              >
+                Refresh
+              </button>
+            </div>
           </div>
 
-          <div className="sim-seg-2 mono" style={{ marginTop: "14px", marginBottom: "16px" }} role="tablist">
+          {isRunning ? (
+            <div
+              className="sim-progress-track"
+              role="progressbar"
+              aria-valuenow={progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Swarm progress"
+            >
+              <div className="sim-progress-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+          ) : null}
+
+          {/* Clean 3-Tab Switcher */}
+          <div className="sim-tabs mono" role="tablist">
             <button
               type="button"
               role="tab"
-              aria-selected={rightTab === "decisions"}
-              className={rightTab === "decisions" ? "mode-btn active" : "mode-btn"}
-              onClick={() => setRightTab("decisions")}
+              aria-selected={activeTab === "summary"}
+              className={activeTab === "summary" ? "sim-tab active" : "sim-tab"}
+              onClick={() => setActiveTab("summary")}
             >
-              Agent Decisions ({runs.length} {runsSource === "live" ? "live" : "fixture"})
+              Price Comparison
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={rightTab === "purchases"}
-              className={rightTab === "purchases" ? "mode-btn active" : "mode-btn"}
-              onClick={() => setRightTab("purchases")}
+              aria-selected={activeTab === "decisions"}
+              className={activeTab === "decisions" ? "sim-tab active" : "sim-tab"}
+              onClick={() => setActiveTab("decisions")}
             >
-              Creem Webhooks ({verifiedPurchases.length} verified / {purchases.length} total)
+              Agent Decisions ({selectedRuns.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "orders"}
+              className={activeTab === "orders" ? "sim-tab active" : "sim-tab"}
+              onClick={() => setActiveTab("orders")}
+            >
+              Creem Orders ({verifiedOrders.length})
             </button>
           </div>
 
-          {rightTab === "decisions" ? (
-            <>
+          {/* TAB 1: Price Comparison Table */}
+          {activeTab === "summary" ? (
+            <div className="sim-tab-body">
+              <div className="sim-table-wrap">
+                <table className="sim-table">
+                  <thead className="mono">
+                    <tr>
+                      <th>Creem Test Plan</th>
+                      <th>Sample</th>
+                      <th>Conversion (95% CI)</th>
+                      <th>Creem Paid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analytics.variants.map((vm) => {
+                      const pct = Math.round(vm.conversionPct);
+                      const ciMargin = Math.round(vm.ciHalfPct);
+                      return (
+                        <tr key={vm.variant.id} className={vm.isWinner ? "is-winner" : ""}>
+                          <td>
+                            <div className="sim-plan-title">
+                              <strong>{formatEuroCents(vm.variant.price_cents, vm.variant.currency)}</strong>
+                              <span>{MODEL_LABELS[vm.variant.pricing_model]}</span>
+                              {vm.isWinner ? <span className="sim-best-tag mono">BEST</span> : null}
+                            </div>
+                            <div className="sim-plan-sub mono">
+                              {vm.variant.units_included
+                                ? `${vm.variant.units_included} img · €${(vm.variant.price_cents / 100 / vm.variant.units_included).toFixed(3)}/img`
+                                : vm.variant.label}
+                              {vm.variant.creem_product_id ? " · Creem linked" : ""}
+                            </div>
+                          </td>
+
+                          <td className="mono">
+                            {vm.validRuns > 0 ? `${vm.boughtTarget}/${vm.validRuns}` : "—"}
+                          </td>
+
+                          <td>
+                            {vm.validRuns > 0 ? (
+                              <div className="sim-conv-cell">
+                                <div className="sim-conv-nums mono">
+                                  <strong>{pct}%</strong>
+                                  <span>± {ciMargin}%</span>
+                                </div>
+                                <div className="sim-bar-track">
+                                  <div className="sim-bar-fill" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="sim-subtle mono">Waiting for runs</span>
+                            )}
+                          </td>
+
+                          <td className="mono">
+                            {vm.verifiedCreemCount > 0 ? (
+                              <span className="sim-verified-pill">{vm.verifiedCreemCount} verified</span>
+                            ) : (
+                              <span className="sim-subtle">0</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="sim-integrity-bar mono">
+                <span>
+                  Blind-test integrity:{" "}
+                  <strong>
+                    {analytics.mentionsTestCount}/{analytics.totalRuns}
+                  </strong>{" "}
+                  hints leaked
+                </span>
+                <span>·</span>
+                <span>
+                  Avg model cost: <strong>{formatEuroCents(analytics.avgCostCents)}</strong>/agent
+                </span>
+                {activeEntry?.source === "d1" ? (
+                  <>
+                    <span>·</span>
+                    <span>
+                      {d1DbLive
+                        ? "Showing live LumenFrame D1 variants — run agents on the left to test them."
+                        : "Showing Creem seed variants."}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {/* TAB 2: Agent Decisions */}
+          {activeTab === "decisions" ? (
+            <div className="sim-tab-body">
               <div className="sim-filter-row mono">
                 {(
                   [
-                    ["all", `All (${runs.length})`],
-                    ["bought_target", `Target (${analytics.boughtTarget})`],
-                    ["bought_competitor", `Rivals (${analytics.boughtCompetitor})`],
-                    ["other", `DIY / Err (${analytics.builtMyself + analytics.errors})`],
-                  ] as Array<[OutcomeFilter, string]>
-                ).map(([key, label]) => (
+                    ["all", "All"],
+                    ["bought_target", "Bought"],
+                    ["bought_competitor", "Rival"],
+                    ["gave_up", "No buy"],
+                  ] as const
+                ).map(([key, lbl]) => (
                   <button
                     key={key}
                     type="button"
-                    className={outcomeFilter === key ? "sim-filter-btn active" : "sim-filter-btn"}
-                    onClick={() => setOutcomeFilter(key)}
+                    className={decisionFilter === key ? "sim-chip active" : "sim-chip"}
+                    onClick={() => setDecisionFilter(key)}
                   >
-                    {label}
+                    {lbl}
                   </button>
                 ))}
               </div>
 
-              <div className="sim-table">
-                {filteredRuns.length === 0 ? (
-                  <div className="sim-empty mono">
-                    {isRunningExperiment
-                      ? "Agents are running… completed decisions will stream in automatically."
-                      : "No agent runs match this filter yet."}
-                  </div>
-                ) : (
-                  filteredRuns.map((run) => {
-                    const isExpanded = Boolean(expandedRunIds[run.id]);
-                    const traceData = tracesByRunId[run.id];
-                    const outcomeClass =
-                      run.outcome === "bought_target" ? "is-high" : run.outcome === "error" ? "is-low" : "";
-
+              {runsLoading && selectedRuns.length === 0 ? (
+                <div className="sim-empty mono">Loading buyer agent runs…</div>
+              ) : filteredRuns.length === 0 ? (
+                <div className="sim-empty">
+                  No agent decisions recorded for this experiment yet. Launch a run on the left to see live
+                  buyer reasoning and step traces.
+                </div>
+              ) : (
+                <div className="sim-decision-list">
+                  {filteredRuns.map((run) => {
+                    const badge = outcomeBadge(run.outcome);
+                    const variant = activeEntry?.exp.variants.find((v) => v.id === run.variant_id);
+                    const isOpen = expandedRunId === run.id;
+                    const trace = traceMap[run.id];
                     return (
-                      <div key={run.id} className="sim-trace">
-                        <div className="st-top mono">
+                      <article key={run.id} className="sim-decision-card">
+                        <div className="sim-decision-top mono">
+                          <span className={`sim-outcome ${badge.cls}`}>{badge.label}</span>
                           <span>
-                            <strong>{run.id}</strong> · {run.variant_id} · {run.agent.model} · paraphrase #
-                            {run.agent.prompt_variant}
+                            {variant
+                              ? `${formatEuroCents(variant.price_cents, variant.currency)} ${MODEL_LABELS[variant.pricing_model]}`
+                              : run.variant_id}
                           </span>
-                          <span className={outcomeClass}>{run.outcome ?? "running"}</span>
-                        </div>
-
-                        <div className="st-mission">
-                          {run.mission}{" "}
-                          <span className="st-persona mono">
-                            ({run.agent.persona_label} · cap {formatEur(run.agent.budget_cents)})
-                          </span>
-                        </div>
-
-                        <div className="st-reason">“{run.reason}”</div>
-
-                        {run.vendors_seen.length > 0 ? (
-                          <div className="st-vendors mono">
-                            {run.vendors_seen.slice(0, 6).map((v) => (
-                              <span key={v} className="st-vendor-chip">
-                                {v}
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
-
-                        <div className="st-foot mono">
-                          <span>
-                            Chosen: <strong>{run.chosen_vendor ?? "none"}</strong>
-                          </span>
-                          <span>
-                            Mentions test:{" "}
-                            <strong className={run.mentions_test ? "is-low" : "is-high"}>
-                              {run.mentions_test ? "YES" : "NO"}
-                            </strong>
-                          </span>
-                          <span>
-                            {run.tokens_in + run.tokens_out > 0
-                              ? `${(run.tokens_in + run.tokens_out).toLocaleString()} tok · `
-                              : ""}
-                            {formatEur(run.cost_cents)}
-                          </span>
+                          <span className="sim-subtle">{shortModelName(run.agent.model)}</span>
+                          <span className="sim-subtle">{formatEuroCents(Math.round(run.cost_cents))}</span>
                           <button
                             type="button"
-                            className="sim-mini-link mono"
+                            className="sim-trace-btn mono"
                             onClick={() => void handleToggleTrace(run)}
                           >
-                            {isExpanded ? "Hide trace ▲" : "Inspect trace ▼"}
+                            {isOpen ? "Hide steps ▴" : "Steps ▾"}
                           </button>
                         </div>
 
-                        {isExpanded ? (
-                          <div className="sim-trace-drawer">
-                            {traceData === "loading" ? (
-                              <div className="mono sim-trace-msg">Loading step trace…</div>
-                            ) : typeof traceData === "string" ? (
-                              <div className="mono sim-trace-msg">{traceData}</div>
-                            ) : traceData ? (
-                              traceData.steps.map((step) => (
-                                <div key={step.step} className={`sim-trace-step kind-${step.kind} mono`}>
-                                  <div className="sim-step-head">
-                                    <span>
-                                      #{step.step} · {step.kind}
-                                      {step.tool_name ? ` · ${step.tool_name}` : ""}
-                                    </span>
-                                  </div>
-                                  <div className="sim-step-body">{step.content}</div>
+                        <blockquote className="sim-decision-quote">
+                          “{run.reason || "No reasoning note recorded."}”
+                        </blockquote>
+
+                        {isOpen ? (
+                          <div className="sim-trace-box mono">
+                            {trace === "loading" ? (
+                              <div>Loading execution trace…</div>
+                            ) : trace === "missing" || !trace ? (
+                              <div>No step trace saved for this run.</div>
+                            ) : (
+                              trace.steps.map((s) => (
+                                <div key={`${s.step}_${s.kind}`} className="sim-trace-step">
+                                  <span className="sim-trace-kind">
+                                    #{s.step} {s.tool_name || s.kind}
+                                  </span>
+                                  <span className="sim-trace-text">
+                                    {s.content.slice(0, 260)}
+                                    {s.content.length > 260 ? "…" : ""}
+                                  </span>
                                 </div>
                               ))
-                            ) : null}
+                            )}
                           </div>
                         ) : null}
-                      </div>
+                      </article>
                     );
-                  })
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="sim-filter-row mono" style={{ justifyContent: "space-between" }}>
-                <label className="sim-inline-check mono">
-                  <input
-                    type="checkbox"
-                    checked={verifiedOnlyPurchases}
-                    onChange={(e) => setVerifiedOnlyPurchases(e.target.checked)}
-                  />
-                  Show webhook-verified Creem orders only
-                </label>
-                <span className="sim-inline-meta">
-                  Source: {purchasesDbLive ? "Cloudflare D1 arctic26" : "Fixture"}
-                </span>
-              </div>
+                  })}
+                </div>
+              )}
+            </div>
+          ) : null}
 
-              <div className="sim-table">
-                {displayedPurchases.length === 0 ? (
-                  <div className="sim-empty mono">No Creem purchases recorded yet.</div>
-                ) : (
-                  displayedPurchases.map((pur) => (
-                    <div key={pur.id} className="sim-purchase mono">
-                      <div>
-                        <strong>{pur.id}</strong> · {pur.variant_id}
-                        {pur.run_id ? ` · ${pur.run_id}` : ""}
-                        <div className="sim-td-sub">
-                          Checkout: {pur.creem_checkout_id}
-                          {pur.creem_order_id ? ` · Order: ${pur.creem_order_id}` : ""}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: "right" }}>
-                        <div>
-                          <strong>{formatEur(pur.amount_cents, pur.currency)}</strong> · {pur.units_used} used
-                        </div>
-                        <span className={pur.verified ? "is-high" : "sim-unverified"}>
-                          {pur.verified ? "WEBHOOK VERIFIED" : "UNVERIFIED / FALLBACK"}
-                        </span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </>
-          )}
+          {/* TAB 3: Verified Creem Orders */}
+          {activeTab === "orders" ? (
+            <div className="sim-tab-body">
+              {verifiedOrders.length === 0 ? (
+                <div className="sim-empty">
+                  No webhook-verified Creem orders yet. Completed agent checkouts appear here as soon as Creem
+                  delivers the signed webhook.
+                </div>
+              ) : (
+                <div className="sim-table-wrap">
+                  <table className="sim-table">
+                    <thead className="mono">
+                      <tr>
+                        <th>Creem Checkout</th>
+                        <th>Variant</th>
+                        <th>Amount</th>
+                        <th>Status</th>
+                        <th>Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="mono">
+                      {verifiedOrders.map((p) => (
+                        <tr key={p.id}>
+                          <td>{p.creem_checkout_id.slice(0, 18)}…</td>
+                          <td>{p.variant_id}</td>
+                          <td>
+                            <strong>{formatEuroCents(p.amount_cents, p.currency)}</strong>
+                          </td>
+                          <td>
+                            <span className="sim-verified-pill">VERIFIED</span>
+                          </td>
+                          <td className="sim-subtle">
+                            {new Date(p.created_at).toLocaleString(undefined, {
+                              month: "short",
+                              day: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
         </section>
       </div>
     </main>

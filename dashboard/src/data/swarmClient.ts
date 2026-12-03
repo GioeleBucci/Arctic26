@@ -101,6 +101,7 @@ export interface LaunchSwarmRequest {
   name: string;
   sandbox_in_boat: boolean;
   agent_count: number;
+  max_concurrency?: number;
   seed: number;
   max_steps: number;
   models: string[];
@@ -113,6 +114,126 @@ export interface LaunchSwarmRequest {
   vm_type?: "small" | "default" | "large" | "xlarge";
   boat_snapshot?: string;
   allow_base_image?: boolean;
+}
+
+export interface CreemCurvePoint {
+  id: string;
+  shortLabel: string;
+  label: string;
+  pricingModel: PricingModel;
+  priceCents: number;
+  currency: string;
+  pricePerImg: number;
+  packImages: number;
+  creemProductId: string | null;
+}
+
+export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
+  {
+    id: "var_sub1200",
+    shortLabel: "€0.020 · Monthly",
+    label: "Pro Monthly · €12.00 (600 img)",
+    pricingModel: "subscription",
+    priceCents: 1200,
+    currency: "EUR",
+    pricePerImg: 0.02,
+    packImages: 420,
+    creemProductId: "prod_4evqiHnDVQMnn5l5ymilTA",
+  },
+  {
+    id: "var_usage250",
+    shortLabel: "€0.025 · Usage",
+    label: "Pay-As-You-Go · €2.50 (100 img)",
+    pricingModel: "usage",
+    priceCents: 250,
+    currency: "EUR",
+    pricePerImg: 0.025,
+    packImages: 100,
+    creemProductId: "prod_5yNzCho8dXnZLFpTvOsCFl",
+  },
+  {
+    id: "var_credits390",
+    shortLabel: "€0.026 · Credits",
+    label: "Credit Pack · €3.90 (150 img)",
+    pricingModel: "credits",
+    priceCents: 390,
+    currency: "EUR",
+    pricePerImg: 0.026,
+    packImages: 150,
+    creemProductId: "prod_1yvWOoXyZHTyzsAomTuRoj",
+  },
+  {
+    id: "var_once190",
+    shortLabel: "€0.032 · Starter",
+    label: "Starter Pack · €1.90 (60 img)",
+    pricingModel: "one_time",
+    priceCents: 190,
+    currency: "EUR",
+    pricePerImg: 0.032,
+    packImages: 60,
+    creemProductId: "prod_5m7R9qyIkGN2rbSQHSz4Zy",
+  },
+  {
+    id: "var_credits500",
+    shortLabel: "€0.050 · Credits",
+    label: "Credit Pack · €5.00 (100 img)",
+    pricingModel: "credits",
+    priceCents: 500,
+    currency: "EUR",
+    pricePerImg: 0.05,
+    packImages: 100,
+    creemProductId: null,
+  },
+  {
+    id: "var_once300",
+    shortLabel: "€0.060 · One-time",
+    label: "One-Time · €3.00 (50 img)",
+    pricingModel: "one_time",
+    priceCents: 300,
+    currency: "EUR",
+    pricePerImg: 0.06,
+    packImages: 50,
+    creemProductId: null,
+  },
+];
+
+/** Builds sorted Creem test-price curve points from live D1 mock_experiments. */
+export function buildCreemPriceCurve(experiments: Experiment[]): CreemCurvePoint[] {
+  const byPrice = new Map<string, CreemCurvePoint>();
+  for (const exp of experiments) {
+    for (const v of exp.variants) {
+      const units = v.units_included && v.units_included > 0 ? v.units_included : 100;
+      const pricePerImg = Math.round((v.price_cents / 100 / units) * 1000) / 1000;
+      const clampedPack = Math.max(40, Math.min(430, units));
+      const modeShort =
+        v.pricing_model === "subscription"
+          ? "Monthly"
+          : v.pricing_model === "one_time"
+            ? "Starter"
+            : v.pricing_model === "usage"
+              ? "Usage"
+              : "Credits";
+      const priceKey = pricePerImg.toFixed(3);
+      const existing = byPrice.get(priceKey);
+      if (!existing || (v.creem_product_id && !existing.creemProductId)) {
+        byPrice.set(priceKey, {
+          id: v.id,
+          shortLabel: `€${pricePerImg.toFixed(3)} · ${modeShort}`,
+          label: `${modeShort} · €${(v.price_cents / 100).toFixed(2)} (${units} img)`,
+          pricingModel: v.pricing_model,
+          priceCents: v.price_cents,
+          currency: v.currency,
+          pricePerImg,
+          packImages: clampedPack,
+          creemProductId: v.creem_product_id,
+        });
+      }
+    }
+  }
+  const points = [...byPrice.values()].sort(
+    (a, b) => a.pricePerImg - b.pricePerImg || b.packImages - a.packImages,
+  );
+  return points.length >= 2 ? points : DEFAULT_CREEM_CURVE_POINTS;
 }
 
 export interface MockExperimentsResponse {

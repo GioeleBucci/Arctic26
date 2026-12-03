@@ -27,6 +27,12 @@ import {
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
 } from "./data/marketSnapshot.ts";
+import {
+  buildCreemPriceCurve,
+  type CreemCurvePoint,
+  DEFAULT_CREEM_CURVE_POINTS,
+  fetchLiveMockExperiments,
+} from "./data/swarmClient.ts";
 
 type Route = "map" | "simulation";
 type DataMode = "market" | "mock";
@@ -35,17 +41,23 @@ function readRoute(): Route {
   return window.location.pathname.startsWith("/simulation") ? "simulation" : "map";
 }
 
-const DEFAULT_LIVE_OFFER: OfferPosition = {
-  pricePerImg: 0.026, // LumenFrame real var_credits390: 150 images for €3.90
+const FALLBACK_CURVE_POINT: CreemCurvePoint = {
+  id: "var_credits390",
+  shortLabel: "€0.026 · Credits",
+  label: "Credit Pack · €3.90 (150 img)",
+  pricingModel: "credits",
+  priceCents: 390,
+  currency: "EUR",
+  pricePerImg: 0.026,
   packImages: 150,
-  billingMode: "credits",
+  creemProductId: "prod_1yvWOoXyZHTyzsAomTuRoj",
 };
 
-const DEFAULT_MOCK_OFFER: OfferPosition = {
-  pricePerImg: 0.05,
-  packImages: 100,
-  billingMode: "credits",
-};
+function defaultCurveIndex(points: CreemCurvePoint[]): number {
+  const winningIdx = points.findIndex((p) => p.id === "var_credits390");
+  if (winningIdx >= 0) return winningIdx;
+  return Math.min(2, Math.max(0, points.length - 1));
+}
 
 export function App() {
   const [route, setRoute] = useState<Route>(readRoute);
@@ -57,11 +69,15 @@ export function App() {
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
 
+  // Live Creem test-price curve (starts from real LumenFrame test prices, hydrates from D1)
+  const [curvePoints, setCurvePoints] = useState<CreemCurvePoint[]>(DEFAULT_CREEM_CURVE_POINTS);
+  const [creemDbLive, setCreemDbLive] = useState<boolean>(false);
+  const [curvePos, setCurvePos] = useState<number>(() => defaultCurveIndex(DEFAULT_CREEM_CURVE_POINTS));
+  const [billingOverride, setBillingOverride] = useState<PricingModel | null>(null);
+
   const [timeOpen, setTimeOpen] = useState<boolean>(false);
   const [day, setDay] = useState<number>(LIVE_TOTAL_DAYS);
   const [playingTime, setPlayingTime] = useState<boolean>(false);
-
-  const [offer, setOffer] = useState<OfferPosition>(DEFAULT_LIVE_OFFER);
 
   useEffect(() => {
     const onPop = () => setRoute(readRoute());
@@ -88,6 +104,24 @@ export function App() {
   useEffect(() => {
     void refreshMarket();
   }, [refreshMarket]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchLiveMockExperiments()
+      .then((res) => {
+        if (!active) return;
+        const built = buildCreemPriceCurve(res.experiments);
+        setCurvePoints(built);
+        setCreemDbLive(res.db_live);
+        setCurvePos(defaultCurveIndex(built));
+      })
+      .catch(() => {
+        // Keep zero-lag Creem test seed
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isMarket = dataMode === "market";
   const totalDays = isMarket ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
@@ -122,12 +156,13 @@ export function App() {
     if (next === dataMode) return;
     setDataMode(next);
     setPlayingTime(false);
+    setBillingOverride(null);
     if (next === "market") {
       setDay(LIVE_TOTAL_DAYS);
-      setOffer(DEFAULT_LIVE_OFFER);
+      setCurvePos(defaultCurveIndex(curvePoints));
     } else {
       setDay(TOTAL_DAYS);
-      setOffer(DEFAULT_MOCK_OFFER);
+      setCurvePos(Math.min(curvePoints.length - 1, Math.max(0, curvePoints.length - 2)));
     }
   }
 
@@ -139,7 +174,6 @@ export function App() {
       await triggerControlledPriceCut(shouldReset);
       setDay(LIVE_TOTAL_DAYS);
       await refreshMarket();
-      // Poll once more after 2.5s to pick up Keenable monitor webhook if it lands live
       window.setTimeout(() => {
         void refreshMarket();
       }, 2500);
@@ -148,10 +182,49 @@ export function App() {
     }
   }
 
+  const maxCurveIdx = Math.max(1, curvePoints.length - 1);
+  const clampedCurvePos = Math.max(0, Math.min(maxCurveIdx, curvePos));
+  const nearestIdx = Math.round(clampedCurvePos);
+  const nearestPoint = curvePoints[nearestIdx] ?? FALLBACK_CURVE_POINT;
+
+  const offer: OfferPosition = useMemo(() => {
+    const loIdx = Math.floor(clampedCurvePos);
+    const hiIdx = Math.min(curvePoints.length - 1, loIdx + 1);
+    const frac = clampedCurvePos - loIdx;
+    const p0 = curvePoints[loIdx] ?? FALLBACK_CURVE_POINT;
+    const p1 = curvePoints[hiIdx] ?? p0;
+    const rawPrice = p0.pricePerImg + (p1.pricePerImg - p0.pricePerImg) * frac;
+    const rawPack = p0.packImages + (p1.packImages - p0.packImages) * frac;
+    return {
+      pricePerImg: Math.round(rawPrice * 1000) / 1000,
+      packImages: Math.round(rawPack / 5) * 5,
+      billingMode: billingOverride ?? nearestPoint.pricingModel,
+    };
+  }, [clampedCurvePos, curvePoints, billingOverride, nearestPoint.pricingModel]);
+
   const clampedDay = Math.min(day, totalDays);
   const stats = useMemo(
     () => computeMarketCut(offer, clampedDay, competitors, scale),
     [offer, clampedDay, competitors, scale],
+  );
+
+  // Compute demand curve (% of agents buying LumenFrame) across every Creem test point
+  const curveCuts = useMemo(
+    () =>
+      curvePoints.map((pt) => {
+        const res = computeMarketCut(
+          {
+            pricePerImg: pt.pricePerImg,
+            packImages: pt.packImages,
+            billingMode: billingOverride ?? pt.pricingModel,
+          },
+          clampedDay,
+          competitors,
+          scale,
+        );
+        return res.youPct;
+      }),
+    [curvePoints, billingOverride, clampedDay, competitors, scale],
   );
 
   const activeCompetitors = useMemo(
@@ -178,12 +251,18 @@ export function App() {
   );
 
   function handleSelectBillingMode(mode: PricingModel) {
-    const preset = BILLING_MODES.find((b) => b.id === mode);
-    setOffer({
-      pricePerImg: offer.pricePerImg,
-      packImages: preset?.defaultPackImages ?? offer.packImages,
-      billingMode: mode,
-    });
+    const matchIdx = curvePoints.findIndex((p) => p.pricingModel === mode);
+    if (matchIdx >= 0) {
+      setCurvePos(matchIdx);
+      setBillingOverride(null);
+    } else {
+      setBillingOverride(mode);
+    }
+  }
+
+  function handleSelectCurveIndex(idx: number) {
+    setCurvePos(idx);
+    setBillingOverride(null);
   }
 
   function togglePlayTime() {
@@ -192,6 +271,19 @@ export function App() {
   }
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
+
+  // Build SVG coordinates for the inline Creem Demand Curve sparkline
+  const sparkCoords = curvePoints.map((pt, idx) => {
+    const x = 16 + (idx / maxCurveIdx) * 968;
+    const pct = curveCuts[idx] ?? 0;
+    const y = 56 - (pct / 100) * 46;
+    return { pt, idx, x, y, pct };
+  });
+  const sparkLinePoints = sparkCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const sparkAreaPoints = sparkCoords.length >= 2 ? `16,58 ${sparkLinePoints} 984,58` : "16,58 984,58";
+  const activeSparkX = 16 + (clampedCurvePos / maxCurveIdx) * 968;
+  const activeSparkY = 56 - (stats.youPct / 100) * 46;
+  const isSnapped = Math.abs(clampedCurvePos - nearestIdx) < 0.08;
 
   return (
     <div className="app-shell">
@@ -218,7 +310,7 @@ export function App() {
               className={route === "simulation" ? "nav-tab active" : "nav-tab"}
               onClick={() => navigate("simulation")}
             >
-              /simulation
+              Swarm Runner
             </button>
           </nav>
         </div>
@@ -342,34 +434,151 @@ export function App() {
                 competitors={competitors}
                 scale={scale}
                 showHistoryTrails={timeOpen}
+                curvePoints={curvePoints}
+                activePointId={isSnapped ? nearestPoint.id : null}
+                onSelectCurveIndex={handleSelectCurveIndex}
                 canReset={true}
-                onMoveOffer={(pos) =>
-                  setOffer({
-                    pricePerImg: pos.pricePerImg,
-                    packImages: pos.packImages,
-                    billingMode: offer.billingMode,
-                  })
-                }
                 onResetAll={() => {
                   setDay(totalDays);
-                  setOffer(isMarket ? DEFAULT_LIVE_OFFER : DEFAULT_MOCK_OFFER);
+                  setBillingOverride(null);
+                  setCurvePos(defaultCurveIndex(curvePoints));
                 }}
               />
+            </div>
 
-              {/* Pull-up Arrow Handle anchored at bottom center */}
-              <button
-                type="button"
-                className={`time-pull-tab mono ${timeOpen ? "open" : ""}`}
-                onClick={() => {
-                  setPlayingTime(false);
-                  setTimeOpen((prev) => !prev);
-                }}
-                aria-expanded={timeOpen}
-                aria-label={timeOpen ? "Hide historical timeline" : "Pull up historical timeline"}
-              >
-                <span className="pull-arrow">{timeOpen ? "▼" : "▲"}</span>
-                <span>{timeOpen ? "Hide timeline" : `Timeline · ${dateLabel}`}</span>
-              </button>
+            {/* Creem Test-Price Curve & Slider Dock */}
+            <div className="curve-dock">
+              <div className="curve-dock-head">
+                <div className="curve-dock-title mono">
+                  <span className={creemDbLive ? "dot-live" : "dot-amber"} />
+                  <strong>CREEM TEST CURVE</strong>
+                  <span className="curve-sep">·</span>
+                  <span className="curve-active-label">
+                    {isSnapped
+                      ? nearestPoint.label
+                      : `Interpolated · €${offer.pricePerImg.toFixed(3)}/img (${offer.packImages} img)`}
+                  </span>
+                  {isSnapped && nearestPoint.creemProductId ? (
+                    <span className="curve-creem-tag">{nearestPoint.creemProductId.slice(0, 14)}…</span>
+                  ) : null}
+                </div>
+
+                <div className="curve-dock-actions mono">
+                  <span className="curve-cut-pill">{stats.youPct}% agents buy</span>
+                  <button
+                    type="button"
+                    className={`curve-time-btn ${timeOpen ? "open" : ""}`}
+                    onClick={() => {
+                      setPlayingTime(false);
+                      setTimeOpen((prev) => !prev);
+                    }}
+                    aria-expanded={timeOpen}
+                  >
+                    <span>{timeOpen ? "▼" : "▲"}</span>
+                    <span>{timeOpen ? "Hide timeline" : `Timeline · ${dateLabel}`}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="curve-spark-wrap">
+                <svg
+                  className="curve-spark-svg"
+                  viewBox="0 0 1000 62"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <line
+                    x1="16"
+                    y1="33"
+                    x2="984"
+                    y2="33"
+                    stroke="#0A1322"
+                    strokeOpacity="0.1"
+                    strokeDasharray="3 4"
+                  />
+                  <polygon points={sparkAreaPoints} fill="#1D4ED8" fillOpacity="0.08" />
+                  <polyline
+                    points={sparkLinePoints}
+                    fill="none"
+                    stroke="#1D4ED8"
+                    strokeWidth="2.2"
+                    strokeLinejoin="miter"
+                  />
+                  <line
+                    x1={activeSparkX}
+                    y1="4"
+                    x2={activeSparkX}
+                    y2="58"
+                    stroke="#1D4ED8"
+                    strokeOpacity="0.45"
+                    strokeWidth="1.2"
+                    strokeDasharray="3 3"
+                  />
+                  {sparkCoords.map((pt) => (
+                    <rect
+                      key={pt.pt.id}
+                      x={pt.x - 3.5}
+                      y={pt.y - 3.5}
+                      width="7"
+                      height="7"
+                      fill={pt.pt.creemProductId ? "#1D4ED8" : "#FFFFFF"}
+                      stroke="#1D4ED8"
+                      strokeWidth="1.6"
+                    />
+                  ))}
+                  <circle
+                    cx={activeSparkX}
+                    cy={activeSparkY}
+                    r="5.5"
+                    fill="#1D4ED8"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                  />
+                </svg>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={maxCurveIdx}
+                  step={0.02}
+                  value={clampedCurvePos}
+                  onChange={(e) => {
+                    setBillingOverride(null);
+                    setCurvePos(Number(e.target.value));
+                  }}
+                  className="curve-range"
+                  aria-label="Slide across Creem test prices to see how buyer agents move"
+                />
+
+                <div className="curve-ticks mono">
+                  {curvePoints.map((pt, idx) => {
+                    const isActive = isSnapped && idx === nearestIdx;
+                    const cutPct = curveCuts[idx] ?? 0;
+                    return (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        className={`curve-tick ${isActive ? "active" : ""}`}
+                        onClick={() => handleSelectCurveIndex(idx)}
+                        title={pt.label}
+                      >
+                        <span className="curve-tick-price">€{pt.pricePerImg.toFixed(3)}</span>
+                        <span className="curve-tick-meta">
+                          {pt.pricingModel === "subscription"
+                            ? "Sub"
+                            : pt.pricingModel === "one_time"
+                              ? "1×"
+                              : pt.pricingModel === "usage"
+                                ? "Use"
+                                : "Cred"}
+                          {" · "}
+                          {cutPct}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {/* Slide-up Historical Time Slider Drawer */}
