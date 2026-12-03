@@ -18,13 +18,11 @@ interface DynamicDitherMapProps {
   competitors: CompetitorSpec[];
   scale: MapScaleConfig;
   showHistoryTrails: boolean;
-  /** Breadcrumbs of prices LumenFrame has actually tried so far */
   triedHistory: TriedPricePoint[];
-  /** Current small directional optimization vector arrow LumenFrame is moving along */
   stepVector: { from: OfferPosition; to: OfferPosition } | null;
-  /** True while the optimizer is actively searching */
   isOptimizing: boolean;
-  /** Real Swarm Runner AgentRun rows when connected */
+  /** When true, the Atkinson dither shifts to confirmed Nordic pine green! */
+  isConfirmed: boolean;
   liveRuns?: AgentRun[];
   empiricalBias?: number;
   onMoveOffer?: (next: { pricePerImg: number; packImages: number }) => void;
@@ -93,9 +91,10 @@ function FallbackMark({ id }: { id: string }) {
 }
 
 /**
- * Full-size monochrome Atkinson 1-bit dithered herding topography map.
- * - LumenFrame moves every ~2.4s along a live directional vector arrow, leaving tried-price breadcrumbs.
- * - All 100 herding agents lag behind with true 2D curved velocity trails.
+ * Full-bleed Atkinson 1-bit dithered live herding topography map.
+ * - Renders true circular DOM breadcrumb dots (zero horizontal squashing!).
+ * - Shifts dither ink cleanly from obsidian black -> confirmed pine green when converged.
+ * - Draws true 2D curved velocity trails behind all 100 herding agents.
  */
 export function DynamicDitherMap({
   day,
@@ -106,6 +105,7 @@ export function DynamicDitherMap({
   triedHistory,
   stepVector,
   isOptimizing,
+  isConfirmed,
   liveRuns = [],
   empiricalBias = 0,
   onMoveOffer,
@@ -134,8 +134,26 @@ export function DynamicDitherMap({
     setView(defaultViewForScale(scale));
   }, [scale, defaultViewForScale]);
 
-  const stateRef = useRef({ day, offer, competitors, scale, view, liveRuns, empiricalBias });
-  stateRef.current = { day, offer, competitors, scale, view, liveRuns, empiricalBias };
+  const stateRef = useRef({
+    day,
+    offer,
+    competitors,
+    scale,
+    view,
+    liveRuns,
+    empiricalBias,
+    isConfirmed,
+  });
+  stateRef.current = {
+    day,
+    offer,
+    competitors,
+    scale,
+    view,
+    liveRuns,
+    empiricalBias,
+    isConfirmed,
+  };
 
   const particlesRef = useRef<LiveParticle[] | null>(null);
   if (particlesRef.current === null) {
@@ -191,7 +209,7 @@ export function DynamicDitherMap({
     [minPrice, maxPrice, minPack, maxPack, scale.minPrice, scale.maxPrice],
   );
 
-  const renderMonochromeContours = useCallback((coarse: Float32Array) => {
+  const renderMonochromeContours = useCallback((coarse: Float32Array, confirmed: boolean) => {
     const canvas = heatmapCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -241,9 +259,11 @@ export function DynamicDitherMap({
 
     const img = ctx.createImageData(DITHER_W, DITHER_H);
     const data = img.data;
-    const inkR = 11;
-    const inkG = 18;
-    const inkB = 32;
+
+    // Searching: obsidian black (#0B1220). Confirmed: Nordic pine emerald (#0B6E5B)!
+    const inkR = confirmed ? 11 : 11;
+    const inkG = confirmed ? 110 : 18;
+    const inkB = confirmed ? 91 : 32;
 
     for (let y = 0; y < DITHER_H; y++) {
       for (let x = 0; x < DITHER_W; x++) {
@@ -279,7 +299,7 @@ export function DynamicDitherMap({
     ctx.putImageData(img, 0, 0);
   }, []);
 
-  // Constantly active 60fps herding swarm loop with true 2D curved velocity trails
+  // Constantly active 60fps herding swarm loop
   useEffect(() => {
     let rafId = 0;
     const coarse = new Float32Array(COARSE_W * COARSE_H);
@@ -295,6 +315,7 @@ export function DynamicDitherMap({
         view: curView,
         liveRuns: curRuns,
         empiricalBias: curBias,
+        isConfirmed: curConfirmed,
       } = stateRef.current;
       const particles = particlesRef.current;
       if (!particles) return;
@@ -394,7 +415,7 @@ export function DynamicDitherMap({
         coarse[j] = 1 - Math.exp(-v * 1.35);
       }
 
-      renderMonochromeContours(coarse);
+      renderMonochromeContours(coarse, curConfirmed);
 
       const sc = swarmCanvasRef.current;
       const stage = stageRef.current;
@@ -411,6 +432,11 @@ export function DynamicDitherMap({
           sctx.clearRect(0, 0, rw, rh);
           sctx.lineCap = "round";
           sctx.lineJoin = "round";
+
+          const youColor = curConfirmed ? "#0B6E5B" : "#1D4ED8";
+          const youTrail = curConfirmed ? "rgba(11, 110, 91, 0.52)" : "rgba(29, 78, 216, 0.48)";
+          const otherColor = curConfirmed ? "#144D41" : "#0B1220";
+          const otherTrail = curConfirmed ? "rgba(11, 110, 91, 0.28)" : "rgba(11, 18, 32, 0.34)";
 
           for (let i = 0; i < particles.length; i++) {
             const pt = particles[i];
@@ -435,8 +461,7 @@ export function DynamicDitherMap({
                     if (t === 0) sctx.moveTo(sx, sy);
                     else sctx.lineTo(sx, sy);
                   }
-                  sctx.strokeStyle =
-                    pt.chosen === "you" ? "rgba(29, 78, 216, 0.48)" : "rgba(11, 18, 32, 0.34)";
+                  sctx.strokeStyle = pt.chosen === "you" ? youTrail : otherTrail;
                   sctx.lineWidth = (pt.isRealRun ? 1.8 : 1.35) * dpr;
                   sctx.stroke();
                 }
@@ -446,7 +471,7 @@ export function DynamicDitherMap({
             const radius = (pt.isRealRun ? 3.8 : pt.chosen === "you" ? 2.7 : 2.3) * dpr;
             sctx.beginPath();
             sctx.arc(x, y, radius, 0, Math.PI * 2);
-            sctx.fillStyle = pt.chosen === "you" ? "#1D4ED8" : "#0B1220";
+            sctx.fillStyle = pt.chosen === "you" ? youColor : otherColor;
             sctx.fill();
             sctx.strokeStyle = "#FFFFFF";
             sctx.lineWidth = (pt.isRealRun ? 1.3 : 0.8) * dpr;
@@ -530,15 +555,15 @@ export function DynamicDitherMap({
   const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day));
   const packTicks = [50, 150, 250, 350, 450];
 
-  // Breadcrumb path of prices LumenFrame has actually tried
-  const triedScreenPts = triedHistory.map((pt) => {
+  // Chronological breadcrumb points (rendered as crisp DOM circles so ZERO horizontal squashing!)
+  const chronologicalBreadcrumbs = [...triedHistory].reverse().map((pt) => {
     const s = worldToPct(pt.pricePerImg, pt.packImages);
-    return { pt, x: s.xPct * 10, y: s.yPct * 10 };
+    return { pt, xPct: s.xPct, yPct: s.yPct };
   });
 
-  // Live small directional optimization vector arrow shooting from LumenFrame -> next step
+  // Live small directional optimization vector arrow
   const vecArrow = (() => {
-    if (!stepVector) return null;
+    if (!stepVector || isConfirmed) return null;
     const from = worldToPct(offer.pricePerImg, offer.packImages);
     const to = worldToPct(stepVector.to.pricePerImg, stepVector.to.packImages);
     const x1 = from.xPct * 10;
@@ -549,16 +574,10 @@ export function DynamicDitherMap({
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy);
     if (len < 12) return null;
-    // Clamp arrow length visually so it's always a clean, sharp vector arrow (55..135 units)
-    const clampedLen = Math.max(55, Math.min(135, len));
+    const clampedLen = Math.max(55, Math.min(130, len));
     const ux = dx / len;
     const uy = dy / len;
-    return {
-      x1,
-      y1,
-      x2: x1 + ux * clampedLen,
-      y2: y1 + uy * clampedLen,
-    };
+    return { x1, y1, x2: x1 + ux * clampedLen, y2: y1 + uy * clampedLen };
   })();
 
   const isPanned =
@@ -566,10 +585,12 @@ export function DynamicDitherMap({
     Math.abs(view.centerPack - 235) > 5 ||
     Math.abs(view.spanPrice - scale.defaultSpanPrice) > 0.002;
 
+  const lineAccent = isConfirmed ? "#0B6E5B" : "#1D4ED8";
+
   return (
     <div
       ref={stageRef}
-      className={`dither-map ${dragMode === "pan" ? "is-panning" : ""}`}
+      className={`dither-map ${dragMode === "pan" ? "is-panning" : ""} ${isConfirmed ? "is-confirmed" : ""}`}
       onPointerDown={handleSurfaceDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -578,6 +599,7 @@ export function DynamicDitherMap({
       <canvas ref={heatmapCanvasRef} className="dither-canvas" />
       <canvas ref={swarmCanvasRef} className="swarm-canvas" />
 
+      {/* Lines only in preserveAspectRatio="none" SVG (all dots live in DOM so circles stay 100% round!) */}
       <svg className="map-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <marker id="opt-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
@@ -585,21 +607,20 @@ export function DynamicDitherMap({
           </marker>
         </defs>
 
-        {/* Coordinate Hairlines */}
         <g stroke="#0A1322" strokeOpacity="0.09" strokeWidth="1">
           {scale.priceTicks.map((p) => {
             const { xPct } = worldToPct(p, 200);
             if (xPct < 0 || xPct > 100) return null;
             return <line key={p} x1={xPct * 10} y1="0" x2={xPct * 10} y2="1000" />;
           })}
-          {packTicks.map((v) => {
+          {[50, 150, 250, 350, 450].map((v) => {
             const { yPct } = worldToPct(scale.defaultCenterPrice, v);
             if (yPct < 0 || yPct > 100) return null;
             return <line key={v} x1="0" y1={yPct * 10} x2="1000" y2={yPct * 10} />;
           })}
         </g>
 
-        {/* Historical competitor price movement trails when History drawer is pulled up */}
+        {/* Historical competitor movement lines when History drawer is open */}
         {showHistoryTrails
           ? resolvedCompetitors.map((comp) => {
               if (comp.presence < 0.08 || comp.history.length < 2) return null;
@@ -607,62 +628,40 @@ export function DynamicDitherMap({
                 const s = worldToPct(kf.pricePerImg, kf.packImages);
                 return `${(s.xPct * 10).toFixed(1)},${(s.yPct * 10).toFixed(1)}`;
               });
-              const startPt = worldToPct(
-                comp.history[0]?.pricePerImg ?? comp.currentPricePerImg,
-                comp.history[0]?.packImages ?? comp.currentPackImages,
-              );
               return (
-                <g key={`trail_${comp.id}`} opacity={comp.presence * 0.7}>
-                  <polyline
-                    points={pts.join(" ")}
-                    fill="none"
-                    stroke="#0A1322"
-                    strokeWidth="2"
-                    strokeDasharray="5 5"
-                  />
-                  <circle
-                    cx={startPt.xPct * 10}
-                    cy={startPt.yPct * 10}
-                    r="4.5"
-                    fill="#FFFFFF"
-                    stroke="#0A1322"
-                    strokeWidth="2"
-                  />
-                </g>
+                <polyline
+                  key={`trail_${comp.id}`}
+                  points={pts.join(" ")}
+                  fill="none"
+                  stroke="#0A1322"
+                  strokeWidth="1.8"
+                  strokeDasharray="5 5"
+                  vectorEffect="non-scaling-stroke"
+                  opacity={comp.presence * 0.65}
+                />
               );
             })
           : null}
 
-        {/* Breadcrumb path of previous optimization steps LumenFrame tried */}
-        {triedScreenPts.length >= 2 ? (
-          <g>
-            <polyline
-              points={[
-                ...triedScreenPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`),
-                `${(offerScreen.xPct * 10).toFixed(1)},${(offerScreen.yPct * 10).toFixed(1)}`,
-              ].join(" ")}
-              fill="none"
-              stroke="#1D4ED8"
-              strokeOpacity="0.4"
-              strokeWidth="2"
-              strokeDasharray="4 4"
-            />
-            {triedScreenPts.map(({ pt, x, y }) => (
-              <circle
-                key={`step_${pt.step}`}
-                cx={x}
-                cy={y}
-                r="4"
-                fill="#FFFFFF"
-                stroke="#1D4ED8"
-                strokeWidth="1.6"
-                opacity="0.75"
-              />
-            ))}
-          </g>
+        {/* Crawling breadcrumb connecting line */}
+        {chronologicalBreadcrumbs.length >= 2 ? (
+          <polyline
+            points={[
+              ...chronologicalBreadcrumbs.map(
+                (p) => `${(p.xPct * 10).toFixed(1)},${(p.yPct * 10).toFixed(1)}`,
+              ),
+              `${(offerScreen.xPct * 10).toFixed(1)},${(offerScreen.yPct * 10).toFixed(1)}`,
+            ].join(" ")}
+            fill="none"
+            stroke={lineAccent}
+            strokeOpacity="0.48"
+            strokeWidth="1.8"
+            strokeDasharray="4 4"
+            vectorEffect="non-scaling-stroke"
+          />
         ) : null}
 
-        {/* Live Small Directional Vector Arrow showing where LumenFrame is exploring next */}
+        {/* Live directional optimization vector arrow */}
         {vecArrow ? (
           <g>
             <line
@@ -671,9 +670,10 @@ export function DynamicDitherMap({
               x2={vecArrow.x2}
               y2={vecArrow.y2}
               stroke="#FFFFFF"
-              strokeWidth="6"
+              strokeWidth="5"
               strokeLinecap="round"
-              opacity="0.88"
+              vectorEffect="non-scaling-stroke"
+              opacity="0.9"
             />
             <line
               x1={vecArrow.x1}
@@ -681,20 +681,46 @@ export function DynamicDitherMap({
               x2={vecArrow.x2}
               y2={vecArrow.y2}
               stroke="#1D4ED8"
-              strokeWidth="2.8"
+              strokeWidth="2.4"
               strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
               markerEnd="url(#opt-arrowhead)"
             />
           </g>
         ) : null}
 
-        <g stroke="#1D4ED8" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="3 4">
-          <line x1={offerScreen.xPct * 10} y1="0" x2={offerScreen.xPct * 10} y2="1000" />
-          <line x1="0" y1={offerScreen.yPct * 10} x2="1000" y2={offerScreen.yPct * 10} />
+        <g stroke={lineAccent} strokeOpacity="0.22" strokeWidth="1" strokeDasharray="3 4">
+          <line
+            x1={offerScreen.xPct * 10}
+            y1="0"
+            x2={offerScreen.xPct * 10}
+            y2="1000"
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1="0"
+            y1={offerScreen.yPct * 10}
+            x2="1000"
+            y2={offerScreen.yPct * 10}
+            vectorEffect="non-scaling-stroke"
+          />
         </g>
       </svg>
 
-      {/* Bold Axis Legends */}
+      {/* TRUE CIRCULAR DOM BREADCRUMB DOTS (ZERO horizontal squashing!) */}
+      {chronologicalBreadcrumbs.map(({ pt, xPct, yPct }) => {
+        if (xPct < 0 || xPct > 100 || yPct < 0 || yPct > 100) return null;
+        return (
+          <span
+            key={`crumb_${pt.step}`}
+            className={`crumb-dot ${isConfirmed ? "is-confirmed" : ""}`}
+            style={{ left: `${xPct}%`, top: `${yPct}%` }}
+            title={`Step #${pt.step}: €${pt.pricePerImg.toFixed(3)}/img (${pt.youPct}% cut)`}
+          />
+        );
+      })}
+
+      {/* Bold Axes */}
       <div className="axis-y mono" aria-hidden="true">
         <span className="axis-title-y">PACK SIZE (IMAGES) ↑</span>
         {packTicks.map((v) => {
@@ -726,7 +752,7 @@ export function DynamicDitherMap({
         if (comp.presence < 0.08) return null;
         const pos = worldToPct(comp.currentPricePerImg, comp.currentPackImages);
         if (pos.xPct < -6 || pos.xPct > 106 || pos.yPct < -6 || pos.yPct > 106) return null;
-        const flip = pos.xPct > 66;
+        const flip = pos.xPct > 68;
         return (
           <div
             key={comp.id}
@@ -752,16 +778,16 @@ export function DynamicDitherMap({
         );
       })}
 
-      {/* Live Moving LUMENFRAME Character Marker (also freely draggable) */}
+      {/* Live Moving LUMENFRAME Character Marker */}
       <button
         type="button"
         data-handle="offer"
-        className={`you-marker ${dragMode === "offer" ? "dragging" : ""} ${isOptimizing ? "is-searching" : ""}`}
+        className={`you-marker ${dragMode === "offer" ? "dragging" : ""} ${isOptimizing ? "is-searching" : ""} ${isConfirmed ? "is-confirmed" : ""}`}
         style={{ left: `${offerScreen.xPct}%`, top: `${offerScreen.yPct}%` }}
         onPointerDown={handleOfferDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        aria-label="LumenFrame price position — drag to perturb or watch it optimize"
+        aria-label="LumenFrame price position — drag to perturb"
       >
         <span className="you-pulse-halo" />
         <span className="you-icon-box">
@@ -770,8 +796,8 @@ export function DynamicDitherMap({
             <circle cx="12" cy="12" r="3.5" fill="#FFFFFF" />
           </svg>
         </span>
-        <span className={`you-card mono ${offerScreen.xPct > 66 ? "flip" : ""}`}>
-          <span className="you-k">{isOptimizing ? "LUMENFRAME · OPTIMIZING" : "LUMENFRAME"}</span>
+        <span className={`you-card mono ${offerScreen.xPct > 68 ? "flip" : ""}`}>
+          <span className="you-k">{isConfirmed ? "LUMENFRAME · CONFIRMED" : "LUMENFRAME · OPTIMIZING"}</span>
           <span className="you-v">
             €{offer.pricePerImg.toFixed(3)}/img · {formatOfferHeadline(offer)}
           </span>
