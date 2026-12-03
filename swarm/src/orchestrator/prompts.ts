@@ -91,9 +91,9 @@ export const DEFAULT_PERSONAS: readonly PersonaTemplate[] = [
 ];
 
 export const DEFAULT_MISSIONS: readonly string[] = [
-  "Generate six custom hero images for a landing page about a hiking app.",
-  "Create twelve clean product illustrations for a specialty coffee website.",
-  "Produce ten visual banners for a new podcast launch campaign.",
+  "Source and buy an image generation REST API to programmatically render six custom hero images for a hiking app landing page.",
+  "Choose and purchase access to an image generation API to render twelve clean product illustrations for a specialty coffee website.",
+  "Select and pay for an image generation API to produce ten visual banners for a new podcast launch pipeline.",
 ];
 
 export const DEFAULT_VERDA_BASE_URL = "https://inference.verda.com/v1";

@@ -42,7 +42,7 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
   const expiryShort = `${card.expiry_month}/${card.expiry_year.slice(-2)}`;
   const checkoutInstruction = isHttpMode
     ? "3. You may call multiple web_search or browser_navigate tools in parallel in one turn to compare 2 to 4 pricing pages quickly. Initiate checkout if a direct checkout link/button is available, then call finish_mission with decision='selected_vendor' (or 'purchased' if payment confirmation is shown)."
-    : "3. If your chosen provider offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card. Use browser_fill_fields to fill all visible checkout fields and click the pay button in one step. Wait until you see payment confirmation or an order success page before calling finish_mission with decision='purchased'.";
+    : "3. If your chosen provider offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card. Use browser_fill_fields to fill all visible fields and click continue or pay in one step. If checkout has multiple steps (such as customer info then card entry), complete every step until you see payment confirmation or an order success page before calling finish_mission with decision='purchased'.";
 
   return [
     persona.system_instructions,
