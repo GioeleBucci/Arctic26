@@ -1,3 +1,4 @@
+# Deploys the market/ Cloudflare Worker, syncs Keenable secrets, and runs initial competitor sync.
 name: Deploy market worker
 
 on:
