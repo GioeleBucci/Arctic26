@@ -2,13 +2,14 @@ import type { PricingModel } from "@arctic/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { InsightsDrawer } from "./components/InsightsDrawer.tsx";
+import { SimulationView } from "./components/SimulationView.tsx";
 import {
   BILLING_MODES,
   COMPETITORS,
-  competitorPresence,
   computeMarketCut,
   formatDayDate,
   formatOfferHeadline,
+  getCompetitorAtDay,
   getDefaultOfferForDay,
   getQuoteForOffer,
   MILESTONES,
@@ -17,12 +18,20 @@ import {
 } from "./data/marketField.ts";
 
 type Health = { ok: boolean; db: boolean } | { error: string };
+type Route = "map" | "simulation";
+
+function readRoute(): Route {
+  return window.location.pathname.startsWith("/simulation") ? "simulation" : "map";
+}
 
 export function App() {
+  const [route, setRoute] = useState<Route>(readRoute);
   const [health, setHealth] = useState<Health | null>(null);
 
-  const [simActive, setSimActive] = useState<boolean>(false);
-  const [timeMode, setTimeMode] = useState<boolean>(false);
+  // Live herding animation is active immediately on load
+  const [simActive, setSimActive] = useState<boolean>(true);
+  // Time slider pulls up from the bottom arrow tab
+  const [timeOpen, setTimeOpen] = useState<boolean>(false);
   const [day, setDay] = useState<number>(TOTAL_DAYS);
   const [playingTime, setPlayingTime] = useState<boolean>(false);
 
@@ -32,6 +41,12 @@ export function App() {
     billingMode: "credits",
   });
   const [insightsOpen, setInsightsOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onPop = () => setRoute(readRoute());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   useEffect(() => {
     fetch("/api/health")
@@ -54,15 +69,22 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [playingTime]);
 
+  function navigate(next: Route) {
+    const path = next === "simulation" ? "/simulation" : "/";
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    setRoute(next);
+  }
+
   const offer = manualOffer ?? getDefaultOfferForDay(day);
   const stats = useMemo(() => computeMarketCut(offer, day), [offer, day]);
   const excerpt = useMemo(() => getQuoteForOffer(offer, stats.youPct), [offer, stats.youPct]);
 
-  const activeCompetitors = useMemo(() => COMPETITORS.filter((c) => competitorPresence(c, day) > 0.1), [day]);
-
-  function handleToggleSim() {
-    setSimActive((prev) => !prev);
-  }
+  const activeCompetitors = useMemo(
+    () => COMPETITORS.map((c) => getCompetitorAtDay(c, day)).filter((c) => c.presence > 0.1),
+    [day],
+  );
 
   function handleSelectBillingMode(mode: PricingModel) {
     const preset = BILLING_MODES.find((b) => b.id === mode);
@@ -73,17 +95,9 @@ export function App() {
     });
   }
 
-  function handleToggleTimeMode() {
-    const next = !timeMode;
-    setTimeMode(next);
+  function toggleTimeDrawer() {
     setPlayingTime(false);
-    if (next) {
-      setSimActive(true);
-      setManualOffer(null);
-      setDay(43);
-    } else {
-      setDay(TOTAL_DAYS);
-    }
+    setTimeOpen((prev) => !prev);
   }
 
   function togglePlayTime() {
@@ -103,12 +117,31 @@ export function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
-            <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
-          </svg>
-          <span className="wordmark">CALIBRE</span>
+        <div className="brand-left">
+          <button type="button" className="brand" onClick={() => navigate("map")}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
+              <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+            </svg>
+            <span className="wordmark">CALIBRE</span>
+          </button>
+
+          <nav className="route-nav mono" aria-label="Workspace views">
+            <button
+              type="button"
+              className={route === "map" ? "nav-tab active" : "nav-tab"}
+              onClick={() => navigate("map")}
+            >
+              Price Map
+            </button>
+            <button
+              type="button"
+              className={route === "simulation" ? "nav-tab active" : "nav-tab"}
+              onClick={() => navigate("simulation")}
+            >
+              /simulation
+            </button>
+          </nav>
         </div>
 
         <div className="top-actions mono">
@@ -116,194 +149,185 @@ export function App() {
             <span className="dot-amber" />
             Fixture
           </span>
-          <button
-            type="button"
-            className={`ghost-btn ${timeMode ? "is-active" : ""} ${simActive && !timeMode ? "is-ready" : ""}`}
-            onClick={handleToggleTimeMode}
-          >
-            {timeMode ? "Exit time mode" : "Time mode"}
-          </button>
           <button type="button" className="ghost-btn" onClick={() => setInsightsOpen(true)}>
             Insights
           </button>
-          <button
-            type="button"
-            className={`primary-btn ${simActive ? "is-live" : ""}`}
-            onClick={handleToggleSim}
-          >
-            {simActive ? "● Live swarm (pause)" : "Run simulation"}
-          </button>
+          {route === "map" ? (
+            <button
+              type="button"
+              className={`primary-btn ${simActive ? "is-live" : ""}`}
+              onClick={() => setSimActive((s) => !s)}
+            >
+              {simActive ? "● Live herd (pause)" : "Resume herd"}
+            </button>
+          ) : (
+            <button type="button" className="primary-btn" onClick={() => navigate("map")}>
+              ← Price Map
+            </button>
+          )}
         </div>
       </header>
 
-      <main className="main-split">
-        <aside className="left-rail">
-          <div className="rail-top">
-            <h1>
-              Price for <em>autonomous</em> buyers.
-            </h1>
+      {route === "simulation" ? (
+        <SimulationView onBackToMap={() => navigate("map")} />
+      ) : (
+        <main className="main-split">
+          <aside className="left-rail">
+            <div className="rail-top">
+              <h1>
+                Price for <em>autonomous</em> buyers.
+              </h1>
 
-            <div className="mode-block">
-              <div className="block-label mono">BILLING MODE</div>
-              <div className="mode-grid mono" role="tablist" aria-label="Billing mode">
-                {BILLING_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={offer.billingMode === m.id}
-                    className={offer.billingMode === m.id ? "mode-btn active" : "mode-btn"}
-                    onClick={() => handleSelectBillingMode(m.id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="cut-block">
-              <div className="cut-meta mono">
-                <span>YOUR MARKET CUT</span>
-                <span>{timeMode ? formatDayDate(day) : "IMAGE GENERATION"}</span>
-              </div>
-
-              <div className="cut-row">
-                {!simActive ? (
-                  <span className="cut-idle mono">—</span>
-                ) : (
-                  <>
-                    <span
-                      className={`cut-num mono ${stats.youPct >= 58 ? "is-high" : stats.youPct <= 35 ? "is-low" : ""}`}
-                    >
-                      {stats.youPct}%
-                    </span>
-                    <span className="cut-ci mono">± 5.8%</span>
-                  </>
-                )}
-              </div>
-
-              <div className="offer-line mono">
-                <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
-                <span>·</span>
-                <span>{offer.packImages} images</span>
-                <span>·</span>
-                <span>{formatOfferHeadline(offer)}</span>
-              </div>
-            </div>
-
-            <div className="rivals-block">
-              <div className="block-label mono">
-                {!simActive ? "COMPETITORS ON MAP" : "HERD DISTRIBUTION"}
-              </div>
-              <div className="rival-list">
-                {activeCompetitors.map((comp) => {
-                  const share = stats.rivalCounts[comp.id] ?? 0;
-                  return (
-                    <div key={comp.id} className="rival-row">
-                      <div>
-                        <div className="r-name">{comp.name}</div>
-                        <div className="r-meta mono">{comp.tag}</div>
-                      </div>
-                      <span className="r-val mono">
-                        {!simActive ? `${comp.packImages} img` : `${share}%`}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {!simActive ? (
-            <div className="launch-box">
-              <button type="button" className="launch-btn mono" onClick={() => setSimActive(true)}>
-                Run live swarm simulation →
-              </button>
-            </div>
-          ) : (
-            <div className="quote-block">
-              <blockquote>“{excerpt.quote}”</blockquote>
-              <div className="quote-by mono">{excerpt.byline}</div>
-            </div>
-          )}
-        </aside>
-
-        <section className="map-column" aria-label="Live monochrome herding price map">
-          <DynamicDitherMap
-            day={day}
-            offer={offer}
-            simActive={simActive}
-            canReset={manualOffer !== null && timeMode}
-            onMoveOffer={(pos) =>
-              setManualOffer({
-                pricePerImg: pos.pricePerImg,
-                packImages: pos.packImages,
-                billingMode: offer.billingMode,
-              })
-            }
-            onResetAll={() => {
-              if (timeMode) setManualOffer(null);
-              else setManualOffer({ pricePerImg: 0.05, packImages: 100, billingMode: "credits" });
-            }}
-          />
-
-          {timeMode ? (
-            <div className="timeline-dock">
-              <button
-                type="button"
-                className="play-btn mono"
-                onClick={togglePlayTime}
-                aria-label={playingTime ? "Pause timeline" : "Play timeline"}
-              >
-                {playingTime ? "❚❚" : "▶"}
-              </button>
-
-              <div className="slider-wrap">
-                <input
-                  type="range"
-                  min={0}
-                  max={TOTAL_DAYS}
-                  step={1}
-                  value={day}
-                  onChange={(e) => {
-                    setPlayingTime(false);
-                    setDay(Number(e.target.value));
-                  }}
-                  className="time-range"
-                  aria-label="Move through time"
-                />
-                <div className="milestones mono">
-                  {MILESTONES.map((m) => (
+              <div className="mode-block">
+                <div className="block-label mono">BILLING MODE</div>
+                <div className="mode-grid mono" role="tablist" aria-label="Billing mode">
+                  {BILLING_MODES.map((m) => (
                     <button
-                      key={m.day}
+                      key={m.id}
                       type="button"
-                      className={`ms-btn ${Math.abs(day - m.day) <= 3 ? "active" : ""}`}
-                      style={{ left: `${(m.day / TOTAL_DAYS) * 100}%` }}
-                      onClick={() => {
-                        setPlayingTime(false);
-                        setDay(m.day);
-                      }}
+                      role="tab"
+                      aria-selected={offer.billingMode === m.id}
+                      className={offer.billingMode === m.id ? "mode-btn active" : "mode-btn"}
+                      onClick={() => handleSelectBillingMode(m.id)}
                     >
-                      <span className="ms-date">{m.shortDate}</span>
-                      <span className="ms-lbl">{m.label}</span>
+                      {m.label}
                     </button>
                   ))}
                 </div>
               </div>
+
+              <div className="cut-block">
+                <div className="cut-meta mono">
+                  <span>YOUR MARKET CUT</span>
+                  <span>{formatDayDate(day)}</span>
+                </div>
+
+                <div className="cut-row">
+                  <span
+                    className={`cut-num mono ${stats.youPct >= 58 ? "is-high" : stats.youPct <= 35 ? "is-low" : ""}`}
+                  >
+                    {stats.youPct}%
+                  </span>
+                  <span className="cut-ci mono">± 5.8%</span>
+                </div>
+
+                <div className="offer-line mono">
+                  <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
+                  <span>·</span>
+                  <span>{offer.packImages} images</span>
+                  <span>·</span>
+                  <span>{formatOfferHeadline(offer)}</span>
+                </div>
+              </div>
+
+              <div className="rivals-block">
+                <div className="block-label mono">HERD DISTRIBUTION</div>
+                <div className="rival-list">
+                  {activeCompetitors.map((comp) => {
+                    const share = stats.rivalCounts[comp.id] ?? 0;
+                    return (
+                      <div key={comp.id} className="rival-row">
+                        <div>
+                          <div className="r-name">{comp.name}</div>
+                          <div className="r-meta mono">{comp.liveTag}</div>
+                        </div>
+                        <span className="r-val mono">{share}%</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          ) : simActive ? (
-            <div className="after-dock mono">
-              <span>
-                LIVE HERD: <strong>{stats.youPct}% YOU</strong> · {100 - stats.youPct - stats.exitCount}%
-                COMPETITORS · {stats.exitCount}% EXIT
-              </span>
-              <button type="button" className="time-enter-btn mono" onClick={handleToggleTimeMode}>
-                Time mode (Sep → Nov) →
+
+            <div className="quote-block">
+              <blockquote>“{excerpt.quote}”</blockquote>
+              <div className="quote-by mono">{excerpt.byline}</div>
+            </div>
+          </aside>
+
+          <section className="map-column" aria-label="Live monochrome herding price map">
+            <div className="map-stage-wrap">
+              <DynamicDitherMap
+                day={day}
+                offer={offer}
+                simActive={simActive}
+                showHistoryTrails={timeOpen}
+                canReset={manualOffer !== null && timeOpen}
+                onMoveOffer={(pos) =>
+                  setManualOffer({
+                    pricePerImg: pos.pricePerImg,
+                    packImages: pos.packImages,
+                    billingMode: offer.billingMode,
+                  })
+                }
+                onResetAll={() => {
+                  setDay(TOTAL_DAYS);
+                  setManualOffer({ pricePerImg: 0.05, packImages: 100, billingMode: "credits" });
+                }}
+              />
+
+              {/* Pull-up Arrow Handle anchored at bottom center of the map */}
+              <button
+                type="button"
+                className={`time-pull-tab mono ${timeOpen ? "open" : ""}`}
+                onClick={toggleTimeDrawer}
+                aria-expanded={timeOpen}
+                aria-label={timeOpen ? "Hide historical timeline" : "Pull up historical timeline"}
+              >
+                <span className="pull-arrow">{timeOpen ? "▼" : "▲"}</span>
+                <span>{timeOpen ? "Hide timeline" : `Timeline · ${formatDayDate(day)}`}</span>
               </button>
             </div>
-          ) : null}
-        </section>
-      </main>
+
+            {/* Slide-up Historical Time Slider Drawer */}
+            <div className={`timeline-tray ${timeOpen ? "open" : ""}`}>
+              <div className="timeline-dock">
+                <button
+                  type="button"
+                  className="play-btn mono"
+                  onClick={togglePlayTime}
+                  aria-label={playingTime ? "Pause timeline" : "Play timeline"}
+                >
+                  {playingTime ? "❚❚" : "▶"}
+                </button>
+
+                <div className="slider-wrap">
+                  <input
+                    type="range"
+                    min={0}
+                    max={TOTAL_DAYS}
+                    step={1}
+                    value={day}
+                    onChange={(e) => {
+                      setPlayingTime(false);
+                      setDay(Number(e.target.value));
+                    }}
+                    className="time-range"
+                    aria-label="Scrub historical competitor prices"
+                  />
+                  <div className="milestones mono">
+                    {MILESTONES.map((m) => (
+                      <button
+                        key={m.day}
+                        type="button"
+                        className={`ms-btn ${Math.abs(day - m.day) <= 3 ? "active" : ""}`}
+                        style={{ left: `${(m.day / TOTAL_DAYS) * 100}%` }}
+                        onClick={() => {
+                          setPlayingTime(false);
+                          setDay(m.day);
+                        }}
+                      >
+                        <span className="ms-date">{m.shortDate}</span>
+                        <span className="ms-lbl">{m.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      )}
 
       <InsightsDrawer open={insightsOpen} apiLabel={apiLabel} onClose={() => setInsightsOpen(false)} />
     </div>

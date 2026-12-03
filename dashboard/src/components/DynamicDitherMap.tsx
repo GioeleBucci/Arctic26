@@ -3,9 +3,9 @@ import {
   AGENT_SEEDS,
   COMPETITORS,
   type CompetitorId,
-  competitorPresence,
   decideAgentChoice,
   formatOfferHeadline,
+  getCompetitorAtDay,
   type OfferPosition,
 } from "../data/marketField.ts";
 
@@ -13,6 +13,7 @@ interface DynamicDitherMapProps {
   day: number;
   offer: OfferPosition;
   simActive: boolean;
+  showHistoryTrails: boolean;
   onMoveOffer: (next: { pricePerImg: number; packImages: number }) => void;
   onResetAll: () => void;
   canReset: boolean;
@@ -83,6 +84,7 @@ export function DynamicDitherMap({
   day,
   offer,
   simActive,
+  showHistoryTrails,
   onMoveOffer,
   onResetAll,
   canReset,
@@ -102,8 +104,8 @@ export function DynamicDitherMap({
   if (particlesRef.current === null) {
     particlesRef.current = AGENT_SEEDS.map((seed) => {
       const homeComp = COMPETITORS[seed.id % COMPETITORS.length] ?? COMPETITORS[0];
-      const p0 = (homeComp?.pricePerImg ?? 0.08) + seed.restDx * 1.4;
-      const v0 = (homeComp?.packImages ?? 160) + seed.restDy * 1.4;
+      const p0 = (homeComp?.pricePerImg ?? 0.08) + seed.restDx * 1.6;
+      const v0 = (homeComp?.packImages ?? 160) + seed.restDy * 1.6;
       return {
         id: seed.id,
         price: p0,
@@ -240,17 +242,17 @@ export function DynamicDitherMap({
     if (simActive) return;
 
     const coarse = new Float32Array(COARSE_W * COARSE_H);
+    const resolved = COMPETITORS.map((c) => getCompetitorAtDay(c, day));
     for (let cy = 0; cy < COARSE_H; cy++) {
       const pack = maxPack - (cy / (COARSE_H - 1)) * (maxPack - minPack);
       for (let cx = 0; cx < COARSE_W; cx++) {
         const price = minPrice + (cx / (COARSE_W - 1)) * (maxPrice - minPrice);
         let val = 0;
-        for (const comp of COMPETITORS) {
-          const presence = competitorPresence(comp, day);
-          if (presence < 0.04) continue;
-          const dx = (price - comp.pricePerImg) / 0.024;
-          const dy = (pack - comp.packImages) / 86;
-          const contrib = presence * 0.62 * Math.exp(-(dx * dx + dy * dy));
+        for (const comp of resolved) {
+          if (comp.presence < 0.04) continue;
+          const dx = (price - comp.currentPricePerImg) / 0.024;
+          const dy = (pack - comp.currentPackImages) / 86;
+          const contrib = comp.presence * 0.62 * Math.exp(-(dx * dx + dy * dy));
           val = Math.max(val, contrib);
         }
         coarse[cy * COARSE_W + cx] = val;
@@ -401,6 +403,7 @@ export function DynamicDitherMap({
 
   function handleSurfaceDown(e: React.PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest("[data-handle='offer']")) return;
+    if ((e.target as HTMLElement).closest("[data-handle='control']")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragMode("pan");
     dragOrigin.current = { clientX: e.clientX, clientY: e.clientY, startView: view };
@@ -456,6 +459,7 @@ export function DynamicDitherMap({
   }
 
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
+  const resolvedCompetitors = COMPETITORS.map((c) => getCompetitorAtDay(c, day));
   const priceTicks = [0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14];
   const packTicks = [50, 150, 250, 350, 450];
 
@@ -490,6 +494,39 @@ export function DynamicDitherMap({
           })}
         </g>
 
+        {showHistoryTrails
+          ? resolvedCompetitors.map((comp) => {
+              if (comp.presence < 0.08 || comp.history.length < 2) return null;
+              const pts = comp.history.map((kf) => {
+                const s = worldToPct(kf.pricePerImg, kf.packImages);
+                return `${(s.xPct * 10).toFixed(1)},${(s.yPct * 10).toFixed(1)}`;
+              });
+              const startPt = worldToPct(
+                comp.history[0]?.pricePerImg ?? comp.currentPricePerImg,
+                comp.history[0]?.packImages ?? comp.currentPackImages,
+              );
+              return (
+                <g key={`trail_${comp.id}`} opacity={comp.presence * 0.7}>
+                  <polyline
+                    points={pts.join(" ")}
+                    fill="none"
+                    stroke="#0A1322"
+                    strokeWidth="2"
+                    strokeDasharray="5 5"
+                  />
+                  <circle
+                    cx={startPt.xPct * 10}
+                    cy={startPt.yPct * 10}
+                    r="4.5"
+                    fill="#FFFFFF"
+                    stroke="#0A1322"
+                    strokeWidth="2"
+                  />
+                </g>
+              );
+            })
+          : null}
+
         <g stroke="#1D4ED8" strokeOpacity="0.3" strokeWidth="1" strokeDasharray="4 4">
           <line x1={offerScreen.xPct * 10} y1="0" x2={offerScreen.xPct * 10} y2="1000" />
           <line x1="0" y1={offerScreen.yPct * 10} x2="1000" y2={offerScreen.yPct * 10} />
@@ -522,10 +559,9 @@ export function DynamicDitherMap({
         })}
       </div>
 
-      {COMPETITORS.map((comp) => {
-        const presence = competitorPresence(comp, day);
-        if (presence < 0.08) return null;
-        const pos = worldToPct(comp.pricePerImg, comp.packImages);
+      {resolvedCompetitors.map((comp) => {
+        if (comp.presence < 0.08) return null;
+        const pos = worldToPct(comp.currentPricePerImg, comp.currentPackImages);
         if (pos.xPct < -6 || pos.xPct > 106 || pos.yPct < -6 || pos.yPct > 106) return null;
         const flip = pos.xPct > 68;
         return (
@@ -535,7 +571,7 @@ export function DynamicDitherMap({
             style={{
               left: `${pos.xPct}%`,
               top: `${pos.yPct}%`,
-              opacity: presence,
+              opacity: comp.presence,
             }}
           >
             <span className="comp-icon-box">
@@ -543,7 +579,7 @@ export function DynamicDitherMap({
             </span>
             <span className="comp-card">
               <strong className="comp-name">{comp.name}</strong>
-              <span className="comp-tag mono">{comp.tag}</span>
+              <span className="comp-tag mono">{comp.liveTag}</span>
             </span>
           </div>
         );
@@ -575,7 +611,7 @@ export function DynamicDitherMap({
         </span>
       </button>
 
-      <div className="map-controls mono">
+      <div className="map-controls mono" data-handle="control">
         <button type="button" onClick={() => zoomBy(0.8)} aria-label="Zoom in">
           +
         </button>

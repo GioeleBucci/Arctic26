@@ -17,6 +17,10 @@ Read `dashboard/AGENTS.md` for the scope and `docs/demo.md` for the story and th
 
 ## Rules
 
+- Keep `/` and `/simulation` cleanly separated (`.cursor/rules/dashboard-surfaces.mdc`):
+  - Wire real Boat swarm launch, mock target sessions and Creem webhook tracking in `/simulation`.
+  - Keep `/` fast, real-time and fed from collected prices/saved runs. Do not force mandatory live
+    Boat coupling into `/` if it slows or breaks the interactive map.
 - Read data only through `@arctic/contracts` types. Start from `packages/contracts/fixtures/`.
 - Each screen says which of its sources are fixtures and which are live.
 - Every number has its unit, and every rate has its interval and its sample size.

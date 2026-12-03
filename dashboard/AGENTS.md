@@ -11,6 +11,13 @@ TypeScript.
 ## This folder owns
 
 - The web app and its design.
+- Two intentionally decoupled surfaces (see `.cursor/rules/dashboard-surfaces.mdc`):
+  - **`/` (Price Map):** Fast, 60fps real-time herding topography and pull-up historical timeline
+    driven by collected prices and market data. Never block `/` on live sandbox latency; 100% live
+    coupling with Boat is not mandatory here.
+  - **`/simulation` (Swarm Runner):** Dedicated control surface that launches the real Boat buyer
+    swarm against the mock product (`LumenFrame` + Creem test mode) and inspects `AgentRun` traces
+    and verified `Purchase` webhooks.
 - The analytics shown on screen: conversion, revenue and margin per variant, intervals, the best variant.
 - The correlation view: agent behaviour over time next to market facts on the same time axis.
 

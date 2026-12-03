@@ -1,0 +1,29 @@
+---
+description: Splits dashboard/ into the fast real-time price map (/) and the live Boat + mock swarm runner (/simulation).
+globs: dashboard/**/*
+alwaysApply: false
+---
+
+# Dashboard Surfaces: `/` vs `/simulation`
+
+`dashboard/` has two distinct surfaces. Keep them decoupled.
+
+| Route         | Purpose                                                                          | Coupled to live Boat/mock? |
+| ------------- | -------------------------------------------------------------------------------- | -------------------------- |
+| `/`           | Fast, real-time interactive price topography, herding visualization and timeline | No (intentional)           |
+| `/simulation` | Control surface that launches the real Boat swarm against the mock product       | Yes (Boat + mock + Creem)  |
+
+## Rules
+
+- **Start the real Boat swarm from `/simulation`.** Wire Boat sandbox orchestration, mock product
+  target sessions (`LumenFrame`), `AgentRun` streaming and Creem `Purchase` webhook verification
+  inside `/simulation` (`dashboard/src/components/SimulationView.tsx` and `/api/simulation/*`).
+- **Keep `/` fast and real-time.** `/` runs a 60fps monochrome herding map fed by collected prices,
+  competitor history and saved/fixture distributions. Never block `/` on live Boat sandboxes or
+  network round-trips.
+- **Strict 1:1 coherence between `/` and `/simulation` is NOT mandatory.** `/` exists to make price
+  dynamics, competitor movement and market cut legible in real time. Do not force live Boat calls
+  into `/` if it risks latency, jitter or breaking the visual demo.
+- **Stay honest.** Label fixture data and unverified Creem purchases clearly on both routes.
+- **Respect workstream boundaries.** Share data with `swarm/`, `mock/` and `market/` only through
+  `@arctic/contracts`, HTTP endpoints or the shared D1 `DB` binding. Never import across folders.

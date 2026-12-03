@@ -29,6 +29,12 @@ export interface OfferPosition {
 export type CompetitorId = "cmp_pixelforge" | "cmp_imagina" | "cmp_renderlab";
 export type VendorChoice = "you" | CompetitorId | "exit";
 
+export interface CompetitorKeyframe {
+  day: number;
+  pricePerImg: number;
+  packImages: number;
+}
+
 export interface CompetitorSpec {
   id: CompetitorId;
   name: string;
@@ -36,9 +42,17 @@ export interface CompetitorSpec {
   packImages: number;
   billingMode: PricingModel;
   quality: number;
-  tag: string;
+  modeTag: string;
   enterDay: number;
   summary: string;
+  history: CompetitorKeyframe[];
+}
+
+export interface ResolvedCompetitor extends CompetitorSpec {
+  currentPricePerImg: number;
+  currentPackImages: number;
+  presence: number;
+  liveTag: string;
 }
 
 export interface AgentSeed {
@@ -65,7 +79,7 @@ export const MILESTONES: TimeMilestone[] = [
   { day: 0, shortDate: "Sep 1", label: "Baseline" },
   { day: 30, shortDate: "Oct 1", label: "PixelForge" },
   { day: 43, shortDate: "Oct 14", label: "Imagina v2" },
-  { day: 64, shortDate: "Nov 4", label: "Credits €5" },
+  { day: 64, shortDate: "Nov 4", label: "Price cuts" },
   { day: 90, shortDate: "Nov 30", label: "Today" },
 ];
 
@@ -90,9 +104,15 @@ export const RIVAL_PIXELFORGE: CompetitorSpec = {
   packImages: 65,
   billingMode: "usage",
   quality: 0.78,
-  tag: "€0.08/img · PAYG",
+  modeTag: "PAYG",
   enterDay: 30,
   summary: recPixel?.summary ?? "Pay as you go, no plan needed.",
+  history: [
+    { day: 24, pricePerImg: 0.108, packImages: 115 },
+    { day: 38, pricePerImg: 0.094, packImages: 88 },
+    { day: 58, pricePerImg: 0.084, packImages: 72 },
+    { day: 90, pricePerImg: 0.08, packImages: 65 },
+  ],
 };
 
 export const RIVAL_IMAGINA: CompetitorSpec = {
@@ -102,9 +122,15 @@ export const RIVAL_IMAGINA: CompetitorSpec = {
   packImages: 210,
   billingMode: "credits",
   quality: 0.92,
-  tag: "€0.078/img · viral",
+  modeTag: "viral",
   enterDay: 43,
   summary: recImagina?.summary ?? "Launch post went viral. Higher quality at the same price.",
+  history: [
+    { day: 38, pricePerImg: 0.102, packImages: 270 },
+    { day: 52, pricePerImg: 0.09, packImages: 238 },
+    { day: 72, pricePerImg: 0.081, packImages: 220 },
+    { day: 90, pricePerImg: 0.078, packImages: 210 },
+  ],
 };
 
 export const RIVAL_RENDERLAB: CompetitorSpec = {
@@ -114,9 +140,15 @@ export const RIVAL_RENDERLAB: CompetitorSpec = {
   packImages: 380,
   billingMode: "subscription",
   quality: 0.85,
-  tag: "€0.118/img · studio",
+  modeTag: "studio",
   enterDay: -20,
   summary: "Enterprise seat plan for high-volume creative teams.",
+  history: [
+    { day: 0, pricePerImg: 0.14, packImages: 430 },
+    { day: 35, pricePerImg: 0.132, packImages: 410 },
+    { day: 60, pricePerImg: 0.124, packImages: 392 },
+    { day: 90, pricePerImg: 0.118, packImages: 380 },
+  ],
 };
 
 export const COMPETITORS: CompetitorSpec[] = [RIVAL_PIXELFORGE, RIVAL_IMAGINA, RIVAL_RENDERLAB];
@@ -129,6 +161,47 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 export function competitorPresence(comp: CompetitorSpec, day: number): number {
   if (comp.enterDay < 0) return 1;
   return smoothstep(comp.enterDay - 6, comp.enterDay, day);
+}
+
+export function getCompetitorAtDay(comp: CompetitorSpec, day: number): ResolvedCompetitor {
+  const presence = competitorPresence(comp, day);
+  const frames = comp.history;
+  const first = frames[0];
+  const last = frames[frames.length - 1];
+
+  let price = comp.pricePerImg;
+  let pack = comp.packImages;
+
+  if (first && last) {
+    if (day <= first.day) {
+      price = first.pricePerImg;
+      pack = first.packImages;
+    } else if (day >= last.day) {
+      price = last.pricePerImg;
+      pack = last.packImages;
+    } else {
+      for (let i = 0; i < frames.length - 1; i++) {
+        const a = frames[i];
+        const b = frames[i + 1];
+        if (!a || !b) continue;
+        if (day >= a.day && day <= b.day) {
+          const span = Math.max(1, b.day - a.day);
+          const t = smoothstep(0, 1, (day - a.day) / span);
+          price = a.pricePerImg + (b.pricePerImg - a.pricePerImg) * t;
+          pack = a.packImages + (b.packImages - a.packImages) * t;
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    ...comp,
+    currentPricePerImg: price,
+    currentPackImages: Math.round(pack),
+    presence,
+    liveTag: `€${price.toFixed(3)}/img · ${comp.modeTag}`,
+  };
 }
 
 function mulberry32(seed: number): () => number {
@@ -234,8 +307,9 @@ export interface AgentDecision {
 }
 
 export function decideAgentChoice(agent: AgentSeed, offer: OfferPosition, day: number): AgentDecision {
-  const pixelOn = competitorPresence(RIVAL_PIXELFORGE, day);
-  const imaginaOn = competitorPresence(RIVAL_IMAGINA, day);
+  const resolved = COMPETITORS.map((c) => getCompetitorAtDay(c, day));
+  const pixelOn = resolved[0]?.presence ?? 0;
+  const imaginaOn = resolved[1]?.presence ?? 0;
   const rivalPressure = Math.max(pixelOn, imaginaOn);
 
   const youBias = (((agent.id * 17) % 11) - 5) * 0.015;
@@ -248,26 +322,25 @@ export function decideAgentChoice(agent: AgentSeed, offer: OfferPosition, day: n
   let targetPrice = offer.pricePerImg + agent.restDx;
   let targetPack = offer.packImages + agent.restDy;
 
-  for (const comp of COMPETITORS) {
-    const presence = competitorPresence(comp, day);
-    if (presence < 0.08) continue;
+  for (const comp of resolved) {
+    if (comp.presence < 0.08) continue;
     const compBias = (((agent.id * 29 + comp.name.length * 7) % 11) - 5) * 0.016;
     const rawUtil =
       scoreOfferUtility(
         agent,
-        comp.pricePerImg,
-        comp.packImages,
+        comp.currentPricePerImg,
+        comp.currentPackImages,
         comp.billingMode,
         comp.quality,
         rivalPressure,
       ) + compBias;
-    const util = rawUtil - (1 - presence) * 0.65;
+    const util = rawUtil - (1 - comp.presence) * 0.65;
 
     if (util > bestUtil) {
       bestUtil = util;
       bestVendor = comp.id;
-      targetPrice = comp.pricePerImg + agent.restDx;
-      targetPack = comp.packImages + agent.restDy;
+      targetPrice = comp.currentPricePerImg + agent.restDx;
+      targetPack = comp.currentPackImages + agent.restDy;
     }
   }
 

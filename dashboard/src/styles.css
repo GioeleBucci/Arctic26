@@ -69,16 +69,50 @@ button {
   flex-shrink: 0;
 }
 
+.brand-left {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
 .brand {
+  border: none;
+  background: transparent;
   display: inline-flex;
   align-items: center;
   gap: 9px;
+  color: var(--fjord);
 }
 
 .wordmark {
   font-weight: 700;
   font-size: 14px;
   letter-spacing: 0.16em;
+}
+
+.route-nav {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+}
+
+.nav-tab {
+  border: none;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  padding: 5px 12px;
+  font-size: 11px;
+  color: var(--slate);
+}
+
+.nav-tab:last-child {
+  border-right: none;
+}
+
+.nav-tab.active {
+  background: var(--fjord);
+  color: var(--white);
+  font-weight: 600;
 }
 
 .top-actions {
@@ -112,17 +146,6 @@ button {
 
 .ghost-btn:hover {
   border-color: var(--fjord);
-}
-
-.ghost-btn.is-active {
-  background: var(--cobalt);
-  border-color: var(--cobalt);
-  color: var(--white);
-}
-
-.ghost-btn.is-ready {
-  border-color: var(--cobalt);
-  color: var(--cobalt);
 }
 
 .primary-btn {
@@ -235,16 +258,11 @@ h1 em {
   margin: 6px 0 8px;
 }
 
-.cut-num,
-.cut-idle {
+.cut-num {
   font-size: 58px;
   font-weight: 700;
   letter-spacing: -0.05em;
   line-height: 0.95;
-}
-
-.cut-idle {
-  color: var(--line-strong);
 }
 
 .cut-ci {
@@ -302,26 +320,6 @@ h1 em {
   color: var(--fjord);
 }
 
-/* Bottom CTA / Quote */
-.launch-box {
-  padding-top: 12px;
-}
-
-.launch-btn {
-  width: 100%;
-  border: 1px solid var(--cobalt);
-  background: var(--cobalt);
-  color: var(--white);
-  padding: 13px 16px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-}
-
-.launch-btn:hover {
-  background: #173fb2;
-}
-
 .quote-block {
   padding-top: 14px;
   border-top: 1px solid var(--line);
@@ -346,6 +344,13 @@ h1 em {
   display: flex;
   flex-direction: column;
   background: var(--white);
+  min-height: 0;
+}
+
+.map-stage-wrap {
+  flex: 1;
+  position: relative;
+  display: flex;
   min-height: 0;
 }
 
@@ -426,7 +431,7 @@ h1 em {
 
 .axis-title-x {
   position: absolute;
-  bottom: 46px;
+  bottom: 72px;
   right: 18px;
   font-size: 12.5px;
   font-weight: 600;
@@ -439,7 +444,7 @@ h1 em {
 
 .axis-label-x {
   position: absolute;
-  bottom: 12px;
+  bottom: 38px;
   transform: translateX(-50%);
   font-size: 12.5px;
   font-weight: 500;
@@ -449,7 +454,7 @@ h1 em {
   border: 1px solid var(--line);
 }
 
-/* BIGGER, DISTINCTIVE COMPETITOR BRAND MARKERS */
+/* BIGGER COMPETITOR BRAND MARKERS */
 .comp-marker {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -597,49 +602,58 @@ h1 em {
   color: var(--cobalt);
 }
 
-/* Bottom Docks */
-.after-dock {
-  height: 54px;
-  padding: 0 24px;
-  border-top: 1px solid var(--line);
-  background: var(--snow);
-  display: flex;
+/* Pull-Up Time Handle at Bottom Center */
+.time-pull-tab {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  font-size: 11.5px;
-  color: var(--slate);
-  flex-shrink: 0;
-}
-
-.after-dock strong {
-  color: var(--cobalt);
-}
-
-.time-enter-btn {
+  gap: 8px;
   border: 1px solid var(--fjord);
-  background: var(--white);
-  color: var(--fjord);
-  padding: 6px 13px;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.time-enter-btn:hover {
+  border-bottom: none;
   background: var(--fjord);
   color: var(--white);
+  padding: 7px 16px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  font-weight: 500;
+  box-shadow: 0 -2px 10px rgba(10, 19, 34, 0.14);
 }
 
-/* Time Mode Slider Dock */
+.time-pull-tab.open {
+  background: var(--snow);
+  color: var(--fjord);
+  border-color: var(--line-strong);
+  box-shadow: none;
+}
+
+.pull-arrow {
+  font-size: 9px;
+}
+
+/* Collapsible Slide-Up Time Slider Tray */
+.timeline-tray {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 220ms ease;
+  flex-shrink: 0;
+}
+
+.timeline-tray.open {
+  max-height: 86px;
+}
+
 .timeline-dock {
-  height: 76px;
+  height: 82px;
   padding: 0 28px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-strong);
   background: var(--snow);
   display: flex;
   align-items: center;
   gap: 20px;
-  flex-shrink: 0;
 }
 
 .play-btn {
@@ -718,6 +732,202 @@ h1 em {
 
 .ms-btn.active .ms-date {
   color: var(--cobalt);
+}
+
+/* /simulation CONTROL ROOM */
+.sim-page {
+  flex: 1;
+  overflow-y: auto;
+  padding: 32px 40px 44px;
+  background: var(--snow);
+}
+
+.sim-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-bottom: 22px;
+  border-bottom: 1.5px solid var(--fjord);
+  margin-bottom: 26px;
+}
+
+.sim-kicker {
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  color: var(--cobalt);
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.sim-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+}
+
+.sim-badge {
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  color: var(--slate);
+}
+
+.sim-grid {
+  display: grid;
+  grid-template-columns: 440px 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.sim-panel {
+  background: var(--white);
+  border: 1px solid var(--line-strong);
+  padding: 22px 24px;
+}
+
+.sim-panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--fjord);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+
+.sim-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.sim-field label {
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+
+.sim-input {
+  border: 1px solid var(--line-strong);
+  background: var(--snow);
+  color: var(--fjord);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.sim-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 12px;
+}
+
+.sim-subhead {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 14px 0 8px;
+}
+
+.sim-variants {
+  border-top: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+
+.sim-var-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+
+.sv-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sv-meta {
+  font-size: 10.5px;
+  color: var(--slate);
+  margin-top: 2px;
+}
+
+.sv-id {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.sim-launch-btn {
+  width: 100%;
+  border: 1px solid var(--cobalt);
+  background: var(--cobalt);
+  color: var(--white);
+  padding: 12px 16px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sim-notice {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--snow);
+  border-left: 2.5px solid var(--cobalt);
+  font-size: 11px;
+  color: var(--slate);
+  line-height: 1.45;
+}
+
+.sim-table {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sim-trace {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--snow);
+}
+
+.st-top,
+.st-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.st-mission {
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+.st-reason {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 15.5px;
+  margin: 5px 0 8px;
+  color: var(--fjord);
+}
+
+.sim-purchase {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  background: var(--snow);
+  font-size: 11.5px;
+}
+
+.sim-unverified {
+  color: var(--amber);
+  font-weight: 600;
+  font-size: 10.5px;
 }
 
 /* Insights Drawer */
@@ -862,7 +1072,8 @@ h1 em {
     height: auto;
     overflow: visible;
   }
-  .main-split {
+  .main-split,
+  .sim-grid {
     grid-template-columns: 1fr;
   }
   .left-rail {
