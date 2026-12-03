@@ -479,8 +479,15 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 7px 0;
+  padding: 7px 6px;
+  margin: 0 -6px;
   border-bottom: 1px solid var(--line);
+  transition: background 120ms ease;
+}
+
+.rival-row:hover,
+.rival-row.is-hovered {
+  background: rgba(29, 78, 216, 0.06);
 }
 
 .rival-row:last-child {
@@ -659,9 +666,20 @@ button {
   position: absolute;
   transform: translate(-50%, -50%);
   z-index: 6;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   display: flex;
   align-items: center;
+  transition: opacity 120ms ease;
+}
+
+.comp-marker:hover,
+.comp-marker.is-hovered {
+  z-index: 15;
+}
+
+.dither-map.is-panning .comp-marker {
+  pointer-events: none;
 }
 
 .comp-icon-box {
@@ -675,6 +693,17 @@ button {
   flex-shrink: 0;
   overflow: hidden;
   padding: 4px;
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.comp-marker:hover .comp-icon-box,
+.comp-marker.is-hovered .comp-icon-box {
+  border-color: var(--cobalt);
+  box-shadow: 0 6px 18px rgba(10, 19, 34, 0.22);
+  transform: scale(1.06);
 }
 
 .comp-logo-img {
@@ -695,12 +724,37 @@ button {
   flex-direction: column;
   gap: 1px;
   box-shadow: 0 2px 6px rgba(10, 19, 34, 0.08);
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.comp-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -10px;
+  width: 10px;
+}
+
+.comp-marker:hover .comp-card,
+.comp-marker.is-hovered .comp-card {
+  background: var(--white);
+  border-color: var(--cobalt);
+  box-shadow: 0 8px 22px rgba(10, 19, 34, 0.22);
 }
 
 .comp-marker.flip .comp-card {
   left: auto;
   right: 42px;
   text-align: right;
+}
+
+.comp-marker.flip .comp-card::before {
+  left: auto;
+  right: -10px;
 }
 
 .comp-name {
@@ -727,6 +781,11 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.you-marker:hover,
+.you-marker.dragging {
+  z-index: 16;
 }
 
 .you-pulse-halo {
@@ -805,7 +864,7 @@ button {
   position: absolute;
   top: 16px;
   right: 16px;
-  z-index: 9;
+  z-index: 18;
   display: flex;
   border: 1px solid var(--line-strong);
   background: rgba(255, 255, 255, 0.95);
@@ -820,12 +879,21 @@ button {
   font-size: 13px;
 }
 
+.map-controls .zoom-readout-btn {
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 54px;
+  padding: 6px 8px;
+  color: var(--slate);
+}
+
 .map-controls button:last-child {
   border-right: none;
 }
 
 .map-controls button:hover {
   background: var(--ice);
+  color: var(--fjord);
 }
 
 .map-controls .reset-btn {
@@ -839,7 +907,7 @@ button {
   bottom: 0;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 10;
+  z-index: 18;
   display: inline-flex;
   align-items: center;
   gap: 8px;

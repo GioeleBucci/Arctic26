@@ -102,11 +102,16 @@ export function App() {
   const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
   const [iteration, setIteration] = useState<number>(0);
   const [tick, setTick] = useState<number>(0);
+  const [runEpoch, setRunEpoch] = useState<number>(0);
   const [stepVector, setStepVector] = useState<{ from: OfferPosition; to: OfferPosition } | null>(null);
   const [triedHistory, setTriedHistory] = useState<TriedPricePoint[]>([]);
+  const [hoveredCompetitorId, setHoveredCompetitorId] = useState<string | null>(null);
   const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
 
   const glideRafRef = useRef<number>(0);
+  const kickoffTimeoutRef = useRef<number>(0);
+  const motionGenRef = useRef<number>(0);
+  const iterationRef = useRef<number>(0);
   const offerRef = useRef<OfferPosition>(offer);
   offerRef.current = offer;
 
@@ -140,29 +145,46 @@ export function App() {
     void refreshMarket();
   }, [refreshMarket]);
 
-  useEffect(
-    () => () => {
-      if (glideRafRef.current) window.cancelAnimationFrame(glideRafRef.current);
-    },
-    [],
-  );
+  const cancelActiveMotion = useCallback(() => {
+    motionGenRef.current += 1;
+    if (glideRafRef.current) {
+      window.cancelAnimationFrame(glideRafRef.current);
+      glideRafRef.current = 0;
+    }
+    if (kickoffTimeoutRef.current) {
+      window.clearTimeout(kickoffTimeoutRef.current);
+      kickoffTimeoutRef.current = 0;
+    }
+  }, []);
+
+  useEffect(() => () => cancelActiveMotion(), [cancelActiveMotion]);
 
   /** Smoothly animates LumenFrame along its current optimization vector arrow. */
-  const glideToOffer = useCallback((from: OfferPosition, to: OfferPosition) => {
-    if (glideRafRef.current) window.cancelAnimationFrame(glideRafRef.current);
+  const glideToOffer = useCallback((from: OfferPosition, to: OfferPosition, expectedGen?: number) => {
+    if (glideRafRef.current) {
+      window.cancelAnimationFrame(glideRafRef.current);
+      glideRafRef.current = 0;
+    }
+    const gen = expectedGen ?? ++motionGenRef.current;
     const duration = 920;
     const t0 = performance.now();
 
     const frame = (now: number) => {
+      if (motionGenRef.current !== gen) {
+        glideRafRef.current = 0;
+        return;
+      }
       const raw = Math.min(1, (now - t0) / duration);
       const ease = 1 - (1 - raw) ** 3;
       const p = from.pricePerImg + (to.pricePerImg - from.pricePerImg) * ease;
       const v = from.packImages + (to.packImages - from.packImages) * ease;
-      setOffer({
+      const nextFrame: OfferPosition = {
         pricePerImg: Math.round(p * 500) / 500,
         packImages: Math.round(v / 5) * 5,
-        billingMode: from.billingMode,
-      });
+        billingMode: to.billingMode,
+      };
+      offerRef.current = nextFrame;
+      setOffer(nextFrame);
       if (raw < 1) {
         glideRafRef.current = window.requestAnimationFrame(frame);
       } else {
@@ -182,54 +204,55 @@ export function App() {
   }, [started, isOptimizing]);
 
   // Every ~2.4s, LumenFrame computes a noisy optimization vector and moves along it!
+  // Includes runEpoch so restarting/switching billing mode resets the 2.4s cadence cleanly.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runEpoch intentionally resets the interval phase
   useEffect(() => {
     if (!started || !isOptimizing) return;
 
     const timer = window.setInterval(() => {
       const cur = offerRef.current;
-      setIteration((prevIter) => {
-        const nextIter = prevIter + 1;
-        const { nextOffer, noiseDelta, converged } = computeNextOptimizationStep(
-          cur,
-          nextIter,
-          clampedDay,
-          competitors,
-          scale,
-          empiricalBias,
-        );
+      const nextIter = iterationRef.current + 1;
+      iterationRef.current = nextIter;
+      setIteration(nextIter);
 
-        setStepVector({ from: cur, to: nextOffer });
-        const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias);
-        setTriedHistory((hist) =>
-          [
-            {
-              step: nextIter,
-              pricePerImg: nextOffer.pricePerImg,
-              packImages: nextOffer.packImages,
-              youPct: result.youPct,
-              profitPerAgentEur: result.expectedProfitPerAgentEur,
-              noiseDelta,
-              timestamp: nowClock(),
-            },
-            ...hist,
-          ].slice(0, 14),
-        );
+      const { nextOffer, noiseDelta, converged } = computeNextOptimizationStep(
+        cur,
+        nextIter,
+        clampedDay,
+        competitors,
+        scale,
+        empiricalBias,
+      );
 
+      const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias);
+      setTriedHistory((hist) =>
+        [
+          {
+            step: nextIter,
+            pricePerImg: nextOffer.pricePerImg,
+            packImages: nextOffer.packImages,
+            youPct: result.youPct,
+            profitPerAgentEur: result.expectedProfitPerAgentEur,
+            noiseDelta,
+            timestamp: nowClock(),
+          },
+          ...hist,
+        ].slice(0, 14),
+      );
+
+      if (converged && nextIter >= 12) {
+        setStepVector(null);
         glideToOffer(cur, nextOffer);
+        setIsOptimizing(false);
+        return;
+      }
 
-        if (converged && nextIter >= 10) {
-          // Keep gentle refinement running or settle cleanly after 12 steps
-          if (nextIter >= 12) {
-            setIsOptimizing(false);
-            setStepVector(null);
-          }
-        }
-        return nextIter;
-      });
+      setStepVector({ from: cur, to: nextOffer });
+      glideToOffer(cur, nextOffer);
     }, 2400);
 
     return () => window.clearInterval(timer);
-  }, [started, isOptimizing, clampedDay, competitors, scale, empiricalBias, glideToOffer]);
+  }, [started, isOptimizing, runEpoch, clampedDay, competitors, scale, empiricalBias, glideToOffer]);
 
   // History timeline playback
   useEffect(() => {
@@ -246,16 +269,31 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [playingTime, totalDays]);
 
-  function startSwarmRun(customStart?: OfferPosition) {
-    const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
+  function beginOptimization(
+    startPt: OfferPosition,
+    overrides?: {
+      dayOverride?: number;
+      competitorsOverride?: CompetitorSpec[];
+      scaleOverride?: typeof scale;
+    },
+  ) {
+    cancelActiveMotion();
+    const gen = motionGenRef.current;
+    const evalDay = overrides?.dayOverride ?? clampedDay;
+    const evalComps = overrides?.competitorsOverride ?? competitors;
+    const evalScale = overrides?.scaleOverride ?? scale;
+
+    offerRef.current = startPt;
     setOffer(startPt);
     setStarted(true);
     setIsOptimizing(true);
+    iterationRef.current = 1;
     setIteration(1);
     setTick(1);
+    setRunEpoch((prev) => prev + 1);
 
-    const firstEval = computeMarketCut(startPt, clampedDay, competitors, scale, empiricalBias);
-    const firstNext = computeNextOptimizationStep(startPt, 1, clampedDay, competitors, scale, empiricalBias);
+    const firstEval = computeMarketCut(startPt, evalDay, evalComps, evalScale, empiricalBias);
+    const firstNext = computeNextOptimizationStep(startPt, 1, evalDay, evalComps, evalScale, empiricalBias);
     setStepVector({ from: startPt, to: firstNext.nextOffer });
     setTriedHistory([
       {
@@ -269,38 +307,59 @@ export function App() {
       },
     ]);
 
-    // Kick off first gentle movement right after 900ms so user sees immediate motion
-    window.setTimeout(() => {
-      glideToOffer(startPt, firstNext.nextOffer);
-    }, 650);
+    kickoffTimeoutRef.current = window.setTimeout(() => {
+      kickoffTimeoutRef.current = 0;
+      if (motionGenRef.current !== gen) return;
+      glideToOffer(startPt, firstNext.nextOffer, gen);
+    }, 520);
+  }
+
+  function pauseOptimization() {
+    cancelActiveMotion();
+    setStepVector(null);
+    setIsOptimizing(false);
+  }
+
+  function startSwarmRun(customStart?: OfferPosition) {
+    const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
+    beginOptimization(startPt);
   }
 
   function switchDataMode(next: DataMode) {
     if (next === dataMode) return;
+    cancelActiveMotion();
     setDataMode(next);
     setPlayingTime(false);
+    setHoveredCompetitorId(null);
     const nextDay = next === "market" ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
     const nextStart = next === "market" ? START_LIVE_OFFER : START_MOCK_OFFER;
+    const nextComps = next === "market" ? liveCompetitors : MOCK_COMPETITORS;
+    const nextScale = next === "market" ? LIVE_SCALE : MOCK_SCALE;
     setDay(nextDay);
-    setOffer(nextStart);
-    setTriedHistory([]);
-    setStepVector(null);
     if (started) {
-      setIsOptimizing(true);
-      setIteration(1);
-      setTick(1);
+      beginOptimization(nextStart, {
+        dayOverride: nextDay,
+        competitorsOverride: nextComps,
+        scaleOverride: nextScale,
+      });
+    } else {
+      offerRef.current = nextStart;
+      setOffer(nextStart);
+      setTriedHistory([]);
+      setStepVector(null);
     }
   }
 
   function handleSelectBillingMode(mode: PricingModel) {
+    const cur = offerRef.current;
+    if (cur.billingMode === mode && isOptimizing) return;
     const preset = BILLING_MODES.find((b) => b.id === mode);
     const nextPt: OfferPosition = {
-      pricePerImg: offer.pricePerImg,
-      packImages: preset?.defaultPackImages ?? offer.packImages,
+      pricePerImg: cur.pricePerImg,
+      packImages: cur.billingMode === mode ? cur.packImages : (preset?.defaultPackImages ?? cur.packImages),
       billingMode: mode,
     };
-    setOffer(nextPt);
-    setIsOptimizing(true);
+    beginOptimization(nextPt);
   }
 
   async function handleTriggerRivalChange() {
@@ -311,7 +370,7 @@ export function App() {
       await triggerControlledPriceCut(shouldReset);
       setDay(LIVE_TOTAL_DAYS);
       await refreshMarket();
-      setIsOptimizing(true); // Automatically resume re-optimizing after competitor price cut!
+      beginOptimization(offerRef.current, { dayOverride: LIVE_TOTAL_DAYS });
       window.setTimeout(() => {
         void refreshMarket();
       }, 2500);
@@ -516,7 +575,7 @@ export function App() {
           <button
             type="button"
             className="ghost-btn"
-            onClick={() => (isOptimizing ? setIsOptimizing(false) : startSwarmRun(offer))}
+            onClick={() => (isOptimizing ? pauseOptimization() : startSwarmRun(offerRef.current))}
           >
             {isOptimizing ? "Pause search" : "Re-optimize"}
           </button>
@@ -604,8 +663,16 @@ export function App() {
               <div className="rival-list">
                 {activeCompetitors.map((comp) => {
                   const share = stats.rivalCounts[comp.id] ?? 0;
+                  const isHovered = hoveredCompetitorId === comp.id;
                   return (
-                    <div key={comp.id} className="rival-row">
+                    <div
+                      key={comp.id}
+                      className={`rival-row ${isHovered ? "is-hovered" : ""}`}
+                      onPointerEnter={() => setHoveredCompetitorId(comp.id)}
+                      onPointerLeave={() =>
+                        setHoveredCompetitorId((prev) => (prev === comp.id ? null : prev))
+                      }
+                    >
                       <div className="r-left">
                         {comp.logoSrc ? <img src={comp.logoSrc} alt="" className="r-mini-logo" /> : null}
                         <div>
@@ -640,18 +707,29 @@ export function App() {
               isOptimizing={isOptimizing}
               liveRuns={swarm.selectedRuns}
               empiricalBias={empiricalBias}
+              hoveredCompetitorId={hoveredCompetitorId}
+              onHoverCompetitor={setHoveredCompetitorId}
               canReset={true}
               onMoveOffer={(pos) => {
-                setOffer({
+                cancelActiveMotion();
+                const nextPt: OfferPosition = {
                   pricePerImg: pos.pricePerImg,
                   packImages: pos.packImages,
-                  billingMode: offer.billingMode,
-                });
+                  billingMode: offerRef.current.billingMode,
+                };
+                offerRef.current = nextPt;
+                setOffer(nextPt);
+                setStepVector(null);
+                iterationRef.current = 1;
+                setIteration(1);
                 setIsOptimizing(true);
+                setRunEpoch((prev) => prev + 1);
               }}
               onResetAll={() => {
                 setDay(totalDays);
-                startSwarmRun(isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
+                beginOptimization(isMarket ? START_LIVE_OFFER : START_MOCK_OFFER, {
+                  dayOverride: totalDays,
+                });
               }}
             />
 

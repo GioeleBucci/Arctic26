@@ -27,12 +27,14 @@ interface DynamicDitherMapProps {
   /** Real Swarm Runner AgentRun rows when connected */
   liveRuns?: AgentRun[];
   empiricalBias?: number;
+  hoveredCompetitorId?: string | null;
+  onHoverCompetitor?: (id: string | null) => void;
   onMoveOffer?: (next: { pricePerImg: number; packImages: number }) => void;
   onResetAll?: () => void;
   canReset?: boolean;
 }
 
-interface Viewport {
+export interface Viewport {
   centerPrice: number;
   centerPack: number;
   spanPrice: number;
@@ -60,6 +62,79 @@ const COARSE_H = 56;
 const DITHER_W = 360;
 const DITHER_H = 240;
 const MAX_TRAIL = 8;
+const DEFAULT_CENTER_PACK = 235;
+const DEFAULT_SPAN_PACK = 465;
+const MIN_ZOOM_SPAN_FACTOR = 0.16; // up to ~6.25x zoom in
+const MAX_ZOOM_SPAN_FACTOR = 2.5; // up to 0.4x zoom out
+
+export function clampViewport(v: Viewport, sc: MapScaleConfig): Viewport {
+  const spanPrice = Math.max(
+    sc.defaultSpanPrice * MIN_ZOOM_SPAN_FACTOR,
+    Math.min(sc.defaultSpanPrice * MAX_ZOOM_SPAN_FACTOR, v.spanPrice),
+  );
+  const spanPack = Math.max(
+    DEFAULT_SPAN_PACK * MIN_ZOOM_SPAN_FACTOR,
+    Math.min(DEFAULT_SPAN_PACK * MAX_ZOOM_SPAN_FACTOR, v.spanPack),
+  );
+  const minCenterPrice = Math.max(0.002, sc.minPrice - sc.defaultSpanPrice * 0.25);
+  const maxCenterPrice = sc.maxPrice + sc.defaultSpanPrice * 0.45;
+  return {
+    centerPrice: Math.max(minCenterPrice, Math.min(maxCenterPrice, v.centerPrice)),
+    centerPack: Math.max(20, Math.min(620, v.centerPack)),
+    spanPrice,
+    spanPack,
+  };
+}
+
+export function zoomAroundNormPoint(
+  prev: Viewport,
+  factor: number,
+  nx: number,
+  ny: number,
+  sc: MapScaleConfig,
+): Viewport {
+  const anchorPrice = prev.centerPrice - prev.spanPrice / 2 + nx * prev.spanPrice;
+  const anchorPack = prev.centerPack + prev.spanPack / 2 - ny * prev.spanPack;
+  const nextSpanPrice = Math.max(
+    sc.defaultSpanPrice * MIN_ZOOM_SPAN_FACTOR,
+    Math.min(sc.defaultSpanPrice * MAX_ZOOM_SPAN_FACTOR, prev.spanPrice * factor),
+  );
+  const nextSpanPack = Math.max(
+    DEFAULT_SPAN_PACK * MIN_ZOOM_SPAN_FACTOR,
+    Math.min(DEFAULT_SPAN_PACK * MAX_ZOOM_SPAN_FACTOR, prev.spanPack * factor),
+  );
+  return clampViewport(
+    {
+      centerPrice: anchorPrice + (0.5 - nx) * nextSpanPrice,
+      centerPack: anchorPack - (0.5 - ny) * nextSpanPack,
+      spanPrice: nextSpanPrice,
+      spanPack: nextSpanPack,
+    },
+    sc,
+  );
+}
+
+export function computeNiceTicks(
+  minVal: number,
+  maxVal: number,
+  targetCount: number,
+  minAllowed: number,
+  minStep = 0,
+): { ticks: number[]; step: number } {
+  const span = maxVal - minVal;
+  if (!(span > 0)) return { ticks: [], step: 1 };
+  const rough = span / Math.max(2, targetCount);
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const res = rough / mag;
+  const mult = res <= 1.5 ? 1 : res <= 3.2 ? 2 : res <= 7 ? 5 : 10;
+  const step = Math.max(minStep, mult * mag);
+  const start = Math.ceil(Math.max(minAllowed, minVal) / step) * step;
+  const ticks: number[] = [];
+  for (let v = start; v <= maxVal + step * 1e-6 && ticks.length < 24; v += step) {
+    ticks.push(Number(v.toPrecision(10)));
+  }
+  return { ticks, step };
+}
 
 function FallbackMark({ id }: { id: string }) {
   if (id === "cmp_pixelforge") {
@@ -108,6 +183,8 @@ export function DynamicDitherMap({
   isOptimizing,
   liveRuns = [],
   empiricalBias = 0,
+  hoveredCompetitorId = null,
+  onHoverCompetitor,
   onMoveOffer,
   onResetAll,
   canReset = false,
@@ -119,16 +196,19 @@ export function DynamicDitherMap({
   const defaultViewForScale = useCallback(
     (sc: MapScaleConfig): Viewport => ({
       centerPrice: sc.defaultCenterPrice,
-      centerPack: 235,
+      centerPack: DEFAULT_CENTER_PACK,
       spanPrice: sc.defaultSpanPrice,
-      spanPack: 465,
+      spanPack: DEFAULT_SPAN_PACK,
     }),
     [],
   );
 
   const [view, setView] = useState<Viewport>(() => defaultViewForScale(scale));
-  const [dragMode, setDragMode] = useState<"none" | "pan" | "offer">("none");
+  const [dragMode, setDragMode] = useState<"none" | "pan" | "pinch" | "offer">("none");
+  const [localHoveredCompId, setLocalHoveredCompId] = useState<string | null>(null);
   const dragOrigin = useRef<{ clientX: number; clientY: number; startView: Viewport } | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchOriginRef = useRef<{ dist: number; nx: number; ny: number; startView: Viewport } | null>(null);
 
   useEffect(() => {
     setView(defaultViewForScale(scale));
@@ -136,6 +216,40 @@ export function DynamicDitherMap({
 
   const stateRef = useRef({ day, offer, competitors, scale, view, liveRuns, empiricalBias });
   stateRef.current = { day, offer, competitors, scale, view, liveRuns, empiricalBias };
+
+  // Smooth wheel & trackpad-pinch zoom anchored at the cursor
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-handle='control']")) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const normDelta = e.deltaMode === 1 ? e.deltaY * 20 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
+      const sensitivity = e.ctrlKey ? 0.0075 : 0.0018;
+      const expArg = Math.max(-0.45, Math.min(0.45, normDelta * sensitivity));
+      const factor = Math.exp(expArg);
+      setView((prev) => zoomAroundNormPoint(prev, factor, nx, ny, stateRef.current.scale));
+    };
+    const onDoubleClick = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest("[data-handle='offer']")) return;
+      if ((e.target as HTMLElement | null)?.closest("[data-handle='control']")) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      setView((prev) => zoomAroundNormPoint(prev, 0.68, nx, ny, stateRef.current.scale));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("dblclick", onDoubleClick);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("dblclick", onDoubleClick);
+    };
+  }, []);
 
   const particlesRef = useRef<LiveParticle[] | null>(null);
   if (particlesRef.current === null) {
@@ -466,6 +580,29 @@ export function DynamicDitherMap({
     if ((e.target as HTMLElement).closest("[data-handle='offer']")) return;
     if ((e.target as HTMLElement).closest("[data-handle='control']")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2 && stageRef.current) {
+      const pts = [...activePointersRef.current.values()];
+      const p0 = pts[0];
+      const p1 = pts[1];
+      const rect = stageRef.current.getBoundingClientRect();
+      if (p0 && p1 && rect.width > 0 && rect.height > 0) {
+        const dist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+        const midX = (p0.x + p1.x) / 2;
+        const midY = (p0.y + p1.y) / 2;
+        pinchOriginRef.current = {
+          dist,
+          nx: Math.max(0, Math.min(1, (midX - rect.left) / rect.width)),
+          ny: Math.max(0, Math.min(1, (midY - rect.top) / rect.height)),
+          startView: view,
+        };
+        setDragMode("pinch");
+        dragOrigin.current = null;
+        return;
+      }
+    }
+
     setDragMode("pan");
     dragOrigin.current = { clientX: e.clientX, clientY: e.clientY, startView: view };
   }
@@ -478,20 +615,38 @@ export function DynamicDitherMap({
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (dragMode === "pinch" && pinchOriginRef.current && activePointersRef.current.size >= 2) {
+      const pts = [...activePointersRef.current.values()];
+      const p0 = pts[0];
+      const p1 = pts[1];
+      if (!p0 || !p1) return;
+      const curDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+      const factor = pinchOriginRef.current.dist / curDist;
+      const { startView, nx, ny } = pinchOriginRef.current;
+      setView(zoomAroundNormPoint(startView, factor, nx, ny, scale));
+      return;
+    }
+
     if (dragMode === "pan" && dragOrigin.current && stageRef.current) {
       const rect = stageRef.current.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
       const dx = (e.clientX - dragOrigin.current.clientX) / rect.width;
       const dy = (e.clientY - dragOrigin.current.clientY) / rect.height;
       const sv = dragOrigin.current.startView;
-      setView({
-        ...sv,
-        centerPrice: Math.max(
-          scale.minPrice + 0.01,
-          Math.min(scale.maxPrice - 0.01, sv.centerPrice - dx * sv.spanPrice),
+      setView(
+        clampViewport(
+          {
+            ...sv,
+            centerPrice: sv.centerPrice - dx * sv.spanPrice,
+            centerPack: sv.centerPack + dy * sv.spanPack,
+          },
+          scale,
         ),
-        centerPack: Math.max(80, Math.min(410, sv.centerPack + dy * sv.spanPack)),
-      });
+      );
     } else if (dragMode === "offer" && onMoveOffer) {
       const pt = clientToWorld(e.clientX, e.clientY);
       if (pt) onMoveOffer(pt);
@@ -499,6 +654,7 @@ export function DynamicDitherMap({
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLElement>) {
+    activePointersRef.current.delete(e.pointerId);
     if (dragMode !== "none") {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -506,19 +662,26 @@ export function DynamicDitherMap({
         // ignore
       }
     }
-    setDragMode("none");
-    dragOrigin.current = null;
+    if (activePointersRef.current.size === 0) {
+      setDragMode("none");
+      dragOrigin.current = null;
+      pinchOriginRef.current = null;
+    } else if (activePointersRef.current.size === 1) {
+      const remaining = [...activePointersRef.current.values()][0];
+      if (remaining) {
+        setDragMode("pan");
+        dragOrigin.current = { clientX: remaining.x, clientY: remaining.y, startView: view };
+        pinchOriginRef.current = null;
+      }
+    }
   }
 
   function zoomBy(factor: number) {
-    setView((prev) => ({
-      ...prev,
-      spanPrice: Math.max(
-        scale.defaultSpanPrice * 0.45,
-        Math.min(scale.defaultSpanPrice * 1.4, prev.spanPrice * factor),
-      ),
-      spanPack: Math.max(200, Math.min(600, prev.spanPack * factor)),
-    }));
+    setView((prev) => zoomAroundNormPoint(prev, factor, 0.5, 0.5, scale));
+  }
+
+  function handleFitView() {
+    setView(defaultViewForScale(scale));
   }
 
   function handleReset() {
@@ -528,7 +691,11 @@ export function DynamicDitherMap({
 
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
   const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day));
-  const packTicks = [50, 150, 250, 350, 450];
+  const { ticks: priceTicks, step: priceTickStep } = computeNiceTicks(minPrice, maxPrice, 6, 0.002, 0.002);
+  const { ticks: packTicks } = computeNiceTicks(minPack, maxPack, 5, 10, 5);
+  const priceDecimals = priceTickStep < 0.01 ? 3 : 2;
+  const zoomPct = Math.round((scale.defaultSpanPrice / view.spanPrice) * 100);
+  const activeHoveredCompId = dragMode === "none" ? (hoveredCompetitorId ?? localHoveredCompId) : null;
 
   // Breadcrumb path of prices LumenFrame has actually tried
   const triedScreenPts = triedHistory.map((pt) => {
@@ -563,13 +730,14 @@ export function DynamicDitherMap({
 
   const isPanned =
     Math.abs(view.centerPrice - scale.defaultCenterPrice) > 0.002 ||
-    Math.abs(view.centerPack - 235) > 5 ||
-    Math.abs(view.spanPrice - scale.defaultSpanPrice) > 0.002;
+    Math.abs(view.centerPack - DEFAULT_CENTER_PACK) > 5 ||
+    Math.abs(view.spanPrice - scale.defaultSpanPrice) > 0.002 ||
+    Math.abs(view.spanPack - DEFAULT_SPAN_PACK) > 5;
 
   return (
     <div
       ref={stageRef}
-      className={`dither-map ${dragMode === "pan" ? "is-panning" : ""}`}
+      className={`dither-map ${dragMode === "pan" || dragMode === "pinch" ? "is-panning" : ""}`}
       onPointerDown={handleSurfaceDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -587,13 +755,13 @@ export function DynamicDitherMap({
 
         {/* Coordinate Hairlines */}
         <g stroke="#0A1322" strokeOpacity="0.09" strokeWidth="1">
-          {scale.priceTicks.map((p) => {
-            const { xPct } = worldToPct(p, 200);
+          {priceTicks.map((p) => {
+            const { xPct } = worldToPct(p, view.centerPack);
             if (xPct < 0 || xPct > 100) return null;
             return <line key={p} x1={xPct * 10} y1="0" x2={xPct * 10} y2="1000" />;
           })}
           {packTicks.map((v) => {
-            const { yPct } = worldToPct(scale.defaultCenterPrice, v);
+            const { yPct } = worldToPct(view.centerPrice, v);
             if (yPct < 0 || yPct > 100) return null;
             return <line key={v} x1="0" y1={yPct * 10} x2="1000" y2={yPct * 10} />;
           })}
@@ -702,7 +870,7 @@ export function DynamicDitherMap({
           if (yPct < 9 || yPct > 88) return null;
           return (
             <span key={v} className="axis-label-y" style={{ top: `${yPct}%` }}>
-              {v} img
+              {Math.round(v)} img
             </span>
           );
         })}
@@ -710,12 +878,12 @@ export function DynamicDitherMap({
 
       <div className="axis-x mono" aria-hidden="true">
         <span className="axis-title-x">PRICE PER IMAGE (€ / IMG) →</span>
-        {scale.priceTicks.map((p) => {
+        {priceTicks.map((p) => {
           const { xPct } = worldToPct(p, minPack);
           if (xPct < 6 || xPct > 94) return null;
           return (
             <span key={p} className="axis-label-x" style={{ left: `${xPct}%` }}>
-              €{p.toFixed(2)}
+              €{p.toFixed(priceDecimals)}
             </span>
           );
         })}
@@ -725,16 +893,27 @@ export function DynamicDitherMap({
       {resolvedCompetitors.map((comp) => {
         if (comp.presence < 0.08) return null;
         const pos = worldToPct(comp.currentPricePerImg, comp.currentPackImages);
-        if (pos.xPct < -6 || pos.xPct > 106 || pos.yPct < -6 || pos.yPct > 106) return null;
+        if (pos.xPct < -12 || pos.xPct > 112 || pos.yPct < -12 || pos.yPct > 112) return null;
         const flip = pos.xPct > 66;
+        const isHovered = activeHoveredCompId === comp.id;
+        const isDimmed = activeHoveredCompId !== null && !isHovered;
+        const markerOpacity = isHovered ? 1 : isDimmed ? Math.min(comp.presence, 0.72) : comp.presence;
         return (
           <div
             key={comp.id}
-            className={`comp-marker ${flip ? "flip" : ""}`}
+            className={`comp-marker ${flip ? "flip" : ""} ${isHovered ? "is-hovered" : ""}`}
             style={{
               left: `${pos.xPct}%`,
               top: `${pos.yPct}%`,
-              opacity: comp.presence,
+              opacity: markerOpacity,
+            }}
+            onPointerEnter={() => {
+              setLocalHoveredCompId(comp.id);
+              onHoverCompetitor?.(comp.id);
+            }}
+            onPointerLeave={() => {
+              setLocalHoveredCompId((prev) => (prev === comp.id ? null : prev));
+              onHoverCompetitor?.(null);
             }}
           >
             <span className="comp-icon-box">
@@ -779,11 +958,25 @@ export function DynamicDitherMap({
       </button>
 
       <div className="map-controls mono" data-handle="control">
-        <button type="button" onClick={() => zoomBy(0.8)} aria-label="Zoom in">
-          +
-        </button>
-        <button type="button" onClick={() => zoomBy(1.25)} aria-label="Zoom out">
+        <button
+          type="button"
+          onClick={() => zoomBy(1.28)}
+          aria-label="Zoom out"
+          title="Zoom out (scroll down)"
+        >
           −
+        </button>
+        <button
+          type="button"
+          className="zoom-readout-btn"
+          onClick={handleFitView}
+          aria-label="Reset map zoom and pan"
+          title="Fit default map view (100%)"
+        >
+          {zoomPct}%
+        </button>
+        <button type="button" onClick={() => zoomBy(0.78)} aria-label="Zoom in" title="Zoom in (scroll up)">
+          +
         </button>
         {isPanned || canReset ? (
           <button type="button" className="reset-btn" onClick={handleReset}>

@@ -321,9 +321,13 @@ function scoreOfferUtility(
       frictionPenalty += Math.min(0.55, (packs - 2) * 0.14);
     }
   } else {
-    const monthlySpend = pricePerImg * packImages;
+    const plans = Math.max(1, Math.ceil(job / Math.max(30, packImages)));
+    const monthlySpend = plans * pricePerImg * packImages;
     const amortizedUnit = monthlySpend / Math.max(job, 18);
     effectiveUnitCost = pricePerImg * 0.45 + Math.min(scale.maxPrice * 1.4, amortizedUnit) * 0.55;
+    if (plans > 1) {
+      frictionPenalty += Math.min(0.5, (plans - 1) * 0.16);
+    }
     if (job < 230) {
       const smallness = 1 - job / 230;
       frictionPenalty += smallness * agent.lockInAversion * (0.18 + rivalPressure * 0.62);
@@ -442,7 +446,7 @@ export function computeMarketCut(
         offer.billingMode === "usage"
           ? agent.jobImages
           : offer.billingMode === "subscription"
-            ? offer.packImages
+            ? Math.max(1, Math.ceil(agent.jobImages / Math.max(30, offer.packImages))) * offer.packImages
             : Math.max(1, Math.ceil(agent.jobImages / Math.max(10, offer.packImages))) * offer.packImages;
       const revenue = billedImages * offer.pricePerImg;
       const cost = agent.jobImages * UNIT_COST_EUR;
@@ -500,9 +504,18 @@ export function computeOptimizationTrajectory(
     profitPerAgentEur: -1,
   };
 
+  const candidatePacks =
+    currentOffer.billingMode === "subscription"
+      ? [180, 240, 300, 380, 420]
+      : currentOffer.billingMode === "one_time"
+        ? [40, 60, 90, 120, 160]
+        : currentOffer.billingMode === "usage"
+          ? [60, 100, 140, 180]
+          : [80, 120, 150, 220, 300];
+
   for (let pStep = 0; pStep <= 14; pStep++) {
     const price = minP + (pStep / 14) * (maxP - minP);
-    for (const pack of [60, 100, 150, 220, 320]) {
+    for (const pack of candidatePacks) {
       const candidate: OfferPosition = {
         pricePerImg: Math.round(price * 500) / 500,
         packImages: pack,
@@ -567,10 +580,13 @@ export function matchRunToMapVendor(run: AgentRun, competitors: CompetitorSpec[]
 export function formatOfferHeadline(offer: OfferPosition): string {
   const packTotal = offer.pricePerImg * offer.packImages;
   if (offer.billingMode === "usage") {
-    return `€${offer.pricePerImg.toFixed(3)} / img`;
+    return "pay-as-you-go";
   }
   if (offer.billingMode === "subscription") {
     return `€${packTotal.toFixed(0)} / mo`;
+  }
+  if (offer.billingMode === "one_time") {
+    return `€${packTotal.toFixed(2)} one-time`;
   }
   return `€${packTotal.toFixed(2)} pack`;
 }
