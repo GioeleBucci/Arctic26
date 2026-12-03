@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "keenable": { "url": "https://api.keenable.ai/mcp-public" },
+    "keenable-docs": { "url": "https://docs.keenable.ai/mcp" },
+    "creem": { "url": "https://mcp.creem.io/mcp" },
+    "boat-docs": { "url": "https://docs.boat.dev/mcp" }
+  }
+}

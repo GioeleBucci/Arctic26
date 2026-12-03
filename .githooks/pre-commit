@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Turned on by `mise run setup` (git config core.hooksPath .githooks).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+bash scripts/supply-chain-scan.sh
+
+if git diff --cached --name-only | grep -qE '(^|/)\.env$|(^|/)\.secrets/'; then
+  echo "pre-commit: a .env file or a .secrets/ path is staged. Unstage it." >&2
+  exit 1
+fi
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(ts|tsx|js|jsx|mjs|json|css)$' || true)
+if [ -n "$staged" ] && [ -x node_modules/.bin/biome ]; then
+  # shellcheck disable=SC2086
+  node_modules/.bin/biome check --no-errors-on-unmatched $staged
+fi

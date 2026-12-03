@@ -1,0 +1,52 @@
+# Toolchain and tasks for the whole repo. Run `mise install`, then `mise run setup`.
+# Do not install Node, pnpm, Python or uv another way. Docs: https://mise.jdx.dev
+
+[tools]
+node = "24"
+pnpm = "10"
+python = "3.12"
+uv = "latest"
+
+[env]
+_.file = ".env"
+
+[settings]
+experimental = true
+
+[tasks.setup]
+description = "First run: install dependencies and turn on the git hooks"
+run = [
+  "bash scripts/supply-chain-scan.sh",
+  "pnpm install --frozen-lockfile",
+  "bash scripts/supply-chain-scan.sh",
+  "git config core.hooksPath .githooks",
+  "test -f .env || cp .env.example .env",
+]
+
+[tasks.install]
+description = "Install dependencies with the supply-chain scan before and after"
+run = ["bash scripts/supply-chain-scan.sh", "pnpm install", "bash scripts/supply-chain-scan.sh"]
+
+[tasks.dev]
+description = "Start every app that has a dev script"
+run = "pnpm -r --parallel --if-present dev"
+
+[tasks.typecheck]
+run = "pnpm -r --if-present typecheck"
+
+[tasks.lint]
+run = "pnpm exec biome check ."
+
+[tasks.format]
+run = "pnpm exec biome check --write ."
+
+[tasks.test]
+run = "pnpm exec vitest run --passWithNoTests"
+
+[tasks.scan]
+description = "Scan the tree for npm supply-chain worm fingerprints"
+run = "bash scripts/supply-chain-scan.sh"
+
+[tasks.check]
+description = "Run before you hand work back or push"
+depends = ["scan", "typecheck", "lint", "test"]
