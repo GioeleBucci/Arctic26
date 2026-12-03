@@ -29,9 +29,11 @@ import {
 } from "./data/marketSnapshot.ts";
 import {
   buildCreemPriceCurve,
+  buildSmoothBezierPath,
   type CreemCurvePoint,
   DEFAULT_CREEM_CURVE_POINTS,
   fetchLiveMockExperiments,
+  sampleSmoothBezier,
 } from "./data/swarmClient.ts";
 
 type Route = "map" | "simulation";
@@ -49,7 +51,7 @@ const FALLBACK_CURVE_POINT: CreemCurvePoint = {
   priceCents: 390,
   currency: "EUR",
   pricePerImg: 0.026,
-  packImages: 150,
+  packImages: 235,
   creemProductId: "prod_1yvWOoXyZHTyzsAomTuRoj",
 };
 
@@ -188,16 +190,11 @@ export function App() {
   const nearestPoint = curvePoints[nearestIdx] ?? FALLBACK_CURVE_POINT;
 
   const offer: OfferPosition = useMemo(() => {
-    const loIdx = Math.floor(clampedCurvePos);
-    const hiIdx = Math.min(curvePoints.length - 1, loIdx + 1);
-    const frac = clampedCurvePos - loIdx;
-    const p0 = curvePoints[loIdx] ?? FALLBACK_CURVE_POINT;
-    const p1 = curvePoints[hiIdx] ?? p0;
-    const rawPrice = p0.pricePerImg + (p1.pricePerImg - p0.pricePerImg) * frac;
-    const rawPack = p0.packImages + (p1.packImages - p0.packImages) * frac;
+    const splinePts = curvePoints.map((pt) => ({ x: pt.pricePerImg, y: pt.packImages }));
+    const sampled = sampleSmoothBezier(splinePts, clampedCurvePos);
     return {
-      pricePerImg: Math.round(rawPrice * 1000) / 1000,
-      packImages: Math.round(rawPack / 5) * 5,
+      pricePerImg: Math.round(sampled.x * 1000) / 1000,
+      packImages: Math.round(sampled.y / 5) * 5,
       billingMode: billingOverride ?? nearestPoint.pricingModel,
     };
   }, [clampedCurvePos, curvePoints, billingOverride, nearestPoint.pricingModel]);
@@ -272,17 +269,19 @@ export function App() {
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
 
-  // Build SVG coordinates for the inline Creem Demand Curve sparkline
+  // Build smooth cubic Bezier SVG path for the inline Creem Demand Curve sparkline
   const sparkCoords = curvePoints.map((pt, idx) => {
     const x = 16 + (idx / maxCurveIdx) * 968;
     const pct = curveCuts[idx] ?? 0;
-    const y = 56 - (pct / 100) * 46;
+    const y = 44 - (pct / 100) * 36;
     return { pt, idx, x, y, pct };
   });
-  const sparkLinePoints = sparkCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const sparkAreaPoints = sparkCoords.length >= 2 ? `16,58 ${sparkLinePoints} 984,58` : "16,58 984,58";
-  const activeSparkX = 16 + (clampedCurvePos / maxCurveIdx) * 968;
-  const activeSparkY = 56 - (stats.youPct / 100) * 46;
+  const sparkPathD = buildSmoothBezierPath(sparkCoords.map((p) => ({ x: p.x, y: p.y })));
+  const sparkAreaD = sparkPathD ? `${sparkPathD} L 984 48 L 16 48 Z` : "";
+  const activeSparkPt = sampleSmoothBezier(
+    sparkCoords.map((p) => ({ x: p.x, y: p.y })),
+    clampedCurvePos,
+  );
   const isSnapped = Math.abs(clampedCurvePos - nearestIdx) < 0.08;
 
   return (
@@ -483,53 +482,54 @@ export function App() {
               <div className="curve-spark-wrap">
                 <svg
                   className="curve-spark-svg"
-                  viewBox="0 0 1000 62"
+                  viewBox="0 0 1000 50"
                   preserveAspectRatio="none"
                   aria-hidden="true"
                 >
                   <line
                     x1="16"
-                    y1="33"
+                    y1="26"
                     x2="984"
-                    y2="33"
+                    y2="26"
                     stroke="#0A1322"
-                    strokeOpacity="0.1"
+                    strokeOpacity="0.09"
                     strokeDasharray="3 4"
                   />
-                  <polygon points={sparkAreaPoints} fill="#1D4ED8" fillOpacity="0.08" />
-                  <polyline
-                    points={sparkLinePoints}
-                    fill="none"
-                    stroke="#1D4ED8"
-                    strokeWidth="2.2"
-                    strokeLinejoin="miter"
-                  />
+                  {sparkAreaD ? <path d={sparkAreaD} fill="#1D4ED8" fillOpacity="0.08" /> : null}
+                  {sparkPathD ? (
+                    <path
+                      d={sparkPathD}
+                      fill="none"
+                      stroke="#1D4ED8"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+                  ) : null}
                   <line
-                    x1={activeSparkX}
+                    x1={activeSparkPt.x}
                     y1="4"
-                    x2={activeSparkX}
-                    y2="58"
+                    x2={activeSparkPt.x}
+                    y2="46"
                     stroke="#1D4ED8"
-                    strokeOpacity="0.45"
-                    strokeWidth="1.2"
+                    strokeOpacity="0.4"
+                    strokeWidth="1.1"
                     strokeDasharray="3 3"
                   />
                   {sparkCoords.map((pt) => (
-                    <rect
+                    <circle
                       key={pt.pt.id}
-                      x={pt.x - 3.5}
-                      y={pt.y - 3.5}
-                      width="7"
-                      height="7"
+                      cx={pt.x}
+                      cy={pt.y}
+                      r="3.2"
                       fill={pt.pt.creemProductId ? "#1D4ED8" : "#FFFFFF"}
                       stroke="#1D4ED8"
-                      strokeWidth="1.6"
+                      strokeWidth="1.5"
                     />
                   ))}
                   <circle
-                    cx={activeSparkX}
-                    cy={activeSparkY}
-                    r="5.5"
+                    cx={activeSparkPt.x}
+                    cy={activeSparkPt.y}
+                    r="5"
                     fill="#1D4ED8"
                     stroke="#FFFFFF"
                     strokeWidth="2"

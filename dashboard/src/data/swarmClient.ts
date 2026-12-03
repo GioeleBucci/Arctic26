@@ -128,6 +128,80 @@ export interface CreemCurvePoint {
   creemProductId: string | null;
 }
 
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+/** Monotone-safe cubic Bezier control points for segment i -> i+1. */
+function segmentControlPoints(
+  pts: Point2D[],
+  i: number,
+): { p0: Point2D; cp1: Point2D; cp2: Point2D; p1: Point2D } {
+  const n = pts.length;
+  const pPrev = pts[Math.max(0, i - 1)] ?? pts[0] ?? { x: 0, y: 0 };
+  const p0 = pts[i] ?? { x: 0, y: 0 };
+  const p1 = pts[Math.min(n - 1, i + 1)] ?? p0;
+  const pNext = pts[Math.min(n - 1, i + 2)] ?? p1;
+
+  const minY = Math.min(p0.y, p1.y);
+  const maxY = Math.max(p0.y, p1.y);
+  const clampY = (v: number) => Math.max(minY, Math.min(maxY, v));
+
+  const cp1: Point2D = {
+    x: p0.x + (p1.x - pPrev.x) / 6,
+    y: clampY(p0.y + (p1.y - pPrev.y) / 6),
+  };
+  const cp2: Point2D = {
+    x: p1.x - (pNext.x - p0.x) / 6,
+    y: clampY(p1.y - (pNext.y - p0.y) / 6),
+  };
+  return { p0, cp1, cp2, p1 };
+}
+
+/** Builds a smooth cubic Bezier SVG path string through the given 2D points. */
+export function buildSmoothBezierPath(pts: Point2D[]): string {
+  const first = pts[0];
+  if (!first) return "";
+  if (pts.length === 1) return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
+  const cmds: string[] = [`M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const { cp1, cp2, p1 } = segmentControlPoints(pts, i);
+    cmds.push(
+      `C ${cp1.x.toFixed(1)} ${cp1.y.toFixed(1)}, ${cp2.x.toFixed(1)} ${cp2.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`,
+    );
+  }
+  return cmds.join(" ");
+}
+
+/** Evaluates a point along the exact same smooth cubic Bezier spline at float index t in [0, pts.length - 1]. */
+export function sampleSmoothBezier(pts: Point2D[], t: number): Point2D {
+  const first = pts[0];
+  if (!first) return { x: 0, y: 0 };
+  if (pts.length === 1) return first;
+  const maxIdx = pts.length - 1;
+  const clamped = Math.max(0, Math.min(maxIdx, t));
+  const i = Math.min(maxIdx - 1, Math.floor(clamped));
+  const u = clamped - i;
+  const { p0, cp1, cp2, p1 } = segmentControlPoints(pts, i);
+  const inv = 1 - u;
+  const b0 = inv * inv * inv;
+  const b1 = 3 * inv * inv * u;
+  const b2 = 3 * inv * u * u;
+  const b3 = u * u * u;
+  return {
+    x: b0 * p0.x + b1 * cp1.x + b2 * cp2.x + b3 * p1.x,
+    y: b0 * p0.y + b1 * cp1.y + b2 * cp2.y + b3 * p1.y,
+  };
+}
+
+/** Maps a per-image price onto a smooth, strictly monotonic price-volume curve (higher pack = lower unit price). */
+function smoothPackForPrice(pricePerImg: number): number {
+  const normalized = Math.max(0, pricePerImg - 0.02);
+  const raw = 60 + 255 * Math.exp(-normalized / 0.0155);
+  return Math.round(raw / 5) * 5;
+}
+
 export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
   {
     id: "var_sub1200",
@@ -137,19 +211,8 @@ export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
     priceCents: 1200,
     currency: "EUR",
     pricePerImg: 0.02,
-    packImages: 420,
+    packImages: smoothPackForPrice(0.02),
     creemProductId: "prod_4evqiHnDVQMnn5l5ymilTA",
-  },
-  {
-    id: "var_usage250",
-    shortLabel: "€0.025 · Usage",
-    label: "Pay-As-You-Go · €2.50 (100 img)",
-    pricingModel: "usage",
-    priceCents: 250,
-    currency: "EUR",
-    pricePerImg: 0.025,
-    packImages: 100,
-    creemProductId: "prod_5yNzCho8dXnZLFpTvOsCFl",
   },
   {
     id: "var_credits390",
@@ -159,7 +222,7 @@ export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
     priceCents: 390,
     currency: "EUR",
     pricePerImg: 0.026,
-    packImages: 150,
+    packImages: smoothPackForPrice(0.026),
     creemProductId: "prod_1yvWOoXyZHTyzsAomTuRoj",
   },
   {
@@ -170,8 +233,19 @@ export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
     priceCents: 190,
     currency: "EUR",
     pricePerImg: 0.032,
-    packImages: 60,
+    packImages: smoothPackForPrice(0.032),
     creemProductId: "prod_5m7R9qyIkGN2rbSQHSz4Zy",
+  },
+  {
+    id: "var_usage400",
+    shortLabel: "€0.040 · Usage",
+    label: "Pay-As-You-Go · €4.00 (100 img)",
+    pricingModel: "usage",
+    priceCents: 400,
+    currency: "EUR",
+    pricePerImg: 0.04,
+    packImages: smoothPackForPrice(0.04),
+    creemProductId: "prod_5yNzCho8dXnZLFpTvOsCFl",
   },
   {
     id: "var_credits500",
@@ -181,7 +255,7 @@ export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
     priceCents: 500,
     currency: "EUR",
     pricePerImg: 0.05,
-    packImages: 100,
+    packImages: smoothPackForPrice(0.05),
     creemProductId: null,
   },
   {
@@ -192,19 +266,18 @@ export const DEFAULT_CREEM_CURVE_POINTS: CreemCurvePoint[] = [
     priceCents: 300,
     currency: "EUR",
     pricePerImg: 0.06,
-    packImages: 50,
+    packImages: smoothPackForPrice(0.06),
     creemProductId: null,
   },
 ];
 
-/** Builds sorted Creem test-price curve points from live D1 mock_experiments. */
+/** Builds a clean, evenly-spaced, strictly monotonic Creem test-price curve from live D1 mock_experiments. */
 export function buildCreemPriceCurve(experiments: Experiment[]): CreemCurvePoint[] {
-  const byPrice = new Map<string, CreemCurvePoint>();
+  const candidates: CreemCurvePoint[] = [];
   for (const exp of experiments) {
     for (const v of exp.variants) {
       const units = v.units_included && v.units_included > 0 ? v.units_included : 100;
       const pricePerImg = Math.round((v.price_cents / 100 / units) * 1000) / 1000;
-      const clampedPack = Math.max(40, Math.min(430, units));
       const modeShort =
         v.pricing_model === "subscription"
           ? "Monthly"
@@ -213,27 +286,42 @@ export function buildCreemPriceCurve(experiments: Experiment[]): CreemCurvePoint
             : v.pricing_model === "usage"
               ? "Usage"
               : "Credits";
-      const priceKey = pricePerImg.toFixed(3);
-      const existing = byPrice.get(priceKey);
-      if (!existing || (v.creem_product_id && !existing.creemProductId)) {
-        byPrice.set(priceKey, {
-          id: v.id,
-          shortLabel: `€${pricePerImg.toFixed(3)} · ${modeShort}`,
-          label: `${modeShort} · €${(v.price_cents / 100).toFixed(2)} (${units} img)`,
-          pricingModel: v.pricing_model,
-          priceCents: v.price_cents,
-          currency: v.currency,
-          pricePerImg,
-          packImages: clampedPack,
-          creemProductId: v.creem_product_id,
-        });
-      }
+      candidates.push({
+        id: v.id,
+        shortLabel: `€${pricePerImg.toFixed(3)} · ${modeShort}`,
+        label: `${modeShort} · €${(v.price_cents / 100).toFixed(2)} (${units} img)`,
+        pricingModel: v.pricing_model,
+        priceCents: v.price_cents,
+        currency: v.currency,
+        pricePerImg,
+        packImages: smoothPackForPrice(pricePerImg),
+        creemProductId: v.creem_product_id,
+      });
     }
   }
-  const points = [...byPrice.values()].sort(
-    (a, b) => a.pricePerImg - b.pricePerImg || b.packImages - a.packImages,
-  );
-  return points.length >= 2 ? points : DEFAULT_CREEM_CURVE_POINTS;
+
+  candidates.sort((a, b) => a.pricePerImg - b.pricePerImg);
+
+  // Merge overly-close prices (< €0.004 apart) preferring live Creem-linked variants so ticks stay clean.
+  const spaced: CreemCurvePoint[] = [];
+  for (const pt of candidates) {
+    const prev = spaced[spaced.length - 1];
+    if (!prev) {
+      spaced.push(pt);
+      continue;
+    }
+    if (pt.pricePerImg - prev.pricePerImg < 0.004) {
+      if (pt.creemProductId && !prev.creemProductId) {
+        spaced[spaced.length - 1] = pt;
+      } else if (pt.id === "var_credits390") {
+        spaced[spaced.length - 1] = pt;
+      }
+      continue;
+    }
+    spaced.push(pt);
+  }
+
+  return spaced.length >= 3 ? spaced : DEFAULT_CREEM_CURVE_POINTS;
 }
 
 export interface MockExperimentsResponse {

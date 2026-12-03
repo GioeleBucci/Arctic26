@@ -8,7 +8,7 @@ import {
   type MapScaleConfig,
   type OfferPosition,
 } from "../data/marketField.ts";
-import type { CreemCurvePoint } from "../data/swarmClient.ts";
+import { buildSmoothBezierPath, type CreemCurvePoint } from "../data/swarmClient.ts";
 
 interface DynamicDitherMapProps {
   day: number;
@@ -442,9 +442,9 @@ export function DynamicDitherMap({
     return { pt, xPct: pos.xPct, yPct: pos.yPct };
   });
 
-  const curvePolyline = curveScreenPoints
-    .map((p) => `${(p.xPct * 10).toFixed(1)},${(p.yPct * 10).toFixed(1)}`)
-    .join(" ");
+  const curvePathD = buildSmoothBezierPath(
+    curveScreenPoints.map((p) => ({ x: p.xPct * 10, y: p.yPct * 10 })),
+  );
 
   const isPanned =
     Math.abs(view.centerPrice - scale.defaultCenterPrice) > 0.002 ||
@@ -512,29 +512,26 @@ export function DynamicDitherMap({
 
         {curveScreenPoints.length >= 2 ? (
           <g>
-            <polyline
-              points={curvePolyline}
+            <path
+              d={curvePathD}
               fill="none"
               stroke="#FFFFFF"
-              strokeOpacity="0.88"
-              strokeWidth="7"
-              strokeLinecap="square"
-              strokeLinejoin="miter"
+              strokeOpacity="0.92"
+              strokeWidth="6.5"
+              strokeLinecap="round"
             />
-            <polyline
-              points={curvePolyline}
+            <path
+              d={curvePathD}
               fill="none"
               stroke="#1D4ED8"
-              strokeOpacity="0.92"
-              strokeWidth="2.8"
-              strokeDasharray="8 5"
-              strokeLinecap="square"
-              strokeLinejoin="miter"
+              strokeOpacity="0.95"
+              strokeWidth="2.6"
+              strokeLinecap="round"
             />
           </g>
         ) : null}
 
-        <g stroke="#1D4ED8" strokeOpacity="0.3" strokeWidth="1" strokeDasharray="4 4">
+        <g stroke="#1D4ED8" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="3 4">
           <line x1={offerScreen.xPct * 10} y1="0" x2={offerScreen.xPct * 10} y2="1000" />
           <line x1="0" y1={offerScreen.yPct * 10} x2="1000" y2={offerScreen.yPct * 10} />
         </g>
@@ -597,7 +594,7 @@ export function DynamicDitherMap({
         );
       })}
 
-      {/* Creem Test-Price Nodes along the Curve */}
+      {/* Minimal Creem Test-Price Nodes along the Smooth Curve */}
       {curveScreenPoints.map(({ pt, xPct, yPct }, idx) => {
         if (xPct < -4 || xPct > 104 || yPct < -4 || yPct > 104) return null;
         const isActive = pt.id === activePointId;
@@ -606,14 +603,13 @@ export function DynamicDitherMap({
             key={pt.id}
             type="button"
             data-handle="control"
-            className={`curve-node mono ${isActive ? "active" : ""} ${pt.creemProductId ? "is-creem" : ""}`}
+            className={`curve-node ${isActive ? "active" : ""} ${pt.creemProductId ? "is-creem" : ""}`}
             style={{ left: `${xPct}%`, top: `${yPct}%` }}
             onClick={() => onSelectCurveIndex(idx)}
             title={`${pt.label}${pt.creemProductId ? ` · Creem ${pt.creemProductId}` : ""}`}
             aria-label={`Select Creem test price ${pt.shortLabel}`}
           >
             <span className="curve-node-dot" />
-            <span className="curve-node-tag">€{pt.pricePerImg.toFixed(3)}</span>
           </button>
         );
       })}
@@ -623,15 +619,13 @@ export function DynamicDitherMap({
         style={{ left: `${offerScreen.xPct}%`, top: `${offerScreen.yPct}%` }}
       >
         <span className="you-icon-box">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" stroke="#FFFFFF" strokeWidth="1.8" />
-            <line x1="12" y1="3" x2="12" y2="21" stroke="#93C5FD" strokeWidth="1.4" />
-            <line x1="3" y1="12" x2="21" y2="12" stroke="#93C5FD" strokeWidth="1.4" />
-            <circle cx="12" cy="12" r="3.2" fill="#FFFFFF" />
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" stroke="#FFFFFF" strokeWidth="2.2" />
+            <circle cx="12" cy="12" r="3.5" fill="#FFFFFF" />
           </svg>
         </span>
-        <span className={`you-card mono ${offerScreen.xPct > 64 ? "flip" : ""}`}>
-          <span className="you-k">LUMENFRAME · CREEM TEST</span>
+        <span className="you-card mono">
+          <span className="you-k">LUMENFRAME</span>
           <span className="you-v">
             €{offer.pricePerImg.toFixed(3)}/img · {formatOfferHeadline(offer)}
           </span>

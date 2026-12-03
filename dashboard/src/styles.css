@@ -427,55 +427,55 @@ h1 em {
 
 .axis-title-y {
   position: absolute;
-  top: 16px;
-  left: 16px;
-  font-size: 12.5px;
+  top: 12px;
+  left: 12px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: var(--fjord);
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid var(--line-strong);
-  padding: 5px 10px;
+  color: var(--slate);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--line);
+  padding: 3px 7px;
 }
 
 .axis-label-y {
   position: absolute;
-  left: 16px;
+  left: 12px;
   transform: translateY(-50%);
-  font-size: 12.5px;
+  font-size: 10px;
   font-weight: 500;
-  color: var(--fjord);
-  background: rgba(255, 255, 255, 0.94);
-  padding: 3px 8px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.88);
+  padding: 2px 6px;
   border: 1px solid var(--line);
 }
 
 .axis-title-x {
   position: absolute;
-  bottom: 72px;
-  right: 18px;
-  font-size: 12.5px;
+  bottom: 34px;
+  right: 12px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: var(--fjord);
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid var(--line-strong);
-  padding: 5px 10px;
+  color: var(--slate);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--line);
+  padding: 3px 7px;
 }
 
 .axis-label-x {
   position: absolute;
-  bottom: 38px;
+  bottom: 10px;
   transform: translateX(-50%);
-  font-size: 12.5px;
+  font-size: 10px;
   font-weight: 500;
-  color: var(--fjord);
-  background: rgba(255, 255, 255, 0.94);
-  padding: 3px 9px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.88);
+  padding: 2px 6px;
   border: 1px solid var(--line);
 }
 
-/* BIGGER COMPETITOR BRAND MARKERS WITH REAL LOGOS */
+/* COMPACT COMPETITOR BRAND MARKERS */
 .comp-marker {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -486,16 +486,16 @@ h1 em {
 }
 
 .comp-icon-box {
-  width: 44px;
-  height: 44px;
+  width: 28px;
+  height: 28px;
   background: var(--white);
-  border: 2px solid var(--fjord);
+  border: 1.5px solid var(--fjord);
   display: grid;
   place-items: center;
-  box-shadow: 0 3px 10px rgba(10, 19, 34, 0.14);
+  box-shadow: 0 2px 6px rgba(10, 19, 34, 0.12);
   flex-shrink: 0;
   overflow: hidden;
-  padding: 4px;
+  padding: 3px;
 }
 
 .comp-logo-img {
@@ -507,32 +507,32 @@ h1 em {
 
 .comp-card {
   position: absolute;
-  left: 52px;
+  left: 34px;
   white-space: nowrap;
-  background: rgba(255, 255, 255, 0.97);
-  border: 1.5px solid var(--fjord);
-  padding: 5px 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--line-strong);
+  padding: 3px 7px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  box-shadow: 0 2px 8px rgba(10, 19, 34, 0.09);
+  gap: 0;
+  box-shadow: 0 1px 5px rgba(10, 19, 34, 0.07);
 }
 
 .comp-marker.flip .comp-card {
   left: auto;
-  right: 52px;
+  right: 34px;
   text-align: right;
 }
 
 .comp-name {
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--fjord);
   line-height: 1.15;
 }
 
 .comp-tag {
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--slate);
 }
 
@@ -540,7 +540,7 @@ h1 em {
 .you-marker {
   position: absolute;
   transform: translate(-50%, -50%);
-  z-index: 8;
+  z-index: 9;
   border: none;
   background: transparent;
   padding: 0;
@@ -556,23 +556,20 @@ h1 em {
   z-index: 7;
   border: none;
   background: transparent;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  padding: 6px;
+  display: grid;
+  place-items: center;
   cursor: pointer;
 }
 
 .curve-node-dot {
-  width: 11px;
-  height: 11px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--white);
   border: 2px solid var(--cobalt);
-  box-shadow: 0 1px 4px rgba(10, 19, 34, 0.22);
-  transition:
-    transform 120ms ease,
-    background 120ms ease;
+  box-shadow: 0 1px 3px rgba(10, 19, 34, 0.2);
+  transition: transform 120ms ease;
 }
 
 .curve-node.is-creem .curve-node-dot {
@@ -583,71 +580,46 @@ h1 em {
 
 .curve-node:hover .curve-node-dot,
 .curve-node.active .curve-node-dot {
-  transform: scale(1.28);
-}
-
-.curve-node-tag {
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--fjord);
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid var(--line-strong);
-  padding: 1px 5px;
-  white-space: nowrap;
-}
-
-.curve-node.active .curve-node-tag {
-  background: var(--cobalt);
-  border-color: var(--cobalt);
-  color: var(--white);
+  transform: scale(1.45);
 }
 
 .you-icon-box {
-  width: 48px;
-  height: 48px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
   background: var(--cobalt);
-  border: 2.5px solid var(--white);
+  border: 2px solid var(--white);
   box-shadow:
     0 0 0 2px var(--cobalt),
-    0 5px 16px rgba(29, 78, 216, 0.28);
+    0 3px 10px rgba(29, 78, 216, 0.3);
   display: grid;
   place-items: center;
-  transition: transform 140ms ease;
-}
-
-.you-marker.dragging .you-icon-box {
-  transform: scale(1.1);
 }
 
 .you-card {
   position: absolute;
-  left: 58px;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
   white-space: nowrap;
   background: var(--fjord);
   color: var(--white);
-  padding: 7px 12px;
+  padding: 4px 9px;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  text-align: left;
-  box-shadow: 0 4px 14px rgba(10, 19, 34, 0.22);
-}
-
-.you-card.flip {
-  left: auto;
-  right: 58px;
-  text-align: right;
+  align-items: center;
+  gap: 7px;
+  box-shadow: 0 3px 10px rgba(10, 19, 34, 0.22);
 }
 
 .you-k {
-  font-size: 9.5px;
-  letter-spacing: 0.09em;
+  font-size: 9px;
+  letter-spacing: 0.08em;
   color: #93c5fd;
   font-weight: 600;
 }
 
 .you-v {
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
@@ -689,24 +661,24 @@ h1 em {
   flex-shrink: 0;
   border-top: 1.5px solid var(--fjord);
   background: var(--white);
-  padding: 12px 22px 14px;
+  padding: 9px 18px 10px;
 }
 
 .curve-dock-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .curve-dock-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--fjord);
 }
 
@@ -720,23 +692,23 @@ h1 em {
 }
 
 .curve-creem-tag {
-  padding: 2px 6px;
+  padding: 1px 5px;
   background: var(--ice);
   border: 1px solid var(--line-strong);
   color: var(--cobalt);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
 }
 
 .curve-dock-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 10.5px;
+  gap: 8px;
+  font-size: 10px;
 }
 
 .curve-cut-pill {
-  padding: 4px 9px;
+  padding: 3px 8px;
   background: var(--snow);
   border: 1px solid var(--line-strong);
   color: var(--cobalt);
@@ -746,12 +718,12 @@ h1 em {
 .curve-time-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   border: 1px solid var(--fjord);
   background: var(--fjord);
   color: var(--white);
-  padding: 4px 11px;
-  font-size: 10.5px;
+  padding: 3px 9px;
+  font-size: 10px;
   font-weight: 500;
 }
 
@@ -764,12 +736,12 @@ h1 em {
 .curve-spark-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .curve-spark-svg {
   width: 100%;
-  height: 54px;
+  height: 40px;
   display: block;
   background: var(--snow);
   border: 1px solid var(--line);
@@ -780,7 +752,7 @@ h1 em {
   accent-color: var(--cobalt);
   cursor: pointer;
   display: block;
-  margin: 2px 0;
+  margin: 1px 0;
 }
 
 .curve-ticks {
@@ -792,11 +764,11 @@ h1 em {
 .curve-tick {
   border: 1px solid transparent;
   background: transparent;
-  padding: 3px 6px;
+  padding: 2px 5px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1px;
+  gap: 0;
   color: var(--slate);
   transition:
     background 120ms ease,
@@ -816,12 +788,12 @@ h1 em {
 }
 
 .curve-tick-price {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
 }
 
 .curve-tick-meta {
-  font-size: 9px;
+  font-size: 8.5px;
   opacity: 0.78;
 }
 
