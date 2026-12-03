@@ -1,7 +1,13 @@
 import type { PricingModel } from "@arctic/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
-import { SimulationView } from "./components/SimulationView.tsx";
+import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
+import {
+  buildLiveTelemetry,
+  CHECKOUT_PHASES,
+  computeNextOptimizationStep,
+  type TriedPricePoint,
+} from "./data/liveOptimizer.ts";
 import {
   BILLING_MODES,
   type CompetitorSpec,
@@ -27,77 +33,92 @@ import {
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
 } from "./data/marketSnapshot.ts";
-import {
-  buildCreemPriceCurve,
-  buildSmoothBezierPath,
-  type CreemCurvePoint,
-  DEFAULT_CREEM_CURVE_POINTS,
-  fetchLiveMockExperiments,
-  sampleSmoothBezier,
-} from "./data/swarmClient.ts";
+import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
+import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
-type Route = "map" | "simulation";
 type DataMode = "market" | "mock";
-type DockMode = "price" | "history";
 
-function readRoute(): Route {
-  return window.location.pathname.startsWith("/simulation") ? "simulation" : "map";
-}
-
-const FALLBACK_CURVE_POINT: CreemCurvePoint = {
-  id: "var_credits390",
-  shortLabel: "€0.026 · Credits",
-  label: "Credit Pack · €3.90 (150 img)",
-  pricingModel: "credits",
-  priceCents: 390,
-  currency: "EUR",
-  pricePerImg: 0.026,
-  packImages: 235,
-  creemProductId: "prod_1yvWOoXyZHTyzsAomTuRoj",
+const START_LIVE_OFFER: OfferPosition = {
+  pricePerImg: 0.068,
+  packImages: 260,
+  billingMode: "credits",
 };
 
-function defaultCurveIndex(points: CreemCurvePoint[]): number {
-  const winningIdx = points.findIndex((p) => p.id === "var_credits390");
-  if (winningIdx >= 0) return winningIdx;
-  return Math.min(1, Math.max(0, points.length - 1));
+const START_MOCK_OFFER: OfferPosition = {
+  pricePerImg: 0.102,
+  packImages: 280,
+  billingMode: "credits",
+};
+
+const AGENT_COUNTS = [10, 30, 100] as const;
+
+function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+function nowClock(): string {
+  return new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export function App() {
-  const [route, setRoute] = useState<Route>(readRoute);
+  // Stage 1 (hero shader) -> Stage 2 (full live map + below-the-fold swarm monitor)
+  const [started, setStarted] = useState<boolean>(false);
   const [dataMode, setDataMode] = useState<DataMode>("market");
-  const [dockMode, setDockMode] = useState<DockMode>("price");
+  const [agentTarget, setAgentTarget] = useState<number>(100);
 
-  // Live market/ snapshot state (starts immediately from local seed, hydrates from Worker)
+  // Connected real Boat/HTTP swarm + D1 Creem bridge
+  const swarm = useSwarmRunner();
+
+  // Live market DB state
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
 
-  // Live Creem test-price curve (starts from real LumenFrame test prices, hydrates from D1)
-  const [curvePoints, setCurvePoints] = useState<CreemCurvePoint[]>(DEFAULT_CREEM_CURVE_POINTS);
-  const [creemDbLive, setCreemDbLive] = useState<boolean>(false);
-  const [curvePos, setCurvePos] = useState<number>(() => defaultCurveIndex(DEFAULT_CREEM_CURVE_POINTS));
-  const [billingMode, setBillingMode] = useState<PricingModel>("credits");
-
+  // Pull-up History timeline state
+  const [timeOpen, setTimeOpen] = useState<boolean>(false);
   const [day, setDay] = useState<number>(LIVE_TOTAL_DAYS);
   const [playingTime, setPlayingTime] = useState<boolean>(false);
 
-  useEffect(() => {
-    const onPop = () => setRoute(readRoute());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  // Autonomous optimization character state
+  const [offer, setOffer] = useState<OfferPosition>(START_LIVE_OFFER);
+  const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
+  const [iteration, setIteration] = useState<number>(0);
+  const [tick, setTick] = useState<number>(0);
+  const [stepVector, setStepVector] = useState<{ from: OfferPosition; to: OfferPosition } | null>(null);
+  const [triedHistory, setTriedHistory] = useState<TriedPricePoint[]>([]);
+  const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
+
+  const glideRafRef = useRef<number>(0);
+  const offerRef = useRef<OfferPosition>(offer);
+  offerRef.current = offer;
+
+  const isMarket = dataMode === "market";
+  const totalDays = isMarket ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
+  const startUtc = isMarket ? LIVE_START_UTC : MOCK_START_UTC;
+  const milestones = isMarket ? LIVE_MILESTONES : MILESTONES;
+  const scale = isMarket ? LIVE_SCALE : MOCK_SCALE;
+  const competitors = isMarket ? liveCompetitors : MOCK_COMPETITORS;
+  const clampedDay = Math.min(day, totalDays);
+
+  const empiricalBias = useMemo(() => {
+    if (swarm.analytics.validRuns < 3) return 0;
+    const delta = (swarm.analytics.overallConversionPct - 50) / 100;
+    return Math.max(-0.22, Math.min(0.22, delta * 0.4));
+  }, [swarm.analytics.validRuns, swarm.analytics.overallConversionPct]);
 
   const refreshMarket = useCallback(async () => {
     try {
       const snap = await fetchMarketSnapshot();
       const built = buildCompetitorsFromSnapshot(snap);
-      if (built.length > 0) {
-        setLiveCompetitors(built);
-      }
-      if (snap.demo_competitor) {
-        setDemoPriceCents(snap.demo_competitor.price_cents);
-      }
+      if (built.length > 0) setLiveCompetitors(built);
+      if (snap.demo_competitor) setDemoPriceCents(snap.demo_competitor.price_cents);
       setLiveConnected(true);
     } catch {
       setLiveConnected(false);
@@ -108,31 +129,98 @@ export function App() {
     void refreshMarket();
   }, [refreshMarket]);
 
-  useEffect(() => {
-    let active = true;
-    void fetchLiveMockExperiments()
-      .then((res) => {
-        if (!active) return;
-        const built = buildCreemPriceCurve(res.experiments);
-        setCurvePoints(built);
-        setCreemDbLive(res.db_live);
-        setCurvePos(defaultCurveIndex(built));
-      })
-      .catch(() => {
-        // Keep zero-lag Creem test seed
+  useEffect(
+    () => () => {
+      if (glideRafRef.current) window.cancelAnimationFrame(glideRafRef.current);
+    },
+    [],
+  );
+
+  /** Smoothly animates LumenFrame along its current optimization vector arrow. */
+  const glideToOffer = useCallback((from: OfferPosition, to: OfferPosition) => {
+    if (glideRafRef.current) window.cancelAnimationFrame(glideRafRef.current);
+    const duration = 920;
+    const t0 = performance.now();
+
+    const frame = (now: number) => {
+      const raw = Math.min(1, (now - t0) / duration);
+      const ease = 1 - (1 - raw) ** 3;
+      const p = from.pricePerImg + (to.pricePerImg - from.pricePerImg) * ease;
+      const v = from.packImages + (to.packImages - from.packImages) * ease;
+      setOffer({
+        pricePerImg: Math.round(p * 500) / 500,
+        packImages: Math.round(v / 5) * 5,
+        billingMode: from.billingMode,
       });
-    return () => {
-      active = false;
+      if (raw < 1) {
+        glideRafRef.current = window.requestAnimationFrame(frame);
+      } else {
+        glideRafRef.current = 0;
+      }
     };
+    glideRafRef.current = window.requestAnimationFrame(frame);
   }, []);
 
-  const isMarket = dataMode === "market";
-  const totalDays = isMarket ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
-  const startUtc = isMarket ? LIVE_START_UTC : MOCK_START_UTC;
-  const milestones = isMarket ? LIVE_MILESTONES : MILESTONES;
-  const scale = isMarket ? LIVE_SCALE : MOCK_SCALE;
-  const competitors = isMarket ? liveCompetitors : MOCK_COMPETITORS;
+  // Real-time 1s telemetry heartbeat while active
+  useEffect(() => {
+    if (!started || !isOptimizing) return;
+    const id = window.setInterval(() => {
+      setTick((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [started, isOptimizing]);
 
+  // Every ~2.4s, LumenFrame computes a noisy optimization vector and moves along it!
+  useEffect(() => {
+    if (!started || !isOptimizing) return;
+
+    const timer = window.setInterval(() => {
+      const cur = offerRef.current;
+      setIteration((prevIter) => {
+        const nextIter = prevIter + 1;
+        const { nextOffer, noiseDelta, converged } = computeNextOptimizationStep(
+          cur,
+          nextIter,
+          clampedDay,
+          competitors,
+          scale,
+          empiricalBias,
+        );
+
+        setStepVector({ from: cur, to: nextOffer });
+        const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias);
+        setTriedHistory((hist) =>
+          [
+            {
+              step: nextIter,
+              pricePerImg: nextOffer.pricePerImg,
+              packImages: nextOffer.packImages,
+              youPct: result.youPct,
+              profitPerAgentEur: result.expectedProfitPerAgentEur,
+              noiseDelta,
+              timestamp: nowClock(),
+            },
+            ...hist,
+          ].slice(0, 14),
+        );
+
+        glideToOffer(cur, nextOffer);
+
+        if (converged && nextIter >= 10) {
+          // Keep gentle refinement running or settle cleanly after 12 steps
+          if (nextIter >= 12) {
+            setIsOptimizing(false);
+            setStepVector(null);
+          }
+        }
+        return nextIter;
+      });
+    }, 2400);
+
+    return () => window.clearInterval(timer);
+  }, [started, isOptimizing, clampedDay, competitors, scale, empiricalBias, glideToOffer]);
+
+  // History timeline playback
   useEffect(() => {
     if (!playingTime) return;
     const timer = window.setInterval(() => {
@@ -147,32 +235,61 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [playingTime, totalDays]);
 
-  function navigate(next: Route) {
-    const path = next === "simulation" ? "/simulation" : "/";
-    if (window.location.pathname !== path) {
-      window.history.pushState({}, "", path);
-    }
-    setRoute(next);
+  function startSwarmRun(customStart?: OfferPosition) {
+    const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
+    setOffer(startPt);
+    setStarted(true);
+    setIsOptimizing(true);
+    setIteration(1);
+    setTick(1);
+
+    const firstEval = computeMarketCut(startPt, clampedDay, competitors, scale, empiricalBias);
+    const firstNext = computeNextOptimizationStep(startPt, 1, clampedDay, competitors, scale, empiricalBias);
+    setStepVector({ from: startPt, to: firstNext.nextOffer });
+    setTriedHistory([
+      {
+        step: 1,
+        pricePerImg: startPt.pricePerImg,
+        packImages: startPt.packImages,
+        youPct: firstEval.youPct,
+        profitPerAgentEur: firstEval.expectedProfitPerAgentEur,
+        noiseDelta: 0,
+        timestamp: nowClock(),
+      },
+    ]);
+
+    // Kick off first gentle movement right after 900ms so user sees immediate motion
+    window.setTimeout(() => {
+      glideToOffer(startPt, firstNext.nextOffer);
+    }, 650);
   }
 
   function switchDataMode(next: DataMode) {
     if (next === dataMode) return;
     setDataMode(next);
     setPlayingTime(false);
-    if (next === "market") {
-      setDay(LIVE_TOTAL_DAYS);
-      setCurvePos(defaultCurveIndex(curvePoints));
-    } else {
-      setDay(TOTAL_DAYS);
-      setCurvePos(Math.min(curvePoints.length - 1, Math.max(0, curvePoints.length - 2)));
+    const nextDay = next === "market" ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
+    const nextStart = next === "market" ? START_LIVE_OFFER : START_MOCK_OFFER;
+    setDay(nextDay);
+    setOffer(nextStart);
+    setTriedHistory([]);
+    setStepVector(null);
+    if (started) {
+      setIsOptimizing(true);
+      setIteration(1);
+      setTick(1);
     }
   }
 
-  function switchDockMode(next: DockMode) {
-    setDockMode(next);
-    if (next !== "history") {
-      setPlayingTime(false);
-    }
+  function handleSelectBillingMode(mode: PricingModel) {
+    const preset = BILLING_MODES.find((b) => b.id === mode);
+    const nextPt: OfferPosition = {
+      pricePerImg: offer.pricePerImg,
+      packImages: preset?.defaultPackImages ?? offer.packImages,
+      billingMode: mode,
+    };
+    setOffer(nextPt);
+    setIsOptimizing(true);
   }
 
   async function handleTriggerRivalChange() {
@@ -183,6 +300,7 @@ export function App() {
       await triggerControlledPriceCut(shouldReset);
       setDay(LIVE_TOTAL_DAYS);
       await refreshMarket();
+      setIsOptimizing(true); // Automatically resume re-optimizing after competitor price cut!
       window.setTimeout(() => {
         void refreshMarket();
       }, 2500);
@@ -191,50 +309,45 @@ export function App() {
     }
   }
 
-  const maxCurveIdx = Math.max(1, curvePoints.length - 1);
-  const clampedCurvePos = Math.max(0, Math.min(maxCurveIdx, curvePos));
-  const nearestIdx = Math.round(clampedCurvePos);
-  const nearestPoint = curvePoints[nearestIdx] ?? FALLBACK_CURVE_POINT;
+  async function handleLaunchRealBoatBatch() {
+    if (!swarm.swarmOnline) {
+      setBoatLaunchNote(
+        `Local Boat/HTTP swarm engine offline at ${swarm.swarmBase}. Start with: pnpm --filter @arctic/swarm run server`,
+      );
+      return;
+    }
+    const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "Qwen/Qwen2.5-32B-Instruct";
+    try {
+      setBoatLaunchNote("Launching real agent batch against LumenFrame Creem checkout…");
+      await swarm.launchRun({
+        name: `Calibre Live (${Math.min(10, agentTarget)} agents)`,
+        sandbox_in_boat: false,
+        agent_count: Math.min(10, agentTarget),
+        max_concurrency: 10,
+        seed: 42,
+        max_steps: 14,
+        models: [modelId],
+        target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
+      });
+      setBoatLaunchNote("Real swarm batch running — decisions stream live into the feed below.");
+    } catch (err) {
+      setBoatLaunchNote(err instanceof Error ? err.message : "Failed to start real swarm batch.");
+    }
+  }
 
-  const offer: OfferPosition = useMemo(() => {
-    const splinePts = curvePoints.map((pt) => ({ x: pt.pricePerImg, y: pt.packImages }));
-    const sampled = sampleSmoothBezier(splinePts, clampedCurvePos);
-    return {
-      pricePerImg: Math.round(sampled.x * 1000) / 1000,
-      packImages: Math.round(sampled.y / 5) * 5,
-      billingMode,
-    };
-  }, [clampedCurvePos, curvePoints, billingMode]);
+  function togglePlayTime() {
+    if (clampedDay >= totalDays) setDay(0);
+    setPlayingTime((p) => !p);
+  }
 
-  const clampedDay = Math.min(day, totalDays);
   const stats = useMemo(
-    () => computeMarketCut(offer, clampedDay, competitors, scale),
-    [offer, clampedDay, competitors, scale],
-  );
-
-  // Demand curve (% of agents buying LumenFrame) across every Creem test point in the active billing mode
-  const curveCuts = useMemo(
-    () =>
-      curvePoints.map((pt) => {
-        const res = computeMarketCut(
-          {
-            pricePerImg: pt.pricePerImg,
-            packImages: pt.packImages,
-            billingMode,
-          },
-          clampedDay,
-          competitors,
-          scale,
-        );
-        return res.youPct;
-      }),
-    [curvePoints, billingMode, clampedDay, competitors, scale],
+    () => computeMarketCut(offer, clampedDay, competitors, scale, empiricalBias),
+    [offer, clampedDay, competitors, scale, empiricalBias],
   );
 
   const activeCompetitors = useMemo(
-    () =>
-      competitors.map((c) => getCompetitorAtDay(c, clampedDay, billingMode)).filter((c) => c.presence > 0.1),
-    [competitors, clampedDay, billingMode],
+    () => competitors.map((c) => getCompetitorAtDay(c, clampedDay)).filter((c) => c.presence > 0.1),
+    [competitors, clampedDay],
   );
 
   const topRivalName = useMemo(() => {
@@ -251,46 +364,112 @@ export function App() {
   }, [activeCompetitors, stats.rivalCounts]);
 
   const excerpt = useMemo(
-    () => getQuoteForOffer(offer, stats.youPct, topRivalName),
-    [offer, stats.youPct, topRivalName],
+    () => getQuoteForOffer(offer, stats.youPct, topRivalName, swarm.selectedRuns),
+    [offer, stats.youPct, topRivalName, swarm.selectedRuns],
   );
 
-  const activeBillingSpec = useMemo(
-    () => BILLING_MODES.find((m) => m.id === billingMode) ?? BILLING_MODES[0],
-    [billingMode],
+  const telemetry = useMemo(
+    () =>
+      buildLiveTelemetry(
+        tick,
+        iteration,
+        agentTarget,
+        offer,
+        clampedDay,
+        competitors,
+        scale,
+        empiricalBias,
+        swarm.selectedRuns,
+      ),
+    [tick, iteration, agentTarget, offer, clampedDay, competitors, scale, empiricalBias, swarm.selectedRuns],
   );
-
-  function handleSelectCurveIndex(idx: number) {
-    setCurvePos(idx);
-  }
-
-  function togglePlayTime() {
-    if (clampedDay >= totalDays) setDay(0);
-    setPlayingTime((p) => !p);
-  }
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
 
-  // Smooth cubic Bezier SVG path for the inline Creem Conversion Curve sparkline
-  const sparkCoords = curvePoints.map((pt, idx) => {
-    const x = 16 + (idx / maxCurveIdx) * 968;
-    const pct = curveCuts[idx] ?? 0;
-    const y = 44 - (pct / 100) * 36;
-    return { pt, idx, x, y, pct };
-  });
-  const sparkPathD = buildSmoothBezierPath(sparkCoords.map((p) => ({ x: p.x, y: p.y })));
-  const sparkAreaD = sparkPathD ? `${sparkPathD} L 984 48 L 16 48 Z` : "";
-  const activeSparkPt = sampleSmoothBezier(
-    sparkCoords.map((p) => ({ x: p.x, y: p.y })),
-    clampedCurvePos,
-  );
-  const isSnapped = Math.abs(clampedCurvePos - nearestIdx) < 0.08;
+  // ═══════════════════════════════════════════════════════════════════════════
+  // STAGE 1: CENTERED NORDIC DITHERED SHADER HERO ("START SWARM")
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (!started) {
+    return (
+      <div className="hero-landing">
+        <HeroShaderCanvas />
+
+        <header className="hero-topbar">
+          <div className="brand hero-brand">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
+              <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+            </svg>
+            <span className="wordmark">CALIBRE</span>
+          </div>
+
+          <div className="source-toggle mono" role="tablist" aria-label="Market data source">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isMarket}
+              className={isMarket ? "src-btn active" : "src-btn"}
+              onClick={() => switchDataMode("market")}
+            >
+              <span className={liveConnected ? "dot-live" : "dot-amber"} />
+              Market DB
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isMarket}
+              className={!isMarket ? "src-btn active" : "src-btn"}
+              onClick={() => switchDataMode("mock")}
+            >
+              Mock
+            </button>
+          </div>
+        </header>
+
+        <main className="hero-center">
+          <div className="hero-kicker mono">LUMENFRAME · CREEM TEST CHECKOUT · LIVE SWARM</div>
+          <h1 className="hero-title">
+            Find your <em>clearing price</em>.
+          </h1>
+          <p className="hero-sub">
+            Release a blind swarm of autonomous buyer agents against live competitors and watch your price
+            find equilibrium in real time.
+          </p>
+
+          <div className="hero-controls">
+            <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
+              {AGENT_COUNTS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={agentTarget === n ? "hero-chip active" : "hero-chip"}
+                  onClick={() => setAgentTarget(n)}
+                >
+                  {n} agents
+                </button>
+              ))}
+            </fieldset>
+
+            <button type="button" className="hero-start-btn mono" onClick={() => startSwarmRun()}>
+              Start swarm →
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // STAGE 2 + 3: FULL-SIZE CONSISTENT LIVE MAP + SCROLLABLE SWARM TELEMETRY
+  // ═══════════════════════════════════════════════════════════════════════════
+  const maxPhaseCount = Math.max(1, ...Object.values(telemetry.phaseCounts));
 
   return (
-    <div className="app-shell">
+    <div className="unified-page">
+      {/* Sticky Minimal Instrument Top Bar */}
       <header className="topbar">
         <div className="brand-left">
-          <button type="button" className="brand" onClick={() => navigate("map")}>
+          <button type="button" className="brand" onClick={() => setStarted(false)}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
               <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
@@ -298,351 +477,397 @@ export function App() {
             <span className="wordmark">CALIBRE</span>
           </button>
 
-          <nav className="route-nav mono" aria-label="Workspace views">
-            <button
-              type="button"
-              className={route === "map" ? "nav-tab active" : "nav-tab"}
-              onClick={() => navigate("map")}
-            >
-              Price Map
-            </button>
-            <button
-              type="button"
-              className={route === "simulation" ? "nav-tab active" : "nav-tab"}
-              onClick={() => navigate("simulation")}
-            >
-              Swarm Runner
-            </button>
-          </nav>
+          <div className={`run-status-pill mono ${isOptimizing ? "is-running" : "is-settled"}`}>
+            <span className={isOptimizing ? "dot-live pulse-dot" : "dot-settled"} />
+            {isOptimizing
+              ? `OPTIMIZING · STEP ${iteration} · TRYING €${offer.pricePerImg.toFixed(3)}/IMG`
+              : `SETTLED · €${offer.pricePerImg.toFixed(3)}/IMG (${stats.youPct}% CUT)`}
+          </div>
         </div>
 
         <div className="top-actions mono">
-          {route === "map" ? (
-            <div className="source-toggle" role="tablist" aria-label="Market data source">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isMarket}
-                className={isMarket ? "src-btn active" : "src-btn"}
-                onClick={() => switchDataMode("market")}
-              >
-                <span className={liveConnected ? "dot-live" : "dot-amber"} />
-                Market DB
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isMarket}
-                className={!isMarket ? "src-btn active" : "src-btn"}
-                onClick={() => switchDataMode("mock")}
-              >
-                Mock
-              </button>
-            </div>
-          ) : (
-            <button type="button" className="ghost-btn" onClick={() => navigate("map")}>
-              ← Price Map
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => (isOptimizing ? setIsOptimizing(false) : startSwarmRun(offer))}
+          >
+            {isOptimizing ? "Pause search" : "Re-optimize"}
+          </button>
+
+          <a href="#telemetry" className="ghost-btn">
+            ↓ Swarm data
+          </a>
+
+          <div className="source-toggle" role="tablist" aria-label="Market data source">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isMarket}
+              className={isMarket ? "src-btn active" : "src-btn"}
+              onClick={() => switchDataMode("market")}
+            >
+              <span className={liveConnected ? "dot-live" : "dot-amber"} />
+              Market DB
             </button>
-          )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isMarket}
+              className={!isMarket ? "src-btn active" : "src-btn"}
+              onClick={() => switchDataMode("mock")}
+            >
+              Mock
+            </button>
+          </div>
         </div>
       </header>
 
-      {route === "simulation" ? (
-        <SimulationView onBackToMap={() => navigate("map")} />
-      ) : (
-        <main className="main-split">
-          <aside className="left-rail">
-            <div className="rail-top">
-              <h1>
-                Price for <em>autonomous</em> buyers.
-              </h1>
-              <p className="rail-guide">
-                Pick a billing model below, then slide your Creem test price on the right to see where buyer
-                agents move.
-              </p>
+      {/* FULL-HEIGHT CONSISTENT LIVE MAP VIEWPORT */}
+      <section className="map-viewport" aria-label="Live price optimization map">
+        <aside className="left-rail">
+          <div className="rail-top">
+            <div className="cut-block cut-block-top">
+              <div className="cut-meta mono">
+                <span>YOUR MARKET CUT</span>
+                <span>{dateLabel}</span>
+              </div>
 
-              <div className="mode-block">
-                <div className="block-label mono">1 · PICK BILLING MODEL</div>
-                <div className="mode-grid mono" role="tablist" aria-label="Billing mode">
-                  {BILLING_MODES.map((m) => (
+              <div className="cut-row">
+                <span
+                  className={`cut-num mono ${stats.youPct >= 50 ? "is-high" : stats.youPct <= 25 ? "is-low" : ""}`}
+                >
+                  {stats.youPct}%
+                </span>
+                <span className="cut-ci mono">
+                  €{stats.expectedProfitPerAgentEur.toFixed(2)}/agent · {stats.marginPct}% margin
+                </span>
+              </div>
+
+              <div className="offer-line mono">
+                <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
+                <span>·</span>
+                <span>{offer.packImages} images</span>
+                <span>·</span>
+                <span>{formatOfferHeadline(offer)}</span>
+              </div>
+            </div>
+
+            <div className="mode-block">
+              <div className="block-label mono">BILLING MODE</div>
+              <div className="mode-grid mono" role="tablist" aria-label="Billing mode">
+                {BILLING_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={offer.billingMode === m.id}
+                    className={offer.billingMode === m.id ? "mode-btn active" : "mode-btn"}
+                    onClick={() => handleSelectBillingMode(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rivals-block">
+              <div className="block-label mono">HERD DISTRIBUTION ({telemetry.activeAgents} AGENTS)</div>
+              <div className="rival-list">
+                {activeCompetitors.map((comp) => {
+                  const share = stats.rivalCounts[comp.id] ?? 0;
+                  return (
+                    <div key={comp.id} className="rival-row">
+                      <div className="r-left">
+                        {comp.logoSrc ? <img src={comp.logoSrc} alt="" className="r-mini-logo" /> : null}
+                        <div>
+                          <div className="r-name">{comp.name}</div>
+                          <div className="r-meta mono">{comp.liveTag}</div>
+                        </div>
+                      </div>
+                      <span className="r-val mono">{share}%</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="quote-block">
+            <blockquote>“{excerpt.quote}”</blockquote>
+            <div className="quote-by mono">{excerpt.byline}</div>
+          </div>
+        </aside>
+
+        <div className="map-column">
+          <div className="map-stage-wrap">
+            <DynamicDitherMap
+              day={clampedDay}
+              offer={offer}
+              competitors={competitors}
+              scale={scale}
+              showHistoryTrails={timeOpen}
+              triedHistory={triedHistory}
+              stepVector={stepVector}
+              isOptimizing={isOptimizing}
+              liveRuns={swarm.selectedRuns}
+              empiricalBias={empiricalBias}
+              canReset={true}
+              onMoveOffer={(pos) => {
+                setOffer({
+                  pricePerImg: pos.pricePerImg,
+                  packImages: pos.packImages,
+                  billingMode: offer.billingMode,
+                });
+                setIsOptimizing(true);
+              }}
+              onResetAll={() => {
+                setDay(totalDays);
+                startSwarmRun(isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
+              }}
+            />
+
+            {/* Pull-Up History Handle at Bottom Center */}
+            <button
+              type="button"
+              className={`time-pull-tab mono ${timeOpen ? "open" : ""}`}
+              onClick={() => {
+                setPlayingTime(false);
+                setTimeOpen((prev) => !prev);
+              }}
+              aria-expanded={timeOpen}
+            >
+              <span className="pull-arrow">{timeOpen ? "▼" : "▲"}</span>
+              <span>{timeOpen ? "Hide history" : `History · ${dateLabel}`}</span>
+            </button>
+          </div>
+
+          {/* Slide-Up Historical Timeline Drawer */}
+          <div className={`timeline-tray ${timeOpen ? "open" : ""}`}>
+            <div className="timeline-dock">
+              <button
+                type="button"
+                className="play-btn mono"
+                onClick={togglePlayTime}
+                aria-label={playingTime ? "Pause history" : "Play history"}
+              >
+                {playingTime ? "❚❚" : "▶"}
+              </button>
+
+              <div className="slider-wrap">
+                <input
+                  type="range"
+                  min={0}
+                  max={totalDays}
+                  step={1}
+                  value={clampedDay}
+                  onChange={(e) => {
+                    setPlayingTime(false);
+                    setDay(Number(e.target.value));
+                  }}
+                  className="time-range"
+                  aria-label="Move through market history"
+                />
+                <div className="milestones mono">
+                  {milestones.map((m) => (
                     <button
-                      key={m.id}
+                      key={m.day}
                       type="button"
-                      role="tab"
-                      aria-selected={billingMode === m.id}
-                      className={billingMode === m.id ? "mode-btn active" : "mode-btn"}
-                      onClick={() => setBillingMode(m.id)}
+                      className={`ms-btn ${Math.abs(clampedDay - m.day) <= 3 ? "active" : ""}`}
+                      style={{ left: `${(m.day / totalDays) * 100}%` }}
+                      onClick={() => {
+                        setPlayingTime(false);
+                        setDay(m.day);
+                      }}
                     >
-                      {m.label}
+                      <span className="ms-date">{m.shortDate}</span>
+                      <span className="ms-lbl">{m.label}</span>
                     </button>
                   ))}
                 </div>
-                {activeBillingSpec ? <div className="mode-hint">{activeBillingSpec.hint}</div> : null}
               </div>
 
-              <div className="cut-block">
-                <div className="cut-meta mono">
-                  <span>2 · AGENTS BUYING YOU</span>
-                  <span>{dateLabel}</span>
-                </div>
+              {isMarket ? (
+                <button
+                  type="button"
+                  className="trigger-btn mono"
+                  disabled={triggerBusy}
+                  onClick={() => void handleTriggerRivalChange()}
+                >
+                  {triggerBusy
+                    ? "Updating…"
+                    : demoPriceCents < 300
+                      ? "Reset NovaPulse (€0.045)"
+                      : "Cut NovaPulse → €0.022"}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </section>
 
-                <div className="cut-row">
-                  <span
-                    className={`cut-num mono ${stats.youPct >= 52 ? "is-high" : stats.youPct <= 30 ? "is-low" : ""}`}
-                  >
-                    {stats.youPct}%
-                  </span>
-                  <span className="cut-ci mono">± 5.8%</span>
-                </div>
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      {/* BELOW THE FOLD: LIVE SWARM TELEMETRY, CHECKOUT PHASES & TRIED PRICES */}
+      {/* ═════════════════════════════════════════════════════════════════════ */}
+      <section id="telemetry" className="telemetry-section" aria-label="Live swarm telemetry">
+        <div className="telemetry-container">
+          <div className="sec-head">
+            <div>
+              <div className="sec-kicker mono">LIVE SWARM TELEMETRY · REAL-TIME CHECKOUT MONITOR</div>
+              <h2>How the swarm is deciding right now.</h2>
+            </div>
+            <div className="sec-head-right mono">
+              <span>
+                {isOptimizing ? "● Streaming live" : "● Run settled"} · Step #{iteration}
+              </span>
+              <button type="button" className="ghost-btn" onClick={() => void handleLaunchRealBoatBatch()}>
+                {swarm.swarmOnline ? "Launch real Boat/HTTP batch →" : "Connect Boat engine"}
+              </button>
+            </div>
+          </div>
 
-                <div className="offer-line mono">
-                  <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
-                  <span>·</span>
-                  <span>{offer.packImages} img</span>
-                  <span>·</span>
-                  <span>{formatOfferHeadline(offer)}</span>
-                </div>
-              </div>
+          {boatLaunchNote ? <div className="boat-note mono">{boatLaunchNote}</div> : null}
 
-              <div className="rivals-block">
-                <div className="block-label mono">COMPETITORS ({activeBillingSpec?.label.toUpperCase()})</div>
-                <div className="rival-list">
-                  {activeCompetitors.map((comp) => {
-                    const share = stats.rivalCounts[comp.id] ?? 0;
-                    return (
-                      <div key={comp.id} className="rival-row">
-                        <div className="r-left">
-                          {comp.logoSrc ? <img src={comp.logoSrc} alt="" className="r-mini-logo" /> : null}
-                          <div>
-                            <div className="r-name">{comp.name}</div>
-                            <div className="r-meta mono">{comp.liveTag}</div>
-                          </div>
-                        </div>
-                        <span className="r-val mono">{share}%</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+          {/* 1. Real-Time Metric Strip */}
+          <div className="metric-strip mono">
+            <article className="m-cell">
+              <span className="m-lbl">MARKET CUT</span>
+              <strong className={`m-val ${stats.youPct >= 50 ? "is-high" : ""}`}>{stats.youPct}%</strong>
+              <span className="m-sub">of buyer swarm chooses you</span>
+            </article>
+            <article className="m-cell">
+              <span className="m-lbl">ACTIVE AGENTS</span>
+              <strong className="m-val">
+                {telemetry.activeAgents} / {agentTarget}
+              </strong>
+              <span className="m-sub">{telemetry.settledAgents} settled decisions</span>
+            </article>
+            <article className="m-cell">
+              <span className="m-lbl">DECISION RATE</span>
+              <strong className="m-val">{telemetry.decisionRatePerMin}/m</strong>
+              <span className="m-sub">live throughput</span>
+            </article>
+            <article className="m-cell">
+              <span className="m-lbl">CREDITS BOUGHT</span>
+              <strong className="m-val">{formatCompact(telemetry.totalCreditsBought)}</strong>
+              <span className="m-sub">images via Creem · {telemetry.rebuyCount} re-buys</span>
+            </article>
+            <article className="m-cell">
+              <span className="m-lbl">TOKENS PROCESSED</span>
+              <strong className="m-val">{formatCompact(telemetry.totalTokensUsed)}</strong>
+              <span className="m-sub">{swarm.verifiedOrders.length} D1 Creem verified orders</span>
+            </article>
+          </div>
+
+          {/* 2. Real-Time Checkout Phase Funnel */}
+          <div className="funnel-panel">
+            <div className="panel-bar mono">
+              <strong>AGENT CHECKOUT PHASES</strong>
+              <span>
+                {telemetry.creemCheckouts} agents in / past Creem checkout · {telemetry.rebuyCount} re-buying
+              </span>
             </div>
 
-            <div className="quote-block">
-              <blockquote>“{excerpt.quote}”</blockquote>
-              <div className="quote-by mono">{excerpt.byline}</div>
-            </div>
-          </aside>
-
-          <section className="map-column" aria-label="Live monochrome herding price map">
-            <div className="map-stage-wrap">
-              <DynamicDitherMap
-                day={clampedDay}
-                offer={offer}
-                competitors={competitors}
-                scale={scale}
-                showHistoryTrails={dockMode === "history"}
-                curvePoints={curvePoints}
-                activePointId={isSnapped ? nearestPoint.id : null}
-                onSelectCurveIndex={handleSelectCurveIndex}
-                canReset={true}
-                onResetAll={() => {
-                  setDay(totalDays);
-                  setBillingMode("credits");
-                  setDockMode("price");
-                  setCurvePos(defaultCurveIndex(curvePoints));
-                }}
-              />
-            </div>
-
-            {/* Single Unified Bottom Control Dock (Price Slider OR Market History) */}
-            <div className="curve-dock">
-              <div className="curve-dock-head">
-                <div className="dock-mode-tabs mono" role="tablist" aria-label="Control mode">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={dockMode === "price"}
-                    className={dockMode === "price" ? "dock-tab active" : "dock-tab"}
-                    onClick={() => switchDockMode("price")}
-                  >
-                    <span className={creemDbLive ? "dot-live" : "dot-amber"} />
-                    Creem Price Test
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={dockMode === "history"}
-                    className={dockMode === "history" ? "dock-tab active" : "dock-tab"}
-                    onClick={() => switchDockMode("history")}
-                  >
-                    Market History · {dateLabel}
-                  </button>
-                </div>
-
-                {dockMode === "price" ? (
-                  <div className="curve-dock-actions mono">
-                    <span className="curve-active-label">
-                      {isSnapped
-                        ? nearestPoint.label
-                        : `€${offer.pricePerImg.toFixed(3)}/img · ${offer.packImages} img`}
-                    </span>
-                    {isSnapped && nearestPoint.creemProductId ? (
-                      <span className="curve-creem-tag">Creem linked</span>
-                    ) : null}
-                    <span className="curve-cut-pill">{stats.youPct}% buy</span>
-                  </div>
-                ) : isMarket ? (
-                  <button
-                    type="button"
-                    className="trigger-btn mono"
-                    disabled={triggerBusy}
-                    onClick={() => void handleTriggerRivalChange()}
-                  >
-                    {triggerBusy
-                      ? "Updating…"
-                      : demoPriceCents < 300
-                        ? "Reset NovaPulse (€0.045)"
-                        : "Cut NovaPulse → €0.022"}
-                  </button>
-                ) : null}
-              </div>
-
-              {dockMode === "price" ? (
-                <div className="curve-spark-wrap">
-                  <svg
-                    className="curve-spark-svg"
-                    viewBox="0 0 1000 50"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                  >
-                    <line
-                      x1="16"
-                      y1="26"
-                      x2="984"
-                      y2="26"
-                      stroke="#0A1322"
-                      strokeOpacity="0.09"
-                      strokeDasharray="3 4"
-                    />
-                    {sparkAreaD ? <path d={sparkAreaD} fill="#1D4ED8" fillOpacity="0.08" /> : null}
-                    {sparkPathD ? (
-                      <path
-                        d={sparkPathD}
-                        fill="none"
-                        stroke="#1D4ED8"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
+            <div className="phase-grid">
+              {CHECKOUT_PHASES.map((ph, idx) => {
+                const count = telemetry.phaseCounts[ph.id];
+                const barPct = Math.round((count / maxPhaseCount) * 100);
+                const isCheckout = ph.id === "buying" || ph.id === "confirmed" || ph.id === "rebuying";
+                return (
+                  <div key={ph.id} className={`phase-cell ${isCheckout ? "is-checkout" : ""}`}>
+                    <div className="phase-top mono">
+                      <span>0{idx + 1}</span>
+                      <strong>{count}</strong>
+                    </div>
+                    <div className="phase-name">{ph.label}</div>
+                    <div className="phase-sub">{ph.sub}</div>
+                    <div className="phase-bar-bg">
+                      <div
+                        className={`phase-bar-fill ${isCheckout ? "is-blue" : ""}`}
+                        style={{ width: `${barPct}%` }}
                       />
-                    ) : null}
-                    <line
-                      x1={activeSparkPt.x}
-                      y1="4"
-                      x2={activeSparkPt.x}
-                      y2="46"
-                      stroke="#1D4ED8"
-                      strokeOpacity="0.4"
-                      strokeWidth="1.1"
-                      strokeDasharray="3 3"
-                    />
-                    {sparkCoords.map((pt) => (
-                      <circle
-                        key={pt.pt.id}
-                        cx={pt.x}
-                        cy={pt.y}
-                        r="3.2"
-                        fill={pt.pt.creemProductId ? "#1D4ED8" : "#FFFFFF"}
-                        stroke="#1D4ED8"
-                        strokeWidth="1.5"
-                      />
-                    ))}
-                    <circle
-                      cx={activeSparkPt.x}
-                      cy={activeSparkPt.y}
-                      r="5"
-                      fill="#1D4ED8"
-                      stroke="#FFFFFF"
-                      strokeWidth="2"
-                    />
-                  </svg>
-
-                  <input
-                    type="range"
-                    min={0}
-                    max={maxCurveIdx}
-                    step={0.02}
-                    value={clampedCurvePos}
-                    onChange={(e) => setCurvePos(Number(e.target.value))}
-                    className="curve-range"
-                    aria-label="Slide across Creem test prices to see how buyer agents move"
-                  />
-
-                  <div className="curve-ticks mono">
-                    {curvePoints.map((pt, idx) => {
-                      const isActive = isSnapped && idx === nearestIdx;
-                      const cutPct = curveCuts[idx] ?? 0;
-                      return (
-                        <button
-                          key={pt.id}
-                          type="button"
-                          className={`curve-tick ${isActive ? "active" : ""}`}
-                          onClick={() => handleSelectCurveIndex(idx)}
-                          title={pt.label}
-                        >
-                          <span className="curve-tick-price">€{pt.pricePerImg.toFixed(3)}</span>
-                          <span className="curve-tick-meta">{cutPct}% buy</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="dock-history-body">
-                  <button
-                    type="button"
-                    className="play-btn mono"
-                    onClick={togglePlayTime}
-                    aria-label={playingTime ? "Pause timeline" : "Play timeline"}
-                  >
-                    {playingTime ? "❚❚" : "▶"}
-                  </button>
-
-                  <div className="slider-wrap">
-                    <input
-                      type="range"
-                      min={0}
-                      max={totalDays}
-                      step={1}
-                      value={clampedDay}
-                      onChange={(e) => {
-                        setPlayingTime(false);
-                        setDay(Number(e.target.value));
-                      }}
-                      className="time-range"
-                      aria-label="Scrub historical competitor prices"
-                    />
-                    <div className="milestones mono">
-                      {milestones.map((m) => (
-                        <button
-                          key={m.day}
-                          type="button"
-                          className={`ms-btn ${Math.abs(clampedDay - m.day) <= 3 ? "active" : ""}`}
-                          style={{ left: `${(m.day / totalDays) * 100}%` }}
-                          onClick={() => {
-                            setPlayingTime(false);
-                            setDay(m.day);
-                          }}
-                        >
-                          <span className="ms-date">{m.shortDate}</span>
-                          <span className="ms-lbl">{m.label}</span>
-                        </button>
-                      ))}
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })}
             </div>
-          </section>
-        </main>
-      )}
+          </div>
+
+          {/* 3. Two-Column Live Ledger: Tried Prices (with noise) + Live Checkout Activity */}
+          <div className="ledger-grid">
+            {/* Tried Prices with Exploration Noise */}
+            <div className="ledger-panel">
+              <div className="panel-bar mono">
+                <strong>PRICES TRIED (WITH EXPLORATION NOISE)</strong>
+                <span>Updates every ~2.4s</span>
+              </div>
+              <div className="tried-table-wrap">
+                <table className="tried-table mono">
+                  <thead>
+                    <tr>
+                      <th>Step</th>
+                      <th>Price / img</th>
+                      <th>Noise</th>
+                      <th>Pack</th>
+                      <th>Cut</th>
+                      <th>Profit/ag</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {triedHistory.map((row, idx) => (
+                      <tr key={row.step} className={idx === 0 ? "is-latest" : ""}>
+                        <td>#{row.step}</td>
+                        <td>
+                          <strong>€{row.pricePerImg.toFixed(3)}</strong>
+                        </td>
+                        <td className="muted-cell">
+                          {row.noiseDelta === 0
+                            ? "—"
+                            : `${row.noiseDelta > 0 ? "+" : ""}€${row.noiseDelta.toFixed(3)}`}
+                        </td>
+                        <td>{row.packImages}</td>
+                        <td className={row.youPct >= 50 ? "is-high" : ""}>
+                          <strong>{row.youPct}%</strong>
+                        </td>
+                        <td>€{row.profitPerAgentEur.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Live Agent Checkout Feed */}
+            <div className="ledger-panel">
+              <div className="panel-bar mono">
+                <strong>LIVE AGENT ACTIVITY</strong>
+                <span>
+                  {swarm.selectedRuns.length > 0
+                    ? `${swarm.selectedRuns.length} real Boat/HTTP runs + live stream`
+                    : "Real-time checkout phases"}
+                </span>
+              </div>
+              <div className="ticket-list">
+                {telemetry.recentTickets.map((t) => (
+                  <div key={`${t.id}_${t.phase}`} className="ticket-row">
+                    <div className="ticket-top mono">
+                      <span className={`phase-pill phase-${t.phase}`}>{t.phase.toUpperCase()}</span>
+                      <span>
+                        {t.id} · {t.model}
+                      </span>
+                      <span className="muted-cell">
+                        {t.creditsBought > 0
+                          ? `+${t.creditsBought} img`
+                          : `${formatCompact(t.tokensUsed)} tok`}
+                      </span>
+                    </div>
+                    <div className="ticket-reason">“{t.reason}”</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

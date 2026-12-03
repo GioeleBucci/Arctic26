@@ -21,6 +21,9 @@ export const fixtureMarketRecords = MarketRecord.array().parse(rawMarketRecords)
 export const MOCK_START_UTC = Date.UTC(2026, 8, 1); // 2026-09-01
 export const TOTAL_DAYS = 90;
 
+/** Marginal GPU generation cost per image so optimization stays profitable, never racing to zero. */
+export const UNIT_COST_EUR = 0.008;
+
 export interface OfferPosition {
   pricePerImg: number;
   packImages: number;
@@ -119,32 +122,11 @@ export const BILLING_MODES: Array<{
   id: PricingModel;
   label: string;
   defaultPackImages: number;
-  hint: string;
 }> = [
-  {
-    id: "credits",
-    label: "Credits",
-    defaultPackImages: 150,
-    hint: "Prepaid bundles — low friction for one-off and repeat agent jobs.",
-  },
-  {
-    id: "usage",
-    label: "Usage",
-    defaultPackImages: 100,
-    hint: "Metered API calls — PAYG rivals (fal.ai, Replicate) become strongest.",
-  },
-  {
-    id: "one_time",
-    label: "One-Time",
-    defaultPackImages: 60,
-    hint: "Single fixed pack — best for small jobs, penalizes large batches.",
-  },
-  {
-    id: "subscription",
-    label: "Monthly",
-    defaultPackImages: 380,
-    hint: "Recurring seat/quota — high-volume studios stay, solo agents flee lock-in.",
-  },
+  { id: "credits", label: "Credits", defaultPackImages: 150 },
+  { id: "usage", label: "Usage", defaultPackImages: 100 },
+  { id: "one_time", label: "One-Time", defaultPackImages: 60 },
+  { id: "subscription", label: "Monthly", defaultPackImages: 380 },
 ];
 
 const recPixel = fixtureMarketRecords.find((r) => r.id === "mkt_m1");
@@ -216,11 +198,7 @@ export function competitorPresence(comp: CompetitorSpec, day: number): number {
   return smoothstep(comp.enterDay - 5, comp.enterDay, day);
 }
 
-export function getCompetitorAtDay(
-  comp: CompetitorSpec,
-  day: number,
-  viewMode?: PricingModel,
-): ResolvedCompetitor {
+export function getCompetitorAtDay(comp: CompetitorSpec, day: number): ResolvedCompetitor {
   const presence = competitorPresence(comp, day);
   const frames = comp.history;
   const first = frames[0];
@@ -252,66 +230,12 @@ export function getCompetitorAtDay(
     }
   }
 
-  let effectiveMode = comp.billingMode;
-  let tagText = `€${price.toFixed(3)}/img · ${comp.modeTag}`;
-
-  if (viewMode === "usage") {
-    if (comp.billingMode === "usage") {
-      price = Math.max(0.012, price * 0.94);
-      pack = Math.max(45, Math.min(130, pack * 0.62));
-      effectiveMode = "usage";
-      tagText = `€${price.toFixed(3)}/img · PAYG API`;
-    } else {
-      price = price * 1.15;
-      pack = Math.max(70, Math.min(175, pack * 0.72));
-      effectiveMode = "credits";
-      tagText = `€${price.toFixed(3)}/img · metered eq.`;
-    }
-  } else if (viewMode === "one_time") {
-    if (comp.billingMode === "credits" || comp.billingMode === "one_time") {
-      price = price * 1.04;
-      pack = Math.max(55, Math.min(135, pack * 0.78));
-      effectiveMode = "one_time";
-      tagText = `€${(price * pack).toFixed(2)} · ${Math.round(pack)} img pack`;
-    } else {
-      price = price * 1.12;
-      pack = Math.max(60, Math.min(140, pack * 0.7));
-      effectiveMode = comp.billingMode;
-      tagText = `€${price.toFixed(3)}/img · 1× job`;
-    }
-  } else if (viewMode === "subscription") {
-    if (comp.billingMode === "subscription" || comp.billingMode === "credits") {
-      price = Math.max(0.014, price * 0.82);
-      pack = Math.max(290, Math.min(420, Math.max(pack * 1.45, 310)));
-      effectiveMode = "subscription";
-      tagText = `€${Math.round(price * pack)}/mo · ${Math.round(pack)} img`;
-    } else {
-      price = price * 1.03;
-      pack = Math.max(150, Math.min(240, pack * 1.15));
-      effectiveMode = "usage";
-      tagText = `€${price.toFixed(3)}/img · PAYG only`;
-    }
-  } else if (viewMode === "credits") {
-    if (comp.billingMode === "credits") {
-      tagText = `€${(price * pack).toFixed(2)} · ${Math.round(pack)} cr`;
-    } else if (comp.billingMode === "usage") {
-      price = price * 1.05;
-      pack = Math.max(95, Math.min(190, Math.max(pack, 110)));
-      tagText = `€${price.toFixed(3)}/img · top-up`;
-    } else {
-      price = price * 1.08;
-      pack = Math.max(140, Math.min(260, pack * 0.85));
-      tagText = `€${price.toFixed(3)}/img · bundle`;
-    }
-  }
-
   return {
     ...comp,
-    billingMode: effectiveMode,
-    currentPricePerImg: Math.round(price * 1000) / 1000,
+    currentPricePerImg: price,
     currentPackImages: Math.round(pack),
     presence,
-    liveTag: tagText,
+    liveTag: `€${price.toFixed(3)}/img · ${comp.modeTag}`,
   };
 }
 
@@ -425,13 +349,14 @@ export function decideAgentChoice(
   day: number,
   competitors: CompetitorSpec[],
   scale: MapScaleConfig,
+  empiricalBias = 0,
 ): AgentDecision {
-  const resolved = competitors.map((c) => getCompetitorAtDay(c, day, offer.billingMode));
+  const resolved = competitors.map((c) => getCompetitorAtDay(c, day));
   const activeFlexible = resolved.filter((c) => c.presence > 0.2 && c.billingMode !== "subscription");
   const rivalPressure = Math.min(1, activeFlexible.length * 0.45);
   const restDx = agent.restNormDx * scale.defaultSpanPrice;
 
-  const youBias = (((agent.id * 17) % 11) - 5) * 0.015;
+  const youBias = (((agent.id * 17) % 11) - 5) * 0.015 + empiricalBias;
   const youUtil =
     scoreOfferUtility(
       agent,
@@ -490,6 +415,8 @@ export interface MarketCutSummary {
   youPct: number;
   rivalCounts: Record<string, number>;
   exitCount: number;
+  expectedProfitPerAgentEur: number;
+  marginPct: number;
 }
 
 export function computeMarketCut(
@@ -497,20 +424,144 @@ export function computeMarketCut(
   day: number,
   competitors: CompetitorSpec[],
   scale: MapScaleConfig,
+  empiricalBias = 0,
 ): MarketCutSummary {
   let youCount = 0;
   let exitCount = 0;
+  let totalProfit = 0;
   const rivalCounts: Record<string, number> = {};
   for (const c of competitors) rivalCounts[c.id] = 0;
 
+  const netUnitMargin = Math.max(0, offer.pricePerImg - UNIT_COST_EUR);
+
   for (const agent of AGENT_SEEDS) {
-    const d = decideAgentChoice(agent, offer, day, competitors, scale);
-    if (d.vendor === "you") youCount++;
-    else if (d.vendor === "exit") exitCount++;
-    else rivalCounts[d.vendor] = (rivalCounts[d.vendor] ?? 0) + 1;
+    const d = decideAgentChoice(agent, offer, day, competitors, scale, empiricalBias);
+    if (d.vendor === "you") {
+      youCount++;
+      const billedImages =
+        offer.billingMode === "usage"
+          ? agent.jobImages
+          : offer.billingMode === "subscription"
+            ? offer.packImages
+            : Math.max(1, Math.ceil(agent.jobImages / Math.max(10, offer.packImages))) * offer.packImages;
+      const revenue = billedImages * offer.pricePerImg;
+      const cost = agent.jobImages * UNIT_COST_EUR;
+      totalProfit += Math.max(0, revenue - cost);
+    } else if (d.vendor === "exit") {
+      exitCount++;
+    } else {
+      rivalCounts[d.vendor] = (rivalCounts[d.vendor] ?? 0) + 1;
+    }
   }
 
-  return { youPct: youCount, rivalCounts, exitCount };
+  const marginPct = offer.pricePerImg > 0 ? Math.round((netUnitMargin / offer.pricePerImg) * 100) : 0;
+
+  return {
+    youPct: youCount,
+    rivalCounts,
+    exitCount,
+    expectedProfitPerAgentEur: totalProfit / AGENT_SEEDS.length,
+    marginPct,
+  };
+}
+
+export interface OptimizationStep {
+  pricePerImg: number;
+  packImages: number;
+  billingMode: PricingModel;
+  youPct: number;
+  profitPerAgentEur: number;
+}
+
+export interface OptimizationTrajectory {
+  steps: OptimizationStep[];
+  optimum: OptimizationStep;
+}
+
+/**
+ * Swarm-found profitable optimum & smooth optimization trajectory.
+ * Balances agent conversion share and profitable margin above GPU unit cost (€0.008/img).
+ */
+export function computeOptimizationTrajectory(
+  currentOffer: OfferPosition,
+  day: number,
+  competitors: CompetitorSpec[],
+  scale: MapScaleConfig,
+  empiricalBias = 0,
+): OptimizationTrajectory {
+  const minP = Math.max(UNIT_COST_EUR + 0.008, scale.minPrice + 0.006);
+  const maxP = scale.maxPrice - 0.006;
+
+  let best: OptimizationStep = {
+    pricePerImg: currentOffer.pricePerImg,
+    packImages: currentOffer.packImages,
+    billingMode: currentOffer.billingMode,
+    youPct: 0,
+    profitPerAgentEur: -1,
+  };
+
+  for (let pStep = 0; pStep <= 14; pStep++) {
+    const price = minP + (pStep / 14) * (maxP - minP);
+    for (const pack of [60, 100, 150, 220, 320]) {
+      const candidate: OfferPosition = {
+        pricePerImg: Math.round(price * 500) / 500,
+        packImages: pack,
+        billingMode: currentOffer.billingMode,
+      };
+      const summary = computeMarketCut(candidate, day, competitors, scale, empiricalBias);
+      const competitivenessBonus = summary.youPct >= 40 ? 1.08 : 0.84;
+      const score = summary.expectedProfitPerAgentEur * competitivenessBonus;
+      const bestScore = best.profitPerAgentEur * (best.youPct >= 40 ? 1.08 : 0.84);
+      if (score > bestScore) {
+        best = {
+          pricePerImg: candidate.pricePerImg,
+          packImages: candidate.packImages,
+          billingMode: currentOffer.billingMode,
+          youPct: summary.youPct,
+          profitPerAgentEur: summary.expectedProfitPerAgentEur,
+        };
+      }
+    }
+  }
+
+  const steps: OptimizationStep[] = [];
+  const count = 6;
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const pT = t ** 0.82;
+    const vT = t ** 1.18;
+    const p =
+      Math.round((currentOffer.pricePerImg + (best.pricePerImg - currentOffer.pricePerImg) * pT) * 500) / 500;
+    const v =
+      Math.round((currentOffer.packImages + (best.packImages - currentOffer.packImages) * vT) / 5) * 5;
+    const sum = computeMarketCut(
+      { pricePerImg: p, packImages: v, billingMode: currentOffer.billingMode },
+      day,
+      competitors,
+      scale,
+      empiricalBias,
+    );
+    steps.push({
+      pricePerImg: p,
+      packImages: v,
+      billingMode: currentOffer.billingMode,
+      youPct: sum.youPct,
+      profitPerAgentEur: sum.expectedProfitPerAgentEur,
+    });
+  }
+
+  return { steps, optimum: best };
+}
+
+export function matchRunToMapVendor(run: AgentRun, competitors: CompetitorSpec[]): VendorChoice {
+  if (run.outcome === "bought_target") return "you";
+  if (run.outcome !== "bought_competitor" || !run.chosen_vendor) return "exit";
+  const lower = run.chosen_vendor.toLowerCase();
+  for (const c of competitors) {
+    const token = c.name.toLowerCase().split(" ")[0] ?? "";
+    if (token && lower.includes(token)) return c.id;
+  }
+  return competitors[0]?.id ?? "exit";
 }
 
 export function formatOfferHeadline(offer: OfferPosition): string {
@@ -538,7 +589,23 @@ export function getQuoteForOffer(
   offer: OfferPosition,
   youPct: number,
   topRivalName: string,
+  liveRuns?: AgentRun[],
 ): { quote: string; byline: string } {
+  const latestReal = liveRuns?.find((r) => r.reason && r.reason.trim().length > 10);
+  if (latestReal) {
+    const shortModel = latestReal.agent.model.split("/").pop() ?? latestReal.agent.model;
+    const outcomeTag =
+      latestReal.outcome === "bought_target"
+        ? "bought LumenFrame"
+        : latestReal.chosen_vendor
+          ? `chose ${latestReal.chosen_vendor}`
+          : (latestReal.outcome ?? "deciding");
+    return {
+      quote: latestReal.reason,
+      byline: `${latestReal.id} · ${shortModel} · ${outcomeTag}`,
+    };
+  }
+
   const runWin = fixtureAgentRuns[0];
   const runLoss = fixtureAgentRuns[1];
 
