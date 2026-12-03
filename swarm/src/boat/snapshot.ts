@@ -118,6 +118,10 @@ export async function buildGoldenSnapshot(options: BuildSnapshotOptions): Promis
     log(`Saving golden snapshot '${snapshotName}' from ${builder.id}...`);
     const saved = await options.client.createSavedSnapshot(builder.id, snapshotName);
     savedName = saved.name;
+    if (saved.status !== "ready") {
+      log(`Waiting for Boat to finish archiving snapshot '${savedName}' (status=${saved.status})...`);
+      await options.client.waitForSavedSnapshot(savedName);
+    }
   } finally {
     log(`Deleting builder sandbox ${builder.id}...`);
     await options.client.deleteSandbox(builder.id);

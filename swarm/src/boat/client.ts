@@ -73,7 +73,16 @@ export interface CommandResult {
 export interface SavedSnapshotResult {
   name: string;
   sandboxId: string;
+  status: string;
+  error: string | null;
   raw: Record<string, unknown>;
+}
+
+export interface SavedSnapshotInfo {
+  name: string;
+  status: string;
+  error: string | null;
+  sourceSandboxId: string | null;
 }
 
 export interface DesktopStreamResult {
@@ -456,11 +465,57 @@ export class BoatClient {
         name: trimmed,
       },
     });
+    const snapObj = isRecord(data.snapshot) ? data.snapshot : data;
     return {
-      name: readString(data.name) ?? trimmed,
+      name: readString(snapObj.name) ?? trimmed,
       sandboxId,
+      status: readString(snapObj.status) ?? "saving",
+      error: readString(snapObj.error),
       raw: data,
     };
+  }
+
+  async listSavedSnapshots(): Promise<SavedSnapshotInfo[]> {
+    const { data } = await this.requestJson("GET", "/saved-snapshots");
+    const rawList = Array.isArray(data.snapshots) ? data.snapshots : [];
+    const results: SavedSnapshotInfo[] = [];
+    for (const item of rawList) {
+      if (!isRecord(item)) continue;
+      const name = readString(item.name);
+      if (!name) continue;
+      results.push({
+        name,
+        status: readString(item.status) ?? "unknown",
+        error: readString(item.error),
+        sourceSandboxId: readString(item.sourceSandboxId),
+      });
+    }
+    return results;
+  }
+
+  async waitForSavedSnapshot(name: string, options: WaitUntilReadyOptions = {}): Promise<SavedSnapshotInfo> {
+    const timeoutMs = options.timeoutMs ?? 240_000;
+    const pollIntervalMs = options.pollIntervalMs ?? 2000;
+    const deadline = Date.now() + timeoutMs;
+
+    while (true) {
+      const snapshots = await this.listSavedSnapshots();
+      const found = snapshots.find((s) => s.name === name);
+      if (found) {
+        if (found.status === "ready") {
+          return found;
+        }
+        if (found.status === "failed" || found.status === "error") {
+          throw new Error(`Boat saved snapshot '${name}' failed: ${found.error ?? "unknown snapshot error"}`);
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Timed out waiting ${timeoutMs} ms for Boat saved snapshot '${name}' (last status: '${found?.status ?? "missing"}').`,
+        );
+      }
+      await this.sleep(pollIntervalMs);
+    }
   }
 
   async deleteSandbox(sandboxId: string): Promise<void> {

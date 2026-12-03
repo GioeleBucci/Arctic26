@@ -694,10 +694,12 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           })
           .catch((err) => {
             console.error(`Experiment ${runningExp.id} failed:`, err);
+            const rawMsg = err instanceof Error ? err.message : String(err);
+            const safeMsg = verdaApiKey ? rawMsg.split(verdaApiKey).join("[REDACTED]") : rawMsg;
             store.saveExperiment({
               ...runningExp,
               status: "done",
-              notes: `${runningExp.notes} (stopped with error)`,
+              notes: `${runningExp.notes} (stopped with error: ${safeMsg.slice(0, 400)})`,
             });
           })
           .finally(() => {

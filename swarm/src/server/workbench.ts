@@ -560,8 +560,13 @@ export function renderWorkbenchHtml(): string {
           esc(expData.source);
 
         if (runs.length === 0) {
-          el("runsContainer").innerHTML =
-            '<div class="status-box">Waiting for agent runs to finish...</div>';
+          if (exp.status === "done") {
+            el("runsContainer").innerHTML =
+              '<div class="status-box err">Experiment finished with 0 runs: ' + esc(exp.notes || "no details") + "</div>";
+          } else {
+            el("runsContainer").innerHTML =
+              '<div class="status-box">Waiting for agent runs to finish...</div>';
+          }
         } else {
           el("runsContainer").innerHTML = runs.map((run) => renderRunCard(exp.id, run)).join("");
         }
