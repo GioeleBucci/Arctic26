@@ -1,14 +1,208 @@
+import { Experiment, Purchase, type Variant } from "@arctic/contracts";
+
 interface Env {
   DB: D1Database;
+}
+
+interface ExperimentDbRow {
+  id: string;
+  name: string;
+  status: string;
+  created_at: string;
+  seed: number;
+  assignment: string;
+  parent_experiment_id: string | null;
+  notes: string;
+}
+
+interface VariantDbRow {
+  id: string;
+  experiment_id: string;
+  label: string;
+  pricing_model: string;
+  price_cents: number;
+  currency: string;
+  unit: string;
+  units_included: number | null;
+  billing_period: string | null;
+  creem_product_id: string | null;
+}
+
+interface PurchaseDbRow {
+  id: string;
+  experiment_id: string;
+  variant_id: string;
+  run_id: string | null;
+  creem_checkout_id: string;
+  creem_order_id: string | null;
+  creem_customer_id: string | null;
+  amount_cents: number;
+  currency: string;
+  status: string;
+  verified: number;
+  created_at: string;
+  paid_at: string | null;
+  units_used: number;
+}
+
+const MOCK_PUBLIC_ORIGIN = "https://generative.derewah.workers.dev";
+
+function rowToVariant(row: VariantDbRow): Variant {
+  return {
+    id: row.id,
+    experiment_id: row.experiment_id,
+    label: row.label,
+    pricing_model: row.pricing_model as Variant["pricing_model"],
+    price_cents: row.price_cents,
+    currency: row.currency,
+    unit: row.unit,
+    units_included: row.units_included,
+    billing_period: row.billing_period as Variant["billing_period"],
+    creem_product_id: row.creem_product_id,
+  };
+}
+
+function rowToPurchase(row: PurchaseDbRow): Purchase {
+  return Purchase.parse({
+    id: row.id,
+    experiment_id: row.experiment_id,
+    variant_id: row.variant_id,
+    run_id: row.run_id,
+    creem_checkout_id: row.creem_checkout_id,
+    creem_order_id: row.creem_order_id,
+    creem_customer_id: row.creem_customer_id,
+    amount_cents: row.amount_cents,
+    currency: row.currency,
+    status: row.status,
+    verified: row.verified === 1,
+    created_at: row.created_at,
+    paid_at: row.paid_at,
+    units_used: row.units_used,
+  });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const method = request.method.toUpperCase();
 
-    if (url.pathname === "/api/health") {
+    if (method === "GET" && url.pathname === "/api/health") {
       const row = await env.DB.prepare("select 1 as ok").first<{ ok: number }>();
       return Response.json({ ok: true, db: row?.ok === 1 });
+    }
+
+    if (method === "GET" && url.pathname === "/api/mock/experiments") {
+      try {
+        const expRows = await env.DB.prepare(
+          "SELECT * FROM mock_experiments ORDER BY created_at DESC",
+        ).all<ExperimentDbRow>();
+        const varRows = await env.DB.prepare("SELECT * FROM mock_variants").all<VariantDbRow>();
+
+        const byExp = new Map<string, Variant[]>();
+        for (const v of varRows.results) {
+          const list = byExp.get(v.experiment_id) ?? [];
+          list.push(rowToVariant(v));
+          byExp.set(v.experiment_id, list);
+        }
+
+        const experiments: Experiment[] = [];
+        for (const exp of expRows.results) {
+          const variants = byExp.get(exp.id) ?? [];
+          if (variants.length > 0) {
+            const parsed = Experiment.safeParse({ ...exp, variants });
+            if (parsed.success) {
+              experiments.push(parsed.data);
+            }
+          }
+        }
+
+        return Response.json({ experiments, db_live: true });
+      } catch (err) {
+        return Response.json(
+          {
+            experiments: [],
+            db_live: false,
+            error: err instanceof Error ? err.message : "Failed to read mock_experiments from D1.",
+          },
+          { status: 200 },
+        );
+      }
+    }
+
+    if (method === "GET" && url.pathname === "/api/mock/purchases") {
+      try {
+        const verifiedOnly = url.searchParams.get("verified") === "true";
+        const expFilter = url.searchParams.get("experiment_id");
+        const clauses: string[] = [];
+        const params: unknown[] = [];
+
+        if (verifiedOnly) {
+          clauses.push("verified = 1");
+        }
+        if (expFilter) {
+          clauses.push("experiment_id = ?");
+          params.push(expFilter);
+        }
+
+        const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+        const stmt = env.DB.prepare(
+          `SELECT * FROM mock_purchases ${where} ORDER BY created_at DESC LIMIT 200`,
+        );
+        const rows =
+          params.length > 0
+            ? await stmt.bind(...params).all<PurchaseDbRow>()
+            : await stmt.all<PurchaseDbRow>();
+
+        const purchases: Purchase[] = [];
+        for (const row of rows.results) {
+          try {
+            purchases.push(rowToPurchase(row));
+          } catch {
+            // Skip malformed rows rather than breaking the entire ledger.
+          }
+        }
+
+        const verified = purchases.filter((p) => p.verified && p.status === "paid");
+        const verifiedRevenueCents = verified.reduce((acc, p) => acc + p.amount_cents, 0);
+
+        return Response.json({
+          purchases,
+          verified_count: verified.length,
+          verified_revenue_cents: verifiedRevenueCents,
+          db_live: true,
+        });
+      } catch (err) {
+        return Response.json(
+          {
+            purchases: [],
+            verified_count: 0,
+            verified_revenue_cents: 0,
+            db_live: false,
+            error: err instanceof Error ? err.message : "Failed to read mock_purchases from D1.",
+          },
+          { status: 200 },
+        );
+      }
+    }
+
+    if (method === "GET" && url.pathname === "/api/mock/health") {
+      try {
+        const target = url.searchParams.get("origin") || MOCK_PUBLIC_ORIGIN;
+        const parsedTarget = new URL(target);
+        const res = await fetch(`${parsedTarget.origin}/api/health`, {
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) {
+          return Response.json({ ok: false, status: res.status });
+        }
+        const data = (await res.json()) as Record<string, unknown>;
+        return Response.json(data);
+      } catch (err) {
+        return Response.json({
+          ok: false,
+          error: err instanceof Error ? err.message : "Unreachable",
+        });
+      }
     }
 
     return Response.json({ error: "not_found" }, { status: 404 });
