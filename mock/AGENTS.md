@@ -17,7 +17,9 @@ find, buy through Creem test mode, and use.
 - The `Purchase` records (`packages/contracts/src/purchase.ts`), stored in D1 `mock_purchases`
   (`db/migrations/0001_mock_init.sql`) and served at `GET /api/internal/purchases`.
 - Session-based variant isolation (`POST /api/internal/sessions`, `x-lf-session` header or `lf_sid`
-  cookie via `/s/:token`), so each agent sees only its variant with zero URL hints.
+  cookie via `/s/:token`), dynamic multi-model/multi-price experiment generation
+  (`POST /api/internal/experiments/generate`), and Creem test-mode product sync
+  (`POST /api/internal/creem/sync`).
 - Hosting on Cloudflare Workers (`generative`, <https://generative.derewah.workers.dev>).
 
 ## Runtime and deploy
