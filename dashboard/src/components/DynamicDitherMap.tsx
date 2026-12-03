@@ -22,7 +22,7 @@ interface DynamicDitherMapProps {
   stepVector: { from: OfferPosition; to: OfferPosition } | null;
   isOptimizing: boolean;
   /** When true, the Atkinson dither shifts to confirmed Nordic pine green! */
-  isConfirmed: boolean;
+  isConfirmed?: boolean;
   liveRuns?: AgentRun[];
   empiricalBias?: number;
   hoveredCompetitorId?: string | null;
@@ -180,7 +180,7 @@ export function DynamicDitherMap({
   triedHistory,
   stepVector,
   isOptimizing,
-  isConfirmed,
+  isConfirmed = false,
   liveRuns = [],
   empiricalBias = 0,
   hoveredCompetitorId = null,
