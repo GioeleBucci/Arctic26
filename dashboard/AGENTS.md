@@ -11,10 +11,13 @@ TypeScript.
 ## This folder owns
 
 - The web app and its design.
-- Unified single-page demo flow (`src/App.tsx`):
-  - **Stage 1 (Opening Hero & Setup):** Company selector (LumenFrame live, with Keenable/custom niche preview), buyer persona selector (`BuyerSetup.tsx` synced with swarm personas), and swarm size trigger.
-  - **Stage 2 (Price Map):** Fast, 60fps real-time herding topography and pull-up historical timeline driven by collected prices and market data.
-  - **Stage 3 (Live Swarm Telemetry):** Below-the-fold checkout phase funnel, tried-price ledger, and direct Boat/HTTP swarm batch trigger against LumenFrame + Creem test mode.
+- Two intentionally decoupled surfaces (see `.cursor/rules/dashboard-surfaces.mdc`):
+  - **`/` (Price Map):** Fast, 60fps real-time herding topography and pull-up historical timeline
+    driven by collected prices and market data. Never block `/` on live sandbox latency; 100% live
+    coupling with Boat is not mandatory here.
+  - **`/simulation` (Swarm Runner):** Dedicated control surface that launches the real Boat buyer
+    swarm against the mock product (`LumenFrame` + Creem test mode) and inspects `AgentRun` traces
+    and verified `Purchase` webhooks.
 - The analytics shown on screen: conversion, revenue and margin per variant, intervals, the best variant.
 - The correlation view: agent behaviour over time next to market facts on the same time axis.
 

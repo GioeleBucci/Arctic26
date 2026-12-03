@@ -1,6 +1,5 @@
 import type { PricingModel } from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BuyerSetup } from "./components/BuyerSetup.tsx";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import {
@@ -34,7 +33,6 @@ import {
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
 } from "./data/marketSnapshot.ts";
-import { COMPANIES, MIXED_PERSONA_ID, resolvePersonas } from "./data/setup.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -87,16 +85,6 @@ export function App() {
 
   // Connected real Boat/HTTP swarm + D1 Creem bridge
   const swarm = useSwarmRunner();
-
-  // Setup: which seller runs Calibre, and which buyer persona the agents work for
-  const [companyId, setCompanyId] = useState<string>("lumenframe");
-  const [personaId, setPersonaId] = useState<string>(MIXED_PERSONA_ID);
-  const remotePersonas = swarm.preflight?.personas;
-  const personas = useMemo(() => resolvePersonas(remotePersonas), [remotePersonas]);
-  const company = COMPANIES.find((c) => c.id === companyId) ?? COMPANIES[0];
-  const companyLive = company?.live ?? false;
-  const selectedPersona = personas.find((p) => p.persona_id === personaId) ?? null;
-  const personaTag = selectedPersona ? selectedPersona.short : "LumenFrame default";
 
   // Live market DB state
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
@@ -343,7 +331,7 @@ export function App() {
     try {
       setBoatLaunchNote("Launching real agent batch against LumenFrame Creem checkout…");
       await swarm.launchRun({
-        name: `Calibre Live (${Math.min(10, agentTarget)} agents · ${personaTag})`,
+        name: `Calibre Live (${Math.min(10, agentTarget)} agents)`,
         sandbox_in_boat: false,
         agent_count: Math.min(10, agentTarget),
         max_concurrency: 10,
@@ -351,7 +339,6 @@ export function App() {
         max_steps: 14,
         models: [modelId],
         target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
-        ...(selectedPersona ? { persona_id: selectedPersona.persona_id } : {}),
       });
       setBoatLaunchNote("Real swarm batch running — decisions stream live into the feed below.");
     } catch (err) {
@@ -451,9 +438,7 @@ export function App() {
         </header>
 
         <main className="hero-center">
-          <div className="hero-kicker mono">
-            {(company?.name ?? "LumenFrame").toUpperCase()} · CREEM TEST CHECKOUT · LIVE SWARM
-          </div>
+          <div className="hero-kicker mono">LUMENFRAME · CREEM TEST CHECKOUT · LIVE SWARM</div>
           <h1 className="hero-title">
             Find your <em>clearing price</em>.
           </h1>
@@ -461,16 +446,6 @@ export function App() {
             Release a blind swarm of autonomous buyer agents against live competitors and watch your price
             find equilibrium in real time.
           </p>
-
-          <BuyerSetup
-            companies={COMPANIES}
-            companyId={companyId}
-            onSelectCompany={setCompanyId}
-            personas={personas}
-            personaId={personaId}
-            onSelectPersona={setPersonaId}
-            personasFromSwarm={Boolean(remotePersonas && remotePersonas.length > 0)}
-          />
 
           <div className="hero-controls">
             <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
@@ -502,15 +477,8 @@ export function App() {
               ))}
             </fieldset>
 
-            <button
-              type="button"
-              className="hero-start-btn mono"
-              disabled={!companyLive}
-              onClick={() => startSwarmRun()}
-            >
-              {companyLive
-                ? `Start ${formatAgentCount(agentTarget)} swarm · ${personaTag} →`
-                : "Only LumenFrame is live today"}
+            <button type="button" className="hero-start-btn mono" onClick={() => startSwarmRun()}>
+              Start swarm →
             </button>
           </div>
         </main>
@@ -541,10 +509,6 @@ export function App() {
             {isOptimizing
               ? `OPTIMIZING · STEP ${iteration} · TRYING €${offer.pricePerImg.toFixed(3)}/IMG`
               : `SETTLED · €${offer.pricePerImg.toFixed(3)}/IMG (${stats.youPct}% CUT)`}
-          </div>
-
-          <div className="run-status-pill mono" title={selectedPersona?.persona_label ?? "All personas"}>
-            {(company?.name ?? "LumenFrame").toUpperCase()} · {personaTag.toUpperCase()}
           </div>
         </div>
 
