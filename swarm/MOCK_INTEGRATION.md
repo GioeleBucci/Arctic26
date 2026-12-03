@@ -79,7 +79,7 @@ Response:
 
 - **Option 1 — Transparent header (recommended for Playwright / HTTP wrapper / local proxy):**
   Attach `x-lf-session: <session_token>` on requests to `https://generative.derewah.workers.dev`.
-  *(Optional fake-DNS upgrade: map a clean domain in `/etc/hosts` inside Boat to a tiny local forwarder that injects `x-lf-session` and proxies to the Worker.)*
+  _(Optional fake-DNS upgrade: map a clean domain in `/etc/hosts` inside Boat to a tiny local forwarder that injects `x-lf-session` and proxies to the Worker.)_
 - **Option 2 — Silent cookie warm-up (zero proxy setup):**
   Before handing the browser to the agent, open `warmup_url` (`https://generative.derewah.workers.dev/s/<session_token>`). It sets an `HttpOnly` cookie `lf_sid` and redirects to `/`. Navigate to `about:blank`, then start the agent. Whenever the agent visits the site later, it sees only its assigned variant.
 
@@ -95,11 +95,11 @@ Response:
 
 ## 5. Useful endpoints & D1 tables
 
-| Endpoint / Table | Consumer | Purpose |
-| --- | --- | --- |
-| `GET /api/health` | swarm, dashboard, CI | Worker + D1 health (`{ ok: true, db: true }`) |
-| `POST /api/internal/experiments` | swarm | Register experiment and auto-create Creem test products |
-| `POST /api/internal/sessions` | swarm | Bind `(experiment_id, variant_id, run_id)` to opaque token |
-| `GET /api/internal/purchases?experiment_id=...&verified=true` | dashboard | Read `Purchase[]` records via HTTP |
-| D1 table `mock_purchases` | dashboard | Read `Purchase` rows directly from shared D1 `arctic26` |
-| `POST /api/webhooks/creem` | Creem | Signed HMAC-SHA256 webhook receiver |
+| Endpoint / Table                                              | Consumer             | Purpose                                                    |
+| ------------------------------------------------------------- | -------------------- | ---------------------------------------------------------- |
+| `GET /api/health`                                             | swarm, dashboard, CI | Worker + D1 health (`{ ok: true, db: true }`)              |
+| `POST /api/internal/experiments`                              | swarm                | Register experiment and auto-create Creem test products    |
+| `POST /api/internal/sessions`                                 | swarm                | Bind `(experiment_id, variant_id, run_id)` to opaque token |
+| `GET /api/internal/purchases?experiment_id=...&verified=true` | dashboard            | Read `Purchase[]` records via HTTP                         |
+| D1 table `mock_purchases`                                     | dashboard            | Read `Purchase` rows directly from shared D1 `arctic26`    |
+| `POST /api/webhooks/creem`                                    | Creem                | Signed HMAC-SHA256 webhook receiver                        |
