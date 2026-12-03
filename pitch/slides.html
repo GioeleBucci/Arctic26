@@ -1,0 +1,1005 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CALIBRE — Pitch Deck (Arctic 26 · Keenable × Creem)</title>
+  <style>
+    :root {
+      --bg-dark: #090d16;
+      --ink: #0b1220;
+      --muted: #475569;
+      --creem: #ff6b4a;
+      --creem-soft: #fff1ed;
+      --creem-border: #ffc4b5;
+      --keenable: #0066ff;
+      --keenable-soft: #edf4ff;
+      --keenable-border: #b8d4ff;
+      --calibre: #7c3aed;
+      --calibre-soft: #f5f0ff;
+      --calibre-border: #d8c4ff;
+      --mint: #059669;
+      --mint-soft: #ecfdf5;
+      --amber: #f59e0b;
+      --sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #060911;
+      color: var(--ink);
+      font-family: var(--sans);
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .deck {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .slide {
+      display: none;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      background: #ffffff;
+      padding: 4% 5%;
+      position: relative;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+    }
+
+    .slide.active { display: flex; }
+
+    /* Vibrant slide themes */
+    .slide.theme-icecream {
+      background: radial-gradient(circle at 85% 15%, #ffe6dc 0%, #fffaf7 42%, #ffffff 100%);
+    }
+
+    .slide.theme-dark {
+      background: radial-gradient(circle at 15% 15%, #1e1b4b 0%, #0b1020 55%, #070a14 100%);
+      color: #ffffff;
+    }
+
+    .slide.theme-arch {
+      background: linear-gradient(135deg, #fff9f7 0%, #ffffff 48%, #f3f7ff 100%);
+    }
+
+    .slide.theme-keenable {
+      background: radial-gradient(circle at 90% 10%, #dbeafe 0%, #f8fbff 48%, #ffffff 100%);
+    }
+
+    .slide.theme-creem {
+      background: radial-gradient(circle at 90% 15%, #ffd9ce 0%, #fff7f4 48%, #ffffff 100%);
+    }
+
+    .slide.theme-close {
+      background: radial-gradient(circle at 80% 20%, #3b1d5e 0%, #10152a 55%, #080b14 100%);
+      color: #ffffff;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: 0.85;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 15px;
+    }
+
+    .brand-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--creem), var(--calibre), var(--keenable));
+      display: inline-block;
+    }
+
+    .sponsor-mini {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .sponsor-mini img {
+      height: 22px;
+      width: auto;
+      display: block;
+      border-radius: 5px;
+    }
+
+    .body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 24px;
+      min-height: 0;
+    }
+
+    h1 {
+      font-size: clamp(38px, 5vw, 72px);
+      line-height: 1.02;
+      letter-spacing: -0.035em;
+      font-weight: 900;
+    }
+
+    h2 {
+      font-size: clamp(30px, 3.8vw, 54px);
+      line-height: 1.06;
+      letter-spacing: -0.03em;
+      font-weight: 900;
+    }
+
+    .hl-creem { color: var(--creem); }
+    .hl-keenable { color: var(--keenable); }
+    .hl-calibre { color: var(--calibre); }
+    .hl-neon {
+      background: linear-gradient(90deg, #ff7b54, #a855f7, #38bdf8);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .sub {
+      font-size: clamp(18px, 1.8vw, 26px);
+      line-height: 1.35;
+      color: var(--muted);
+      font-weight: 500;
+      max-width: 58ch;
+    }
+
+    .theme-dark .sub, .theme-close .sub { color: #cbd5e1; }
+
+    /* SLIDE 1: ICE CREAM STANDS */
+    .ice-stage {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 24px;
+      align-items: center;
+      margin-top: 6px;
+    }
+
+    .stand {
+      border-radius: 22px;
+      padding: 26px 28px;
+      border: 2px solid #e2e8f0;
+      background: #ffffff;
+      box-shadow: 0 14px 40px rgba(15, 23, 42, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .stand.winner {
+      border: 3px solid var(--creem);
+      background: linear-gradient(180deg, #fff5f2 0%, #ffffff 100%);
+      box-shadow: 0 18px 48px rgba(255, 107, 74, 0.22);
+      transform: scale(1.03);
+    }
+
+    .stand-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .stand-title {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 22px;
+      font-weight: 800;
+    }
+
+    .stand-title img {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+    }
+
+    .price-badge {
+      font-family: var(--mono);
+      font-size: 32px;
+      font-weight: 900;
+      padding: 6px 14px;
+      border-radius: 12px;
+      background: #f1f5f9;
+      color: #64748b;
+    }
+
+    .stand.winner .price-badge {
+      background: var(--creem);
+      color: #ffffff;
+    }
+
+    .crowd {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 26px;
+      min-height: 44px;
+      align-items: center;
+    }
+
+    .share-bar {
+      height: 12px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+    }
+
+    .share-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: #94a3b8;
+    }
+
+    .stand.winner .share-fill {
+      background: linear-gradient(90deg, var(--creem), #fb923c);
+    }
+
+    .shift-arrow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-weight: 800;
+      color: var(--creem);
+      font-size: 14px;
+      text-align: center;
+    }
+
+    .shift-arrow .big-arr {
+      font-size: 46px;
+      line-height: 1;
+    }
+
+    /* SLIDE 2: AGENT CARDS */
+    .cards-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+
+    .cards-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .glow-card {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 20px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .glow-card.pop {
+      background: linear-gradient(135deg, rgba(124, 58, 237, 0.28), rgba(0, 102, 255, 0.2));
+      border-color: rgba(167, 139, 250, 0.6);
+    }
+
+    .glow-card h3 {
+      font-size: clamp(22px, 2.2vw, 32px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .glow-card p {
+      font-size: clamp(15px, 1.35vw, 20px);
+      color: #cbd5e1;
+      line-height: 1.4;
+    }
+
+    .pill-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 6px 14px;
+      border-radius: 999px;
+    }
+
+    .pill-creem { background: var(--creem-soft); color: var(--creem); border: 1px solid var(--creem-border); }
+    .pill-keenable { background: var(--keenable-soft); color: var(--keenable); border: 1px solid var(--keenable-border); }
+    .pill-calibre { background: var(--calibre-soft); color: var(--calibre); border: 1px solid var(--calibre-border); }
+    .pill-dark { background: rgba(255, 255, 255, 0.12); color: #f8fafc; border: 1px solid rgba(255, 255, 255, 0.22); }
+
+    /* SLIDE 3: ARCHITECTURE DIAGRAM */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: 0.92fr auto 1.35fr;
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .arch-box {
+      border-radius: 22px;
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .arch-left {
+      background: #ffffff;
+      border: 2.5px solid var(--creem);
+      box-shadow: 0 14px 36px rgba(255, 107, 74, 0.12);
+    }
+
+    .arch-right {
+      background: linear-gradient(155deg, #f7f3ff 0%, #eef5ff 100%);
+      border: 2.5px solid var(--calibre);
+      box-shadow: 0 14px 36px rgba(124, 58, 237, 0.12);
+    }
+
+    .node {
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .node.creem-node { border-color: var(--creem); background: var(--creem-soft); }
+    .node.keenable-node { border-color: var(--keenable); background: var(--keenable-soft); }
+    .node.swarm-node { border-color: var(--calibre); background: #ffffff; }
+
+    .node-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 18px;
+    }
+
+    .node-head img { height: 26px; width: auto; border-radius: 6px; }
+    .node p { font-size: 13.5px; color: var(--muted); line-height: 1.35; }
+
+    .v-arrow {
+      text-align: center;
+      font-family: var(--mono);
+      font-weight: 800;
+      font-size: 13px;
+      color: var(--creem);
+    }
+
+    .h-connector {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--calibre);
+      max-width: 135px;
+    }
+
+    .h-connector .arrow-line {
+      font-size: 34px;
+      line-height: 1;
+    }
+
+    .sub-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    /* SLIDE 4 & 5: SPONSOR DEEP DIVES */
+    .hero-split {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 28px;
+      align-items: center;
+    }
+
+    .logo-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 6px;
+    }
+
+    .logo-lockup img.icon {
+      width: 54px;
+      height: 54px;
+      border-radius: 14px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+    }
+
+    .logo-lockup img.wordmark {
+      height: 44px;
+      width: auto;
+    }
+
+    .logo-lockup .name {
+      font-size: 36px;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+    }
+
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    .stat-card {
+      background: #ffffff;
+      border: 2px solid var(--keenable-border);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 10px 24px rgba(0, 102, 255, 0.08);
+    }
+
+    .stat-card .big {
+      font-family: var(--mono);
+      font-size: 36px;
+      font-weight: 900;
+      color: var(--keenable);
+      line-height: 1;
+    }
+
+    .stat-card .label {
+      font-weight: 800;
+      font-size: 16px;
+      margin-top: 6px;
+    }
+
+    .stat-card .desc {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .niche-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 6px;
+    }
+
+    .chip {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: #ffffff;
+      border: 1.5px solid var(--keenable-border);
+      color: var(--ink);
+    }
+
+    .chip.active {
+      background: var(--keenable);
+      color: #ffffff;
+      border-color: var(--keenable);
+    }
+
+    .sim2real-box {
+      background: #ffffff;
+      border: 2.5px solid var(--creem);
+      border-radius: 22px;
+      padding: 26px;
+      box-shadow: 0 16px 40px rgba(255, 107, 74, 0.14);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .eq-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      font-weight: 800;
+      font-size: 18px;
+    }
+
+    .eq-row.old { background: #f1f5f9; color: #64748b; }
+    .eq-row.now { background: var(--creem); color: #ffffff; font-size: 20px; }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 12px;
+      opacity: 0.7;
+      padding-top: 10px;
+      border-top: 1px solid rgba(148, 163, 184, 0.25);
+    }
+
+    /* Presenter HUD (toggle with N) */
+    .hud {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(960px, 94vw);
+      background: rgba(9, 13, 22, 0.95);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 14px;
+      padding: 12px 18px;
+      font-size: 14px;
+      line-height: 1.45;
+      display: none;
+      z-index: 60;
+    }
+
+    .hud.open { display: block; }
+
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #fb923c;
+      margin-bottom: 6px;
+    }
+
+    .hint {
+      position: fixed;
+      top: 10px;
+      right: 14px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.45);
+      z-index: 50;
+      user-select: none;
+    }
+
+    @media print {
+      html, body { background: #ffffff; overflow: visible; height: auto; }
+      .deck { display: block; height: auto; }
+      .deck .slide {
+        display: flex;
+        width: 100vw;
+        height: 100vh;
+        box-shadow: none;
+        page-break-after: always;
+        break-after: page;
+      }
+      .hud, .hud.open, .hint { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hint">← / → slides · F fullscreen · N notes · T timer · Ctrl+P PDF</div>
+
+  <main class="deck">
+    <!-- SLIDE 1: HOOK — TWO ICE CREAM SELLERS -->
+    <section class="slide active theme-icecream" data-time="0:00–0:15" data-note="Hook (15s): 'Picture two ice cream sellers on the same beach. Same cones, same sun. Seller B drops the price from €4.50 to €2.20 — and instantly, every customer walks across the street. By the time Seller A notices, the summer is over.'">
+      <div class="topbar">
+        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span class="sponsor-mini">
+          <img src="./assets/creem-logo.svg" alt="Creem" />
+          <span>×</span>
+          <img src="./assets/keenable-icon.png" alt="Keenable" />
+          <span>KEENABLE</span>
+        </span>
+      </div>
+
+      <div class="body">
+        <span class="pill-tag pill-creem">01 · THE PROBLEM</span>
+        <h1>Two ice cream sellers.<br />One <span class="hl-creem">drops the price.</span></h1>
+
+        <div class="ice-stage">
+          <div class="stand">
+            <div class="stand-head">
+              <div class="stand-title">
+                <img src="./assets/creem-icon.png" alt="Ice cream stand A" />
+                <span>Seller A</span>
+              </div>
+              <span class="price-badge">€4.50</span>
+            </div>
+            <div class="crowd">🧑 👩</div>
+            <div class="share-bar"><div class="share-fill" style="width: 22%;"></div></div>
+            <div style="font-family:var(--mono);font-size:14px;color:#64748b;font-weight:700;">Share drops to 20% — finds out too late</div>
+          </div>
+
+          <div class="shift-arrow">
+            <span class="big-arr">⟶</span>
+            <span>CUSTOMERS<br />WALK OVER</span>
+          </div>
+
+          <div class="stand winner">
+            <div class="stand-head">
+              <div class="stand-title">
+                <img src="./assets/creem-icon.png" alt="Ice cream stand B" />
+                <span>Seller B</span>
+              </div>
+              <span class="price-badge">€2.20</span>
+            </div>
+            <div class="crowd">🧑 👩 👨 👩‍💻 🧑‍💻 🧔 👩‍🎨 🧑‍🚀</div>
+            <div class="share-bar"><div class="share-fill" style="width: 80%;"></div></div>
+            <div style="font-family:var(--mono);font-size:14px;color:var(--creem);font-weight:800;">80% of the beach — instantly</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>Pricing in the dark costs real customers</span>
+        <span>01 / 06</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: FUTURE = AI AGENTS (SIMULATABLE & REPLICABLE) -->
+    <section class="slide theme-dark" data-time="0:15–0:30" data-note="The Shift (15s): 'Now fast-forward to tomorrow: your customers aren't beachgoers — they're AI agents buying APIs and software autonomously. They compare every vendor in milliseconds. And here's the unlock: unlike humans, AI agents are simulatable and replicable. Meet Calibre.'">
+      <div class="topbar">
+        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span>THE AGENTIC SHIFT</span>
+      </div>
+
+      <div class="body">
+        <span class="pill-tag pill-dark">02 · THE UNLOCK</span>
+        <h1>Tomorrow’s buyers are <span class="hl-neon">AI agents.</span></h1>
+        <p class="sub">
+          They search, compare, and pay in milliseconds — and unlike humans, you can clone them before you ever launch.
+        </p>
+
+        <div class="cards-2">
+          <div class="glow-card">
+            <span class="pill-tag pill-dark">FASTER THAN HUMANS</span>
+            <h3>Zero Loyalty. Pure Math.</h3>
+            <p>Wrong price or wrong billing model (subscription vs. credits) — agents leave on the first API call.</p>
+          </div>
+          <div class="glow-card pop">
+            <span class="pill-tag pill-dark">THE SUPERPOWER</span>
+            <h3>Simulatable &amp; Replicable</h3>
+            <p>You can’t clone 1,000 real human buyers. You <strong>can</strong> spawn a swarm of real AI buyer agents and watch them buy.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>CALIBRE · Test your price on autonomous buyers before they arrive</span>
+        <span>02 / 06</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: ARCHITECTURE DIAGRAM -->
+    <section class="slide theme-arch" data-time="0:30–0:52" data-note="Architecture (22s): 'Here is how Calibre works. On the left, your real service — today LumenFrame, our image API — connected to Creem. On the right, Creem powered by Calibre runs two engines: Keenable maps the real market and competitor history, while our Agent Swarm — isolated Boat Ubuntu VMs running Verda open-weight models — searches the web blindly and buys from LumenFrame through real Creem checkouts, believing it is a real task.'">
+      <div class="topbar">
+        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span>SYSTEM ARCHITECTURE</span>
+      </div>
+
+      <div class="body">
+        <span class="pill-tag pill-calibre">03 · HOW IT WORKS</span>
+        <h2><span class="hl-creem">Creem</span> powered by <span class="hl-calibre">Calibre</span>.</h2>
+
+        <div class="arch-grid">
+          <!-- LEFT: SERVICE + CREEM -->
+          <div class="arch-box arch-left">
+            <div style="font-family:var(--mono);font-size:12px;font-weight:800;color:var(--creem);letter-spacing:0.08em;">
+              YOUR PRODUCTION STORE
+            </div>
+            <div class="node">
+              <div class="node-head">
+                <span>Target Service</span>
+                <span class="pill-tag pill-creem" style="font-size:11px;padding:3px 9px;">LumenFrame</span>
+              </div>
+              <p>Real AI image API on Cloudflare Workers. Opaque session per price variant — <strong>zero test hints</strong>.</p>
+            </div>
+            <div class="v-arrow">⇅ real checkouts + HMAC webhooks ⇅</div>
+            <div class="node creem-node">
+              <div class="node-head">
+                <img src="./assets/creem-logo.svg" alt="Creem" />
+                <span style="font-family:var(--mono);font-size:12px;color:var(--creem);">AGENTIC SHOP</span>
+              </div>
+              <p>1 live Creem product per variant (<code>credits</code>, <code>usage</code>, <code>one-time</code>, <code>monthly</code>). Verified purchases in D1.</p>
+            </div>
+          </div>
+
+          <!-- CONNECTOR -->
+          <div class="h-connector">
+            <span>BLIND BUYERS<br />THINK IT’S REAL</span>
+            <span class="arrow-line">⟵</span>
+            <span>REAL CHECKOUTS<br />&amp; WEBHOOKS</span>
+          </div>
+
+          <!-- RIGHT: CREEM POWERED BY CALIBRE -->
+          <div class="arch-box arch-right">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-family:var(--mono);font-size:12px;font-weight:800;color:var(--calibre);letter-spacing:0.08em;">
+                CREEM POWERED BY CALIBRE
+              </span>
+              <span class="pill-tag pill-calibre" style="font-size:11px;padding:3px 9px;">OPTIMIZATION ENGINE</span>
+            </div>
+
+            <div class="sub-grid-2">
+              <div class="node keenable-node">
+                <div class="node-head">
+                  <span style="display:inline-flex;align-items:center;gap:8px;color:var(--keenable);">
+                    <img src="./assets/keenable-icon.png" alt="Keenable" />
+                    Keenable
+                  </span>
+                </div>
+                <p>Vertical competitor DB (<code>Search</code>, <code>Fetch</code>, <code>Time Machine</code>, <code>Monitors</code>). Stays outside the prompt; explains <em>why</em> share shifts.</p>
+              </div>
+
+              <div class="node swarm-node">
+                <div class="node-head">
+                  <span style="color:var(--calibre);">Agent Swarm</span>
+                </div>
+                <p><strong>Boat</strong> Ubuntu VMs + <strong>Verda</strong> open-weight models. Assigned use-case, budget &amp; 5 prompt paraphrases.</p>
+              </div>
+            </div>
+
+            <div class="node" style="background:var(--ink);color:#ffffff;border-color:var(--ink);">
+              <div class="node-head" style="font-size:15px;">
+                <span>📊 Live Calibre Price Map &amp; Timeline</span>
+                <span style="font-family:var(--mono);font-size:12px;color:#93c5fd;">Cloudflare D1</span>
+              </div>
+              <p style="color:#cbd5e1;">Finds clearing price &amp; winning billing model — then updates Creem between runs.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>3 Cloudflare Workers · Shared D1 · Boat VMs · Verda Inference</span>
+        <span>03 / 06</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: KEENABLE — VERTICAL PRECISION = GENERALIZABILITY -->
+    <section class="slide theme-keenable" data-time="0:52–1:08" data-note="Keenable (16s): 'Why Keenable? Its superpower is hyper-vertical, surgical web search. That is what makes Calibre 100% generalizable: today we demo image generation, tomorrow any developer API, dataset, or MCP server. All four Keenable products are running live right now in our D1 database.'">
+      <div class="topbar">
+        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span>SPONSOR DEEP DIVE · KEENABLE</span>
+      </div>
+
+      <div class="body">
+        <div class="hero-split">
+          <div style="display:flex;flex-direction:column;gap:16px;">
+            <div class="logo-lockup">
+              <img class="icon" src="./assets/keenable-icon.png" alt="Keenable" />
+              <span class="name hl-keenable">Keenable</span>
+            </div>
+            <h2>Hyper-vertical search = <span class="hl-keenable">any product.</span></h2>
+            <p class="sub" style="font-size:clamp(16px,1.45vw,21px);">
+              We demoed <strong>image generation</strong> today — but Keenable’s vertical search, structured fetch, and history let Calibre drop into <strong>any niche</strong> in minutes.
+            </p>
+            <div class="niche-chips">
+              <span class="chip active">Image APIs (Demo)</span>
+              <span class="chip">Dev APIs</span>
+              <span class="chip">Datasets</span>
+              <span class="chip">MCP Servers</span>
+              <span class="chip">Any SaaS</span>
+            </div>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="big">13</div>
+              <div class="label">Search</div>
+              <div class="desc">Vertical rival discovery &amp; launches</div>
+            </div>
+            <div class="stat-card">
+              <div class="big">5</div>
+              <div class="label">Fetch</div>
+              <div class="desc">Structured pricing in integer cents</div>
+            </div>
+            <div class="stat-card">
+              <div class="big">10</div>
+              <div class="label">Time Machine</div>
+              <div class="desc">Historical <code>as_of</code> price snapshots</div>
+            </div>
+            <div class="stat-card">
+              <div class="big">8</div>
+              <div class="label">Page Monitors</div>
+              <div class="desc">Live <code>trigger()</code> + HMAC webhooks</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>36 live Keenable records in D1 — strictly outside the buyer prompt</span>
+        <span>04 / 06</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: CREEM — AGENTIC SHOP = ZERO SIM2REAL GAP -->
+    <section class="slide theme-creem" data-time="1:08–1:22" data-note="Creem (14s): 'And why Creem? Because Creem is the agentic shop. With human surveys, simulation never matches reality. Here, simulated agents ARE the real buyers, paying through the exact same Creem checkout and HMAC webhooks. The gap between simulation and reality is literally zero.'">
+      <div class="topbar">
+        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span>SPONSOR DEEP DIVE · CREEM</span>
+      </div>
+
+      <div class="body">
+        <div class="hero-split">
+          <div style="display:flex;flex-direction:column;gap:16px;">
+            <div class="logo-lockup">
+              <img class="wordmark" src="./assets/creem-logo.svg" alt="Creem" />
+            </div>
+            <h2>The Agentic Shop.<br /><span class="hl-creem">Zero Sim2Real gap.</span></h2>
+            <p class="sub" style="font-size:clamp(16px,1.45vw,21px);">
+              In an agent economy, <strong>simulation IS reality</strong>. Our test swarm buys through the exact same Creem checkout your real agent customers will hit tomorrow.
+            </p>
+          </div>
+
+          <div class="sim2real-box">
+            <div class="eq-row old">
+              <span>Human A/B &amp; Surveys</span>
+              <span>Simulation ≠ Reality</span>
+            </div>
+            <div class="eq-row now">
+              <span>Calibre × Creem</span>
+              <span>Simulation = Reality</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:15px;color:var(--ink);font-weight:600;padding-top:4px;">
+              <div>✓ Real Creem test products per fixed-price variant</div>
+              <div>✓ Real autonomous checkouts &amp; signed HMAC webhooks</div>
+              <div>✓ Winning variant goes live on Creem in one click</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>No fake purchases — every verified order confirmed by Creem webhook</span>
+        <span>05 / 06</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: BUSINESS MODEL & DEMO HANDOFF -->
+    <section class="slide theme-close" data-time="1:22–1:30" data-note="Close (8s): 'Founders pay in simulation credits or Autopilot on Creem — recurring every time a new LLM drops. Your next customers are agents: test on agents first. Let's look at the live demo!'">
+      <div class="topbar">
+        <span class="brand"><span class="brand-dot"></span>CALIBRE</span>
+        <span>BUSINESS MODEL &amp; LIVE DEMO</span>
+      </div>
+
+      <div class="body">
+        <span class="pill-tag pill-dark">06 · WHY IT WINS</span>
+        <h1>Price for <span class="hl-neon">autonomous buyers.</span></h1>
+
+        <div class="cards-3">
+          <div class="glow-card">
+            <span class="pill-tag pill-dark">MONETIZATION</span>
+            <h3>Credits + Autopilot</h3>
+            <p>Billed via <strong>Creem</strong> Merchant of Record. Every Creem merchant is a direct customer.</p>
+          </div>
+          <div class="glow-card pop">
+            <span class="pill-tag pill-dark">RECURRING</span>
+            <h3>Every Model Release</h3>
+            <p>Every new Claude, GPT, or open-weight LLM changes how agents buy → sellers re-test continuously.</p>
+          </div>
+          <div class="glow-card">
+            <span class="pill-tag pill-dark">THE MOAT</span>
+            <h3>Agent-Pricing Data</h3>
+            <p>The first real dataset of autonomous willingness-to-pay across models, billing tiers &amp; verticals.</p>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+          <div style="display:flex;align-items:center;gap:14px;background:rgba(255,255,255,0.95);padding:10px 18px;border-radius:14px;color:var(--ink);font-family:var(--mono);font-size:13px;font-weight:800;">
+            <img src="./assets/creem-logo.svg" alt="Creem" style="height:22px;" />
+            <span>×</span>
+            <img src="./assets/keenable-icon.png" alt="Keenable" style="height:22px;border-radius:5px;" />
+            <span>KEENABLE</span>
+            <span style="opacity:0.35;">|</span>
+            <span>BOAT</span>
+            <span style="opacity:0.35;">|</span>
+            <span>VERDA</span>
+          </div>
+          <div style="font-family:var(--mono);font-size:18px;font-weight:800;color:#fb923c;">
+            NOW LIVE DEMO ⟶
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>CALIBRE · Arctic 26 Ground Hack</span>
+        <span>06 / 06</span>
+      </div>
+    </section>
+  </main>
+
+  <aside class="hud" id="hud">
+    <div class="hud-top">
+      <span id="hud-slide">Slide 1 / 6</span>
+      <span id="hud-timer">00:00 / 01:30 (T to start/reset)</span>
+    </div>
+    <div id="hud-note"></div>
+  </aside>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const hud = document.getElementById("hud");
+    const hudSlide = document.getElementById("hud-slide");
+    const hudNote = document.getElementById("hud-note");
+    const hudTimer = document.getElementById("hud-timer");
+    let current = 0;
+    let timerHandle = null;
+    let startMs = null;
+
+    function render(idx) {
+      current = Math.max(0, Math.min(slides.length - 1, idx));
+      for (const [i, s] of slides.entries()) {
+        s.classList.toggle("active", i === current);
+      }
+      const el = slides[current];
+      hudSlide.textContent = `Slide ${current + 1} / ${slides.length} · ${el.dataset.time || ""}`;
+      hudNote.textContent = el.dataset.note || "";
+    }
+
+    function toggleTimer() {
+      if (timerHandle) {
+        clearInterval(timerHandle);
+        timerHandle = null;
+        startMs = null;
+        hudTimer.textContent = "00:00 / 01:30 (T to start/reset)";
+        return;
+      }
+      startMs = Date.now();
+      timerHandle = setInterval(() => {
+        const sec = Math.floor((Date.now() - startMs) / 1000);
+        hudTimer.textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")} / 01:30`;
+      }, 250);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+        e.preventDefault();
+        render(current + 1);
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        render(current - 1);
+      } else if (e.key.toLowerCase() === "n") {
+        hud.classList.toggle("open");
+      } else if (e.key.toLowerCase() === "t") {
+        toggleTimer();
+      } else if (e.key.toLowerCase() === "f") {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+        else document.exitFullscreen?.();
+      }
+    });
+
+    render(0);
+  </script>
+</body>
+</html>
