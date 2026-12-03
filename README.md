@@ -15,7 +15,7 @@ Built at Arctic 26 for the Keenable × Creem track, with Boat sandboxes and Verd
 
 ## Status
 
-Structure, rules and shared contracts are in place. No product code yet. Read `docs/next-steps.md`.
+Structure, rules and shared contracts are in place. A placeholder dashboard is live at <https://arctic26-dashboard.derewah.workers.dev> and redeploys on every push to `main` (`docs/deploy.md`). Read `docs/next-steps.md`.
 
 ## Start
 

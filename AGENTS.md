@@ -183,6 +183,7 @@ the code cannot show. Do not narrate the code.
 | What                           | Where                               |
 | ------------------------------ | ----------------------------------- |
 | Team context (Notion, Granola) | `docs/context.md`                   |
+| Live demo and how it deploys   | `docs/deploy.md`                    |
 | Creem docs                     | <https://docs.creem.io/llms.txt>    |
 | Keenable docs                  | <https://docs.keenable.ai/llms.txt> |
 | Boat docs                      | <https://docs.boat.dev/llms.txt>    |

@@ -1,0 +1,16 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #111;
+  background: #fafafa;
+}
+
+main {
+  max-width: 40rem;
+  margin: 20vh auto;
+  padding: 0 1.5rem;
+}
+
+.status {
+  color: #666;
+  font-size: 0.875rem;
+}

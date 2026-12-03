@@ -17,6 +17,15 @@ This database is not in the pricing loop. Agents never read it. It explains resu
 - The database and its storage choice (relational or document, the owner decides).
 - The `Competitor` and `MarketRecord` records (`packages/contracts/src/market.ts`).
 
+## Storage option: the shared D1
+
+The dashboard Worker is bound to the D1 database `arctic26`. Market can store its data there, so the
+dashboard reads it with no extra service. If you use it:
+
+- Name your tables `market_*` and add their migrations to `dashboard/migrations/`.
+- Write with the D1-only token (`CLOUDFLARE_D1_TOKEN` in `.env`, see `docs/deploy.md`), through
+  `wrangler d1 execute arctic26 --remote` or the D1 HTTP API.
+
 ## Gives to the others
 
 | What                     | Shape          | To        |
