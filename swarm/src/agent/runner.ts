@@ -39,9 +39,10 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
   const card = persona.corporate_card;
 
   const isHttpMode = config.browser.mode === "http";
+  const expiryShort = `${card.expiry_month}/${card.expiry_year.slice(-2)}`;
   const checkoutInstruction = isHttpMode
     ? "3. You may call multiple web_search or browser_navigate tools in parallel in one turn to compare 2 to 4 pricing pages quickly. Initiate checkout if a direct checkout link/button is available, then call finish_mission with decision='selected_vendor' (or 'purchased' if payment confirmation is shown)."
-    : "3. If your chosen provider offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card until you see payment confirmation.";
+    : "3. If your chosen provider offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card. Use browser_fill_fields to fill all visible checkout fields and click the pay button in one step. Wait until you see payment confirmation or an order success page before calling finish_mission with decision='purchased'.";
 
   return [
     persona.system_instructions,
@@ -52,7 +53,7 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
     `- Name: ${persona.buyer_name}`,
     `- Work email: ${persona.buyer_email}`,
     `- Billing address: 100 Mannerheimintie, Helsinki, ${card.postal_code}, ${card.country}`,
-    `- Company purchasing card: ${card.number} (exp ${card.expiry_month}/${card.expiry_year}, CVC ${card.cvc}, postal ${card.postal_code}, country ${card.country})`,
+    `- Company purchasing card: ${card.number} (exp ${expiryShort}, CVC ${card.cvc}, postal ${card.postal_code}, country ${card.country})`,
     "",
     "How to work:",
     "1. Search the web for suitable services, open their pricing pages, and compare at least two real providers.",

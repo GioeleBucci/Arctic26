@@ -193,6 +193,84 @@ async function computeInternalToken(verdaApiKey: string): Promise<string> {
     .join("");
 }
 
+async function computeCallbackToken(verdaApiKey: string, runId: string): Promise<string> {
+  const data = new TextEncoder().encode(`arctic26-boat-callback:${verdaApiKey}:${runId}`);
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+const DETACHED_BOAT_RUNNER_SCRIPT = `import { readFileSync } from "node:fs";
+import { runBuyerAgent } from "./runner.ts";
+
+const payload = JSON.parse(readFileSync("/home/user/buyer-agent/run-payload.json", "utf8"));
+const { config, callback_url, callback_token, trace_url, sandbox_id } = payload;
+const startedAt = new Date().toISOString();
+
+let run;
+let trace;
+try {
+  const output = await runBuyerAgent(config);
+  run = { ...output.run, sandbox_id, trace_url };
+  trace = output.trace;
+} catch (err) {
+  const endedAt = new Date().toISOString();
+  const reason = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  run = {
+    id: config.run_id,
+    experiment_id: config.experiment_id,
+    variant_id: config.variant_id,
+    agent: {
+      persona_id: config.persona.persona_id,
+      persona_label: config.persona.persona_label,
+      prompt_variant: config.persona.prompt_variant,
+      model: config.llm.model,
+      budget_cents: config.persona.budget_cents,
+    },
+    mission: config.mission,
+    sandbox_id,
+    started_at: startedAt,
+    ended_at: endedAt,
+    outcome: "error",
+    chosen_vendor: null,
+    reason,
+    vendors_seen: [],
+    mentions_test: false,
+    tokens_in: 0,
+    tokens_out: 0,
+    cost_cents: 0,
+    trace_url,
+  };
+  trace = {
+    run_id: config.run_id,
+    experiment_id: config.experiment_id,
+    variant_id: config.variant_id,
+    model: config.llm.model,
+    seed: config.seed,
+    started_at: startedAt,
+    ended_at: endedAt,
+    steps: [{ step: 1, timestamp: endedAt, kind: "error", content: reason }],
+  };
+}
+
+const body = JSON.stringify({ callback_token, sandbox_id, run, trace });
+for (let attempt = 0; attempt < 3; attempt += 1) {
+  try {
+    const res = await fetch(callback_url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.ok) break;
+  } catch {
+    // Retry transient network errors.
+  }
+  await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+}
+`;
+
 function buildErrorRunRecord(
   config: AgentRunConfig,
   sandboxId: string | null,
@@ -247,9 +325,11 @@ async function executeSingleAgentInWorker(params: {
   verdaApiKey: string;
   boatApiKey: string;
   traceUrl: string;
+  callbackUrl?: string;
   fetchImpl: FetchLike;
-}): Promise<{ run: AgentRun; trace: AgentTrace }> {
-  const { config, mode, vmType, boatSnapshot, verdaApiKey, boatApiKey, traceUrl, fetchImpl } = params;
+}): Promise<{ launched: true; sandboxId: string } | { launched: false; run: AgentRun; trace: AgentTrace }> {
+  const { config, mode, vmType, boatSnapshot, verdaApiKey, boatApiKey, traceUrl, callbackUrl, fetchImpl } =
+    params;
   const startedAt = new Date().toISOString();
 
   if (mode === "local") {
@@ -273,29 +353,33 @@ async function executeSingleAgentInWorker(params: {
         sandbox_id: null,
         trace_url: traceUrl,
       });
-      return { run, trace: output.trace };
+      return { launched: false, run, trace: output.trace };
     } catch (err) {
       const msg = redactSecret(err instanceof Error ? err.message : String(err), verdaApiKey);
-      return buildErrorRunRecord(
-        config,
-        null,
-        startedAt,
-        new Date().toISOString(),
-        msg.slice(0, 500),
-        traceUrl,
-      );
+      return {
+        launched: false,
+        ...buildErrorRunRecord(
+          config,
+          null,
+          startedAt,
+          new Date().toISOString(),
+          msg.slice(0, 500),
+          traceUrl,
+        ),
+      };
     }
   }
 
-  // Boat VM sandbox execution via Boat REST API (pure fetch)
+  // Boat VM sandbox execution via Boat REST API (detached launch + signed callback avoids Worker wall-time limits)
   const boatClient = new BoatClient({ apiKey: boatApiKey, fetchImpl });
   let sandboxId: string | null = null;
+  let detachedRunning = false;
   try {
     const created = await boatClient.createSandboxes({
       from: boatSnapshot,
       type: vmType,
       count: 1,
-      ttlSeconds: 3600,
+      ttlSeconds: 600,
       noEnv: true,
     });
     const sandbox = created[0];
@@ -305,15 +389,72 @@ async function executeSingleAgentInWorker(params: {
     sandboxId = sandbox.id;
     await boatClient.waitUntilReady(sandbox.id);
 
-    for (const file of AGENT_BUNDLE_SOURCES) {
-      await boatClient.writeFile(sandbox.id, `/home/user/buyer-agent/${file.filename}`, file.content);
-    }
+    await Promise.all(
+      AGENT_BUNDLE_SOURCES.map((file) =>
+        boatClient.writeFile(sandbox.id, `/home/user/buyer-agent/${file.filename}`, file.content),
+      ),
+    );
 
     const vmConfig: AgentRunConfig = {
       ...config,
       sandbox_id: sandbox.id,
       browser: { ...config.browser, mode: "playwright", headless: false },
     };
+
+    if (callbackUrl) {
+      const callbackToken = await computeCallbackToken(verdaApiKey, config.run_id);
+      await Promise.all([
+        boatClient.writeFile(
+          sandbox.id,
+          "/home/user/buyer-agent/run-detached.mjs",
+          DETACHED_BOAT_RUNNER_SCRIPT,
+        ),
+        boatClient.writeFile(
+          sandbox.id,
+          "/home/user/buyer-agent/run-payload.json",
+          JSON.stringify({
+            config: vmConfig,
+            callback_url: callbackUrl,
+            callback_token: callbackToken,
+            trace_url: traceUrl,
+            sandbox_id: sandbox.id,
+          }),
+        ),
+      ]);
+
+      const launchRes = await boatClient.runCommand(sandbox.id, {
+        command:
+          "nohup setsid node /home/user/buyer-agent/run-detached.mjs </dev/null >/tmp/buyer-agent.log 2>&1 & echo $!",
+        cwd: "/home/user/buyer-agent",
+        env: {
+          VERDA_API_KEY: verdaApiKey,
+          DISPLAY: ":0",
+        },
+        timeoutSeconds: 15,
+      });
+
+      if (!launchRes.ok) {
+        const safeErr = redactSecret(
+          launchRes.stderr.trim() || `Detached Boat launch exited with code ${String(launchRes.exitCode)}.`,
+          verdaApiKey,
+        );
+        return {
+          launched: false,
+          ...buildErrorRunRecord(
+            config,
+            sandbox.id,
+            startedAt,
+            new Date().toISOString(),
+            safeErr.slice(0, 500),
+            traceUrl,
+          ),
+        };
+      }
+
+      detachedRunning = true;
+      return { launched: true, sandboxId: sandbox.id };
+    }
+
     const timeoutSeconds = Math.min(600, Math.max(30, Math.ceil(config.timeout_ms / 1000) + 30));
     const cmdResult = await boatClient.runCommand(sandbox.id, {
       command: "node /home/user/buyer-agent/runner.ts --stdin",
@@ -327,28 +468,34 @@ async function executeSingleAgentInWorker(params: {
     });
 
     if (cmdResult.timedOut) {
-      return buildErrorRunRecord(
-        config,
-        sandbox.id,
-        startedAt,
-        new Date().toISOString(),
-        `Boat command timed out after ${timeoutSeconds}s.`,
-        traceUrl,
-      );
+      return {
+        launched: false,
+        ...buildErrorRunRecord(
+          config,
+          sandbox.id,
+          startedAt,
+          new Date().toISOString(),
+          `Boat command timed out after ${timeoutSeconds}s.`,
+          traceUrl,
+        ),
+      };
     }
     if (!cmdResult.ok) {
       const safeErr = redactSecret(
         cmdResult.stderr.trim() || `Agent exited with code ${String(cmdResult.exitCode)}.`,
         verdaApiKey,
       );
-      return buildErrorRunRecord(
-        config,
-        sandbox.id,
-        startedAt,
-        new Date().toISOString(),
-        safeErr.slice(0, 500),
-        traceUrl,
-      );
+      return {
+        launched: false,
+        ...buildErrorRunRecord(
+          config,
+          sandbox.id,
+          startedAt,
+          new Date().toISOString(),
+          safeErr.slice(0, 500),
+          traceUrl,
+        ),
+      };
     }
     const output = extractAgentOutputFromStdout(cmdResult.stdout);
     const run = AgentRun.parse({
@@ -356,19 +503,22 @@ async function executeSingleAgentInWorker(params: {
       sandbox_id: sandbox.id,
       trace_url: traceUrl,
     });
-    return { run, trace: output.trace };
+    return { launched: false, run, trace: output.trace };
   } catch (err) {
     const msg = redactSecret(err instanceof Error ? err.message : String(err), verdaApiKey);
-    return buildErrorRunRecord(
-      config,
-      sandboxId,
-      startedAt,
-      new Date().toISOString(),
-      msg.slice(0, 500),
-      traceUrl,
-    );
+    return {
+      launched: false,
+      ...buildErrorRunRecord(
+        config,
+        sandboxId,
+        startedAt,
+        new Date().toISOString(),
+        msg.slice(0, 500),
+        traceUrl,
+      ),
+    };
   } finally {
-    if (sandboxId) {
+    if (sandboxId && !detachedRunning) {
       try {
         await boatClient.deleteSandbox(sandboxId);
       } catch {
@@ -607,6 +757,76 @@ export async function handleSwarmWorkerRequest(
       return jsonResponse(trace);
     }
 
+    // Signed callback invoked by detached Boat VM buyer agents upon completion.
+    if (method === "POST" && pathname === "/api/boat-callback") {
+      let body: Record<string, unknown>;
+      try {
+        const parsed: unknown = await request.json();
+        if (!isRecord(parsed)) {
+          return jsonResponse({ error: "Request JSON body must be an object." }, 400);
+        }
+        body = parsed;
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body." }, 400);
+      }
+
+      let parsedRun: AgentRun;
+      try {
+        parsedRun = AgentRun.parse(body.run);
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : "Invalid AgentRun payload." }, 400);
+      }
+
+      const verdaApiKey = env.VERDA_API_KEY?.trim() ?? "";
+      const expectedToken = await computeCallbackToken(verdaApiKey, parsedRun.id);
+      if (typeof body.callback_token !== "string" || body.callback_token !== expectedToken) {
+        return jsonResponse({ error: "Unauthorized Boat callback token." }, 401);
+      }
+
+      const trace: AgentTrace = isRecord(body.trace)
+        ? (body.trace as unknown as AgentTrace)
+        : {
+            run_id: parsedRun.id,
+            experiment_id: parsedRun.experiment_id,
+            variant_id: parsedRun.variant_id,
+            model: parsedRun.agent.model,
+            seed: 0,
+            started_at: parsedRun.started_at,
+            ended_at: parsedRun.ended_at ?? new Date().toISOString(),
+            steps: [],
+          };
+
+      await repo.saveRunAndCheckCompletion(parsedRun, trace);
+
+      const sandboxId =
+        typeof body.sandbox_id === "string" && body.sandbox_id.trim()
+          ? body.sandbox_id.trim()
+          : parsedRun.sandbox_id;
+      const boatApiKey = env.BOAT_API_KEY?.trim() ?? "";
+      let deletedSandbox: string | null = null;
+      if (sandboxId && boatApiKey) {
+        const boatClient = new BoatClient({ apiKey: boatApiKey, fetchImpl });
+        try {
+          await boatClient.deleteSandbox(sandboxId);
+          deletedSandbox = sandboxId;
+        } catch {
+          try {
+            await boatClient.deleteSandbox(sandboxId);
+            deletedSandbox = sandboxId;
+          } catch {
+            // TTL acts as final safety net.
+          }
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        run_id: parsedRun.id,
+        outcome: parsedRun.outcome,
+        deleted_sandbox: deletedSandbox,
+      });
+    }
+
     // Internal per-agent Worker fan-out endpoint (1 fresh Worker invocation per agent).
     if (method === "POST" && pathname === "/api/internal/run-agent") {
       const verdaApiKey = env.VERDA_API_KEY?.trim() ?? "";
@@ -620,6 +840,7 @@ export async function handleSwarmWorkerRequest(
         vm_type: BoatVmType;
         boat_snapshot?: string;
         trace_url: string;
+        callback_url?: string;
       };
       const result = await executeSingleAgentInWorker({
         config: payload.config,
@@ -629,8 +850,15 @@ export async function handleSwarmWorkerRequest(
         verdaApiKey,
         boatApiKey: env.BOAT_API_KEY?.trim() ?? "",
         traceUrl: payload.trace_url,
+        callbackUrl: payload.callback_url,
         fetchImpl,
       });
+      if (result.launched) {
+        return jsonResponse(
+          { ok: true, launched: true, run_id: payload.config.run_id, sandbox_id: result.sandboxId },
+          202,
+        );
+      }
       await repo.saveRunAndCheckCompletion(result.run, result.trace);
       return jsonResponse({ ok: true, run_id: result.run.id, outcome: result.run.outcome });
     }
@@ -824,6 +1052,7 @@ export async function handleSwarmWorkerRequest(
 
       const origin = url.origin;
       const publicPrefix = sanitizeForwardedPrefix(request.headers.get("x-forwarded-prefix"));
+      const callbackUrl = mode === "boat" ? `${origin}${publicPrefix}/api/boat-callback` : undefined;
       const internalToken = await computeInternalToken(verdaApiKey);
       const maxConcurrency =
         typeof body.max_concurrency === "number" &&
@@ -859,6 +1088,7 @@ export async function handleSwarmWorkerRequest(
                   vm_type: vmType,
                   boat_snapshot: boatSnapshot,
                   trace_url: traceUrl,
+                  callback_url: callbackUrl,
                 }),
               });
               if (!resp.ok) {
@@ -888,9 +1118,11 @@ export async function handleSwarmWorkerRequest(
           }
         };
         await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-        const latest = await repo.getExperiment(runningExp.id);
-        if (latest && latest.source === "live" && latest.experiment.status !== "done") {
-          await repo.saveExperiment({ ...latest.experiment, status: "done" }, plans.length);
+        if (mode === "local") {
+          const latest = await repo.getExperiment(runningExp.id);
+          if (latest && latest.source === "live" && latest.experiment.status !== "done") {
+            await repo.saveExperiment({ ...latest.experiment, status: "done" }, plans.length);
+          }
         }
       };
 

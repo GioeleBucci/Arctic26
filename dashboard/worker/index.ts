@@ -80,7 +80,11 @@ function isAllowedSimulationRoute(method: string, strippedPath: string): boolean
     );
   }
   if (method === "POST") {
-    return strippedPath === "/api/snapshot/build" || strippedPath === "/experiments/run";
+    return (
+      strippedPath === "/api/snapshot/build" ||
+      strippedPath === "/experiments/run" ||
+      strippedPath === "/api/boat-callback"
+    );
   }
   return false;
 }

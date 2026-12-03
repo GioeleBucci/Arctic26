@@ -4,7 +4,7 @@ import type { ChatToolDefinition, FetchLike } from "./llm.ts";
 export const DEFAULT_KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search/public";
 const MAX_PAGE_TEXT_CHARS = 6000;
 const MAX_HTTP_PAGE_TEXT_CHARS = 3500;
-const MAX_ELEMENTS = 60;
+const MAX_ELEMENTS = 95;
 const MAX_HTTP_ACTIONS = 20;
 
 export interface SearchResultItem {
@@ -163,6 +163,42 @@ export const AGENT_TOOL_DEFINITIONS: ChatToolDefinition[] = [
           },
         },
         required: ["element_id", "value"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browser_fill_fields",
+      description:
+        "Fill multiple form fields on the current page in one turn (such as email, name, card number, expiry, CVC, postal code, and country), and optionally click a submit or pay button immediately after.",
+      parameters: {
+        type: "object",
+        properties: {
+          fields: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                element_id: {
+                  type: "integer",
+                  description: "Numeric element_id of the form field.",
+                },
+                value: {
+                  type: "string",
+                  description: "Text or option value to enter.",
+                },
+              },
+              required: ["element_id", "value"],
+            },
+            description: "List of fields to fill in order.",
+          },
+          click_element_id: {
+            type: "integer",
+            description: "Optional numeric element_id of a submit or pay button to click after filling.",
+          },
+        },
+        required: ["fields"],
       },
     },
   },
@@ -575,11 +611,25 @@ export class BrowserAgentToolchain implements AgentToolchain {
     return this.page;
   }
 
-  private async settlePage(page: PlaywrightPage): Promise<void> {
+  private async settlePage(page: PlaywrightPage, afterClick = false): Promise<void> {
+    const isCheckoutLike = (rawUrl: string): boolean => /checkout|creem\.io|stripe\.com|pay/i.test(rawUrl);
+    const beforeUrl = page.url();
+    const timeoutMs = afterClick && isCheckoutLike(beforeUrl) ? 8000 : 4000;
     try {
-      await page.waitForLoadState("networkidle", { timeout: 2500 });
+      await page.waitForLoadState("networkidle", { timeout: timeoutMs });
     } catch {
       // Long-polling or analytics connections may keep network busy.
+    }
+    const currentUrl = page.url();
+    if (isCheckoutLike(currentUrl) || (afterClick && isCheckoutLike(beforeUrl))) {
+      // Allow hosted payment iframes (e.g. Stripe Elements) or post-payment redirects to settle.
+      const waitMs = afterClick && currentUrl === beforeUrl ? 4500 : 2500;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      try {
+        await page.waitForLoadState("networkidle", { timeout: 3000 });
+      } catch {
+        // Best-effort settle after payment widget mount.
+      }
     }
   }
 
@@ -624,7 +674,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
         const text = rawText.replace(/\s+\n/g, "\n").trim().slice(0, args.charLimit);
 
         const nodes = doc.querySelectorAll(
-          'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"]',
+          'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="combobox"], [role="option"]',
         );
         const elements: string[] = [];
         let id = args.startId;
@@ -820,6 +870,40 @@ export class BrowserAgentToolchain implements AgentToolchain {
     ].join("\n");
   }
 
+  private async fillSingleElement(page: PlaywrightPage, elementId: number, value: string): Promise<void> {
+    const targetFrame = this.elementFrameMap.get(elementId) ?? page;
+    const locator = targetFrame.locator(`[data-agent-el-id="${elementId}"]`).first();
+    const elMeta = locator.evaluate
+      ? await locator.evaluate((el) => {
+          const node = el as { tagName?: string; getAttribute?: (k: string) => string | null } | null;
+          return {
+            tag: String(node?.tagName ?? "").toLowerCase(),
+            type: String(node?.getAttribute?.("type") ?? "").toLowerCase(),
+          };
+        })
+      : { tag: "", type: "" };
+    if (elMeta.tag === "select" && locator.selectOption) {
+      try {
+        await locator.selectOption(value, { timeout: 10_000 });
+      } catch {
+        await locator.selectOption({ label: value }, { timeout: 10_000 });
+      }
+    } else if (elMeta.tag === "input" && (elMeta.type === "checkbox" || elMeta.type === "radio")) {
+      await locator.click({ timeout: 10_000 });
+    } else {
+      try {
+        await locator.fill(value, { timeout: 10_000 });
+      } catch {
+        await locator.click({ timeout: 5_000 });
+        if (locator.pressSequentially) {
+          await locator.pressSequentially(value, { delay: 20, timeout: 10_000 });
+        } else {
+          throw new Error(`Could not fill element [${elementId}].`);
+        }
+      }
+    }
+  }
+
   async execute(name: string, argsJson: string): Promise<ToolExecutionResult> {
     let args: Record<string, unknown>;
     try {
@@ -893,7 +977,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
       } catch {
         // Non-navigating clicks do not trigger a new document load.
       }
-      await this.settlePage(activePage);
+      await this.settlePage(activePage, true);
       return { output: await this.snapshotPlaywrightPage(activePage) };
     }
 
@@ -910,38 +994,63 @@ export class BrowserAgentToolchain implements AgentToolchain {
       if (!page) {
         return { output: "Form input is unavailable in static-html-reader mode." };
       }
-      const targetFrame = this.elementFrameMap.get(elementId) ?? page;
-      const locator = targetFrame.locator(`[data-agent-el-id="${elementId}"]`).first();
-      const elMeta = locator.evaluate
-        ? await locator.evaluate((el) => {
-            const node = el as { tagName?: string; getAttribute?: (k: string) => string | null } | null;
-            return {
-              tag: String(node?.tagName ?? "").toLowerCase(),
-              type: String(node?.getAttribute?.("type") ?? "").toLowerCase(),
-            };
-          })
-        : { tag: "", type: "" };
-      if (elMeta.tag === "select" && locator.selectOption) {
+      await this.fillSingleElement(page, elementId, value);
+      return { output: `Filled element [${elementId}].\n\n${await this.snapshotPlaywrightPage(page)}` };
+    }
+
+    if (name === "browser_fill_fields") {
+      const rawFields = args.fields;
+      if (!Array.isArray(rawFields) || rawFields.length === 0) {
+        return { output: "browser_fill_fields requires a non-empty 'fields' array." };
+      }
+      const page = await this.ensurePage();
+      if (!page) {
+        return { output: "Form input is unavailable in static-html-reader mode." };
+      }
+      const notes: string[] = [];
+      for (const item of rawFields) {
+        if (!isRecord(item)) continue;
+        const elementId = item.element_id;
+        const value = item.value;
+        if (typeof elementId !== "number" || !Number.isInteger(elementId) || elementId < 0) continue;
+        if (typeof value !== "string") continue;
         try {
-          await locator.selectOption(value, { timeout: 10_000 });
-        } catch {
-          await locator.selectOption({ label: value }, { timeout: 10_000 });
-        }
-      } else if (elMeta.tag === "input" && (elMeta.type === "checkbox" || elMeta.type === "radio")) {
-        await locator.click({ timeout: 10_000 });
-      } else {
-        try {
-          await locator.fill(value, { timeout: 10_000 });
-        } catch {
-          await locator.click({ timeout: 5_000 });
-          if (locator.pressSequentially) {
-            await locator.pressSequentially(value, { delay: 20, timeout: 10_000 });
-          } else {
-            throw new Error(`Could not fill element [${elementId}].`);
-          }
+          await this.fillSingleElement(page, elementId, value);
+          notes.push(`filled [${elementId}]`);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          notes.push(`failed [${elementId}]: ${msg.slice(0, 120)}`);
         }
       }
-      return { output: `Filled element [${elementId}].\n\n${await this.snapshotPlaywrightPage(page)}` };
+
+      const clickId = args.click_element_id;
+      let activePage = page;
+      if (typeof clickId === "number" && Number.isInteger(clickId) && clickId >= 0) {
+        this.latestPopupPage = null;
+        try {
+          const targetFrame = this.elementFrameMap.get(clickId) ?? page;
+          await targetFrame.locator(`[data-agent-el-id="${clickId}"]`).first().click({ timeout: 10_000 });
+          notes.push(`clicked [${clickId}]`);
+          activePage = this.latestPopupPage ?? page;
+          if (this.latestPopupPage) {
+            this.page = this.latestPopupPage;
+            this.latestPopupPage = null;
+          }
+          try {
+            await activePage.waitForLoadState("domcontentloaded", { timeout: 8_000 });
+          } catch {
+            // Non-navigating submit may update DOM or redirect asynchronously.
+          }
+          await this.settlePage(activePage, true);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          notes.push(`click [${clickId}] failed: ${msg.slice(0, 120)}`);
+        }
+      }
+
+      return {
+        output: `Batch form actions (${notes.join(", ")}).\n\n${await this.snapshotPlaywrightPage(activePage)}`,
+      };
     }
 
     if (name === "browser_scroll") {

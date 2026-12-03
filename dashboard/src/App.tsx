@@ -320,9 +320,13 @@ export function App() {
     setIsOptimizing(false);
   }
 
-  function startSwarmRun(customStart?: OfferPosition) {
+  function startSwarmRun(customStart?: OfferPosition, launchBoat = false) {
     const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
     beginOptimization(startPt);
+    if (launchBoat && swarm.swarmOnline && !swarm.isRunning) {
+      const boatCount = baseAgentCount >= 300 ? 10 : baseAgentCount >= 100 ? 5 : 3;
+      void handleLaunchRealBoatBatch(boatCount);
+    }
   }
 
   function switchDataMode(next: DataMode) {
@@ -379,29 +383,37 @@ export function App() {
     }
   }
 
-  async function handleLaunchRealBoatBatch() {
+  async function handleLaunchRealBoatBatch(boatCountOverride?: number) {
     if (!swarm.swarmOnline) {
       setBoatLaunchNote(
         `Swarm engine is offline at ${swarm.swarmBase}. Wait for connection or check the SWARM_SERVICE Worker binding.`,
       );
       return;
     }
-    const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "Qwen/Qwen2.5-32B-Instruct";
+    const boatCount = Math.min(10, Math.max(1, boatCountOverride ?? (baseAgentCount >= 300 ? 10 : 5)));
+    const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "deepseek-4-1-flash-1017";
+    const freshSeed = Math.floor(Date.now() % 1_000_000);
     try {
-      setBoatLaunchNote("Launching real agent batch against LumenFrame Creem checkout…");
+      setBoatLaunchNote(
+        `Launching ${boatCount} real Boat VM buyer agents against LumenFrame Creem checkout…`,
+      );
       await swarm.launchRun({
-        name: `Calibre Live (${Math.min(10, agentTarget)} agents)`,
-        sandbox_in_boat: false,
-        agent_count: Math.min(10, agentTarget),
-        max_concurrency: 10,
-        seed: 42,
-        max_steps: 14,
+        name: `Calibre Boat Live (${boatCount} VMs)`,
+        sandbox_in_boat: true,
+        boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
+        vm_type: "small",
+        agent_count: boatCount,
+        max_concurrency: Math.min(10, boatCount),
+        seed: freshSeed,
+        max_steps: 24,
         models: [modelId],
         target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
       });
-      setBoatLaunchNote("Real swarm batch running — decisions stream live into the feed below.");
+      setBoatLaunchNote(
+        `${boatCount} Boat sandboxes launched — agents browse in Chromium and pay via Creem test checkout.`,
+      );
     } catch (err) {
-      setBoatLaunchNote(err instanceof Error ? err.message : "Failed to start real swarm batch.");
+      setBoatLaunchNote(err instanceof Error ? err.message : "Failed to start real Boat swarm batch.");
     }
   }
 
@@ -536,7 +548,11 @@ export function App() {
               ))}
             </fieldset>
 
-            <button type="button" className="hero-start-btn mono" onClick={() => startSwarmRun()}>
+            <button
+              type="button"
+              className="hero-start-btn mono"
+              onClick={() => startSwarmRun(undefined, true)}
+            >
               Start swarm →
             </button>
           </div>
