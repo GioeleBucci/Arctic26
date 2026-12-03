@@ -22,4 +22,5 @@ Before you change a folder, read its `AGENTS.md` and its skill.
 - Workstreams share data only through `@arctic/contracts` (`packages/contracts`). Never import from
   another workstream folder. `scripts/check-boundaries.sh` fails the check if you do.
 - To change a shared shape, follow the `change-a-contract` skill.
+- In the shared D1 database, touch only the tables with your prefix (`db/README.md`).
 - Market data never reaches the swarm. Agents never learn that they are in a test.

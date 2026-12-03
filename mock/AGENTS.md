@@ -14,6 +14,17 @@ decided yet. A generative AI service (images, video or audio) is the favourite. 
 - The `Purchase` records (`packages/contracts/src/purchase.ts`).
 - Hosting at a public URL, so that agents in Boat sandboxes can reach it.
 
+## Runtime and deploy
+
+- One Cloudflare Worker named `generative`. It serves `public/` as static pages (`/`, `/pricing`,
+  `/docs`) and answers `/api/*` in `worker/index.ts`.
+- Live at <https://generative.derewah.workers.dev>. A push to `main` that touches `mock/` redeploys
+  it. Later it moves to its own domain (`docs/deploy.md`).
+- Keep the pages readable as plain HTML. Buyer agents may read them without running JavaScript.
+- The public name, URL and pages never say "mock", "test", "demo" or "Arctic26".
+- Store purchases in D1 tables named `mock_*` (`db/README.md`). The dashboard reads them there.
+- Keep `/api/health` working. Put Creem webhooks under `/api/`.
+
 ## Gives to the others
 
 | What                        | Shape                      | To        |

@@ -12,7 +12,7 @@ database that the market workstream can also fill.
 - One Worker serves the Vite build as static assets and answers `/api/*`. We use Workers static
   assets, not Cloudflare Pages.
 - The Cloudflare Vite plugin runs the Worker and a local D1 inside `vite dev`.
-- D1 database `arctic26` is bound as `DB`. Its migrations live in `dashboard/migrations/`.
+- D1 database `arctic26` is bound as `DB`. Its migrations live in `db/migrations/`. The mock Worker binds the same database.
 - GitHub Actions deploys on push to `main` with a scoped API token. No access gate, no Zero Trust.
 
 ## Consequences

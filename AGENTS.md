@@ -117,6 +117,8 @@ Read `docs/demo.md` for the script. The rules:
 | `market/`            | Workstream 3. See `market/AGENTS.md`.                            |
 | `dashboard/`         | Workstream 4. See `dashboard/AGENTS.md`.                         |
 | `packages/contracts` | Shared zod schemas and fictional fixtures. The only shared code. |
+| `db/`                | Shared D1 migrations. Each workstream owns its table prefix.     |
+| `.github/workflows/` | CI, and one deploy workflow per Worker (`docs/deploy.md`)        |
 | `.cursor/skills/`    | One skill per workstream, plus `change-a-contract`               |
 | `.cursor/rules/`     | The always-on workstream rule                                    |
 | `docs/`              | Product, demo, contracts, integrations, decisions, build journey |

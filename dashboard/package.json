@@ -9,8 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json",
     "deploy": "vite build && wrangler deploy",
-    "db:migrate:local": "wrangler d1 migrations apply arctic26 --local",
-    "db:migrate:remote": "wrangler d1 migrations apply arctic26 --remote"
+    "db:migrate:local": "wrangler d1 migrations apply arctic26 --local"
   },
   "dependencies": {
     "@arctic/contracts": "workspace:*",

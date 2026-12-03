@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The name is public (it is in the workers.dev URL). Keep it neutral: agents must not learn that
+  // the site is a mock.
+  "name": "generative",
+  "account_id": "a9a5397e0e67af6cd69a9fa0e258fa6b",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "arctic26",
+      "database_id": "f0b22970-87c2-4eaa-905b-4eae7ecf4c47",
+      "migrations_dir": "../db/migrations"
+    }
+  ]
+  // When the zone exists, serve on a custom domain (the deploy token then needs zone permissions):
+  // "routes": [{ "pattern": "generative.example.com", "custom_domain": true }]
+}

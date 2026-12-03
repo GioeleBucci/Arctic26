@@ -1,25 +1,34 @@
 # Deploy
 
-The dashboard runs as one Cloudflare Worker. The Worker serves the Vite build as static assets and
-answers `/api/*` itself. It is bound to one D1 database.
+Two public websites, each one Cloudflare Worker, share one D1 database.
 
-| What         | Value                                                                     |
-| ------------ | ------------------------------------------------------------------------- |
-| Live URL     | <https://arctic26-dashboard.derewah.workers.dev>                          |
-| Health check | <https://arctic26-dashboard.derewah.workers.dev/api/health>               |
-| Worker       | `arctic26-dashboard` (config: `dashboard/wrangler.jsonc`)                 |
-| D1 database  | `arctic26`, binding `DB`, migrations in `dashboard/migrations/`           |
-| Account      | Davide's personal Cloudflare account (`a9a5397e0e67af6cd69a9fa0e258fa6b`) |
+| Site      | Folder       | Worker               | URL now                                          | Domain later              |
+| --------- | ------------ | -------------------- | ------------------------------------------------ | ------------------------- |
+| Dashboard | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev> | `dashboard.<our domain>`  |
+| Mock site | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>         | `generative.<our domain>` |
+
+Both answer `GET /api/health` with `{"ok":true,"db":true}` when the Worker and D1 are up.
+
+| Shared resource | Value                                                                     |
+| --------------- | ------------------------------------------------------------------------- |
+| D1 database     | `arctic26`, binding `DB`, migrations in `db/migrations/` (`db/README.md`) |
+| Account         | Davide's personal Cloudflare account (`a9a5397e0e67af6cd69a9fa0e258fa6b`) |
+
+The mock Worker is named `generative` on purpose. Its URL is public and the buyer agents read it.
 
 ## How a deploy happens
 
-Every push and pull request runs `mise run check` (`.github/workflows/ci.yml`). A push to `main` then:
+| Workflow               | Runs when                                                 | Does                          |
+| ---------------------- | --------------------------------------------------------- | ----------------------------- |
+| `ci.yml`               | Every push and pull request                               | `mise run check`              |
+| `deploy-dashboard.yml` | Push to `main` that touches `dashboard/` or a shared file | check, migrate, build, deploy |
+| `deploy-mock.yml`      | Push to `main` that touches `mock/` or a shared file      | check, migrate, deploy        |
 
-1. applies new D1 migrations (`wrangler d1 migrations apply arctic26 --remote`),
-2. builds the dashboard (`vite build`),
-3. deploys the Worker (`wrangler deploy`).
+Shared files are `packages/contracts/`, `db/`, `pnpm-lock.yaml`, `mise.toml` and the deploy
+workflows. Both deploy workflows call `_deploy-worker.yml`. Migrations never run twice at once. Run
+either deploy by hand from the Actions tab (`workflow_dispatch`).
 
-There is no access gate in front of the Worker. The URL is public, so never serve a secret from it.
+There is no access gate in front of either Worker. Never serve a secret from them.
 
 ## Tokens
 
@@ -39,19 +48,31 @@ op read "op://Employee/Arctic26 Cloudflare deploy (GitHub Actions)/credential" \
   | gh secret set CLOUDFLARE_API_TOKEN -R GioeleBucci/Arctic26
 ```
 
+## Move to our own domain
+
+When the zone is on the Cloudflare account:
+
+1. Mint a new deploy token. Keep the three account permissions and add, for that zone only, the zone
+   permissions that Workers Custom Domains need. Check
+   <https://developers.cloudflare.com/workers/configuration/routing/custom-domains/> first.
+2. Replace the GitHub secret as shown above.
+3. In each `wrangler.jsonc`, uncomment the `routes` line and set the hostname.
+4. Push. The deploy creates the DNS record and the certificate.
+5. Update the URLs in this file, `mock/AGENTS.md`, `dashboard/AGENTS.md` and `.env.example`.
+
 ## Deploy by hand
 
 ```bash
-cd dashboard
 export CLOUDFLARE_API_TOKEN=$(op read "op://Employee/Arctic26 Cloudflare deploy (GitHub Actions)/credential")
-pnpm run db:migrate:remote && pnpm run deploy
+cd dashboard && pnpm exec wrangler d1 migrations apply arctic26 --remote && pnpm run deploy
+cd ../mock && pnpm run deploy
 ```
 
 ## Local development
 
-`mise run dev` starts Vite with the Worker and a local D1 (Miniflare). Apply migrations to the local
-database with `pnpm --filter @arctic/dashboard db:migrate:local`.
+`mise run dev` starts both: the dashboard with Vite (Worker and a local D1 inside), and the mock site
+with `wrangler dev` on port 8701. Apply migrations to each local database with
+`pnpm --filter @arctic/<dashboard|mock> db:migrate:local`.
 
-The local runtime supports compatibility dates up to the `workerd` version that wrangler ships. If
-Vite says the date is too new, set `compatibility_date` in `dashboard/wrangler.jsonc` to an older
-day.
+The local runtime supports compatibility dates up to the `workerd` version that wrangler ships. If it
+says the date is too new, set `compatibility_date` in that folder's `wrangler.jsonc` to an older day.

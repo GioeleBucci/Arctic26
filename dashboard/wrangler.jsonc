@@ -15,7 +15,9 @@
       "binding": "DB",
       "database_name": "arctic26",
       "database_id": "f0b22970-87c2-4eaa-905b-4eae7ecf4c47",
-      "migrations_dir": "migrations"
+      "migrations_dir": "../db/migrations"
     }
   ]
+  // When the zone exists, serve on a custom domain (the deploy token then needs zone permissions):
+  // "routes": [{ "pattern": "dashboard.example.com", "custom_domain": true }]
 }
