@@ -521,9 +521,9 @@ describe("agent runner, Verda LLM client, and tools", () => {
 
     const pricing = await toolchain.execute("browser_click", JSON.stringify({ element_id: 0 }));
     expect(pricing.output).toContain("3.90 EUR for 150 images");
-    expect(pricing.output).toContain("[0] form(POST): Buy Now -> https://generative.example.com/checkout");
+    expect(pricing.output).toContain("[1] form(POST): Buy Now -> https://generative.example.com/checkout");
 
-    const checkout = await toolchain.execute("browser_click", JSON.stringify({ element_id: 0 }));
+    const checkout = await toolchain.execute("browser_click", JSON.stringify({ element_id: 1 }));
     expect(checkout.output).toContain("https://creem.io/test/checkout/chk_123");
     expect(requests.map((r) => `${r.method} ${r.url} (${r.session})`)).toEqual([
       "GET https://generative.example.com/ (lf_tok123)",
@@ -544,5 +544,92 @@ describe("agent runner, Verda LLM client, and tools", () => {
     );
     expect(rejectedEmpty.finished).toBeUndefined();
     expect(rejectedEmpty.output).toContain("non-empty 'chosen_vendor'");
+  });
+
+  it("executes multiple browser_navigate tool calls in parallel in HTTP mode", async () => {
+    const exp = createExperiment({ name: "Parallel tools", seed: 55 });
+    const plan = planAgentAssignments(exp, { agentCount: 1, maxSteps: 3, browserMode: "http" })[0];
+    if (!plan) throw new Error("Missing plan");
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let turn = 0;
+
+    const mockLlm: LlmClient = {
+      async complete() {
+        turn += 1;
+        if (turn === 1) {
+          return {
+            content: "Comparing two pricing pages at once.",
+            toolCalls: [
+              {
+                id: "c1",
+                type: "function",
+                function: {
+                  name: "browser_navigate",
+                  arguments: JSON.stringify({ url: "https://a.example" }),
+                },
+              },
+              {
+                id: "c2",
+                type: "function",
+                function: {
+                  name: "browser_navigate",
+                  arguments: JSON.stringify({ url: "https://b.example" }),
+                },
+              },
+            ],
+            tokensIn: 200,
+            tokensOut: 40,
+            finishReason: "tool_calls",
+          };
+        }
+        return {
+          content: "Picking A.",
+          toolCalls: [
+            {
+              id: "c3",
+              type: "function",
+              function: {
+                name: "finish_mission",
+                arguments: JSON.stringify({
+                  decision: "selected_vendor",
+                  chosen_vendor: "VendorA",
+                  chosen_url: "https://a.example",
+                  reason: "Lower price.",
+                  vendors_seen: ["VendorA", "VendorB"],
+                }),
+              },
+            },
+          ],
+          tokensIn: 200,
+          tokensOut: 40,
+          finishReason: "tool_calls",
+        };
+      },
+      getUsage: () => ({ tokensIn: 400, tokensOut: 80, costCents: 0 }),
+    };
+
+    const output = await runBuyerAgent(plan.config, {
+      llmClient: mockLlm,
+      toolchain: {
+        async execute(name, argsJson) {
+          if (name === "browser_navigate") {
+            inFlight += 1;
+            peakInFlight = Math.max(peakInFlight, inFlight);
+            await new Promise((r) => setTimeout(r, 30));
+            inFlight -= 1;
+            return { output: `Loaded ${argsJson}` };
+          }
+          return { output: "done", finished: JSON.parse(argsJson) };
+        },
+        getObservedVendors: () => ["a.example", "b.example"],
+        close: async () => {},
+      },
+    });
+
+    expect(peakInFlight).toBe(2);
+    expect(output.run.outcome).toBe("bought_competitor");
+    expect(output.run.chosen_vendor).toBe("VendorA");
   });
 });

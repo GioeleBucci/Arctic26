@@ -217,11 +217,15 @@ export function renderWorkbenchHtml(): string {
         <div class="grid-3">
           <label>
             Agents
-            <input id="agentCountInput" type="number" min="1" max="50" value="1" />
+            <input id="agentCountInput" type="number" min="1" max="50" value="3" />
+          </label>
+          <label>
+            Parallel Concurrency
+            <input id="concurrencyInput" type="number" min="1" max="30" value="12" />
           </label>
           <label>
             Max Steps
-            <input id="maxStepsInput" type="number" min="1" max="30" value="15" />
+            <input id="maxStepsInput" type="number" min="1" max="30" value="10" />
           </label>
           <label>
             Seed
@@ -575,7 +579,7 @@ export function renderWorkbenchHtml(): string {
 
         if (exp.status === "running") {
           el("runStatusText").textContent = "Running " + exp.id + " (" + runs.length + " finished)...";
-          state.pollTimer = setTimeout(() => loadExperiment(expId), 2000);
+          state.pollTimer = setTimeout(() => loadExperiment(expId), 1000);
         } else {
           el("runStatusText").textContent = "Done (" + exp.id + ")";
           el("btnRun").disabled = false;
@@ -669,8 +673,9 @@ export function renderWorkbenchHtml(): string {
           sandbox_in_boat: sandboxInBoat,
           mode: sandboxInBoat ? "boat" : "local",
           agent_count: Number(el("agentCountInput").value || 1),
+          max_concurrency: Number(el("concurrencyInput").value || 12),
           vm_type: el("vmTypeInput").value,
-          max_steps: Number(el("maxStepsInput").value || 15),
+          max_steps: Number(el("maxStepsInput").value || 10),
           seed: Number(el("seedInput").value || 42),
           missions: [el("missionInput").value.trim()].filter(Boolean),
           target_origin: el("targetOriginInput").value.trim() || null,

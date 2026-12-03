@@ -546,43 +546,54 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
   const traces: AgentTrace[] = [];
   const cleanupErrors: string[] = [];
 
+  // Serialize onRunComplete writes so concurrent completions stream to disk/UI immediately without racing.
+  let persistChain = Promise.resolve();
+  const recordCompletion = (run: AgentRun, trace: AgentTrace): Promise<void> => {
+    runs.push(run);
+    traces.push(trace);
+    if (!options.onRunComplete) return Promise.resolve();
+    const callback = options.onRunComplete;
+    persistChain = persistChain.then(() => Promise.resolve(callback(run, trace)));
+    return persistChain;
+  };
+
   if (options.mode === "local") {
-    const concurrency = Math.max(1, options.maxConcurrency ?? 5);
-    for (let offset = 0; offset < plans.length; offset += concurrency) {
-      const batch = plans.slice(offset, offset + concurrency);
-      const batchResults = await Promise.all(
-        batch.map(async (plan) => {
-          const traceUrl = makeTraceUrl(options.traceBaseUrl, validatedExp.id, plan.runId);
-          const startedAt = now().toISOString();
-          try {
-            const output = await runBuyerAgent(plan.config, {
-              ...options.localRunnerOptions,
-              apiKey: options.verdaApiKey,
-              now,
-            });
-            const validatedRun = validateAgentRun({
-              ...output.run,
-              sandbox_id: null,
-              trace_url: traceUrl,
-            });
-            return { run: validatedRun, trace: output.trace };
-          } catch (err) {
-            const message = redactSecret(
-              err instanceof Error ? err.message : String(err),
-              options.verdaApiKey,
-            );
-            return buildErrorRun(plan, null, startedAt, now().toISOString(), message, traceUrl);
-          }
-        }),
-      );
-      for (const item of batchResults) {
-        runs.push(item.run);
-        traces.push(item.trace);
-        if (options.onRunComplete) {
-          await options.onRunComplete(item.run, item.trace);
+    const concurrency = Math.min(plans.length, Math.max(1, options.maxConcurrency ?? 12));
+    let nextIndex = 0;
+
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const idx = nextIndex;
+        if (idx >= plans.length) return;
+        nextIndex += 1;
+        const plan = plans[idx];
+        if (!plan) return;
+
+        const traceUrl = makeTraceUrl(options.traceBaseUrl, validatedExp.id, plan.runId);
+        const startedAt = now().toISOString();
+        let completed: { run: AgentRun; trace: AgentTrace };
+        try {
+          const output = await runBuyerAgent(plan.config, {
+            ...options.localRunnerOptions,
+            apiKey: options.verdaApiKey,
+            now,
+          });
+          const validatedRun = validateAgentRun({
+            ...output.run,
+            sandbox_id: null,
+            trace_url: traceUrl,
+          });
+          completed = { run: validatedRun, trace: output.trace };
+        } catch (err) {
+          const message = redactSecret(err instanceof Error ? err.message : String(err), options.verdaApiKey);
+          completed = buildErrorRun(plan, null, startedAt, now().toISOString(), message, traceUrl);
         }
+        await recordCompletion(completed.run, completed.trace);
       }
-    }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    await persistChain;
 
     const doneExperiment = validateExperiment({ ...validatedExp, status: "done" });
     return { experiment: doneExperiment, runs, traces, cleanupErrors };
@@ -659,11 +670,11 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
     };
 
     try {
-      const batchResults = await Promise.all(
+      await Promise.all(
         batchPlans.map(async (plan, idx) => {
           const sandbox = sandboxes[idx];
           if (!sandbox) {
-            return buildErrorRun(
+            const errItem = buildErrorRun(
               plan,
               null,
               now().toISOString(),
@@ -671,9 +682,12 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
               "Boat returned fewer sandboxes than requested for this batch.",
               makeTraceUrl(options.traceBaseUrl, validatedExp.id, plan.runId),
             );
+            await recordCompletion(errItem.run, errItem.trace);
+            return;
           }
+          let item: { run: AgentRun; trace: AgentTrace };
           try {
-            return await executeOneBoatAgent({
+            item = await executeOneBoatAgent({
               boatClient,
               sandbox,
               plan,
@@ -686,16 +700,10 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
             // Delete each sandbox as soon as its agent completes to stop billing immediately.
             await deleteOnce(sandbox.id);
           }
+          await recordCompletion(item.run, item.trace);
         }),
       );
-
-      for (const item of batchResults) {
-        runs.push(item.run);
-        traces.push(item.trace);
-        if (options.onRunComplete) {
-          await options.onRunComplete(item.run, item.trace);
-        }
-      }
+      await persistChain;
     } finally {
       const remainingIds = createdIds.filter((id) => !deletedIds.has(id));
       await Promise.all(remainingIds.map((sandboxId) => deleteOnce(sandboxId)));

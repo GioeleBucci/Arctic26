@@ -3,7 +3,9 @@ import type { ChatToolDefinition, FetchLike } from "./llm.ts";
 
 export const DEFAULT_KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search/public";
 const MAX_PAGE_TEXT_CHARS = 6000;
+const MAX_HTTP_PAGE_TEXT_CHARS = 3500;
 const MAX_ELEMENTS = 60;
+const MAX_HTTP_ACTIONS = 20;
 
 export interface SearchResultItem {
   title: string;
@@ -483,6 +485,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
   private readonly observedHosts = new Set<string>();
   private readonly elementFrameMap = new Map<number, PlaywrightFrame>();
   private readonly httpActionMap = new Map<number, HttpPageAction>();
+  private nextHttpActionId = 0;
 
   constructor(options: BrowserToolchainOptions) {
     this.browserConfig = options.browserConfig;
@@ -747,7 +750,6 @@ export class BrowserAgentToolchain implements AgentToolchain {
   private async navigateFallback(url: string, method: "GET" | "POST" = "GET"): Promise<string> {
     this.recordUrlHost(url);
     this.lastFallbackUrl = url;
-    this.httpActionMap.clear();
     const headers: Record<string, string> = {
       Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
     };
@@ -790,16 +792,21 @@ export class BrowserAgentToolchain implements AgentToolchain {
     this.recordUrlHost(finalUrl);
     this.lastFallbackUrl = finalUrl;
     const rawHtml = await response.text();
-    const actions = extractHttpPageActions(rawHtml, finalUrl);
+    const actions = extractHttpPageActions(rawHtml, finalUrl, MAX_HTTP_ACTIONS);
     const elementLines: string[] = [];
-    for (let idx = 0; idx < actions.length; idx += 1) {
-      const action = actions[idx];
-      if (!action) continue;
-      this.httpActionMap.set(idx, action);
+    // Monotonic IDs avoid clobbering actions when multiple browser_navigate calls run in parallel.
+    for (const action of actions) {
+      const id = this.nextHttpActionId;
+      this.nextHttpActionId += 1;
+      this.httpActionMap.set(id, action);
+      if (this.httpActionMap.size > 300) {
+        const oldestKey = this.httpActionMap.keys().next().value;
+        if (oldestKey !== undefined) this.httpActionMap.delete(oldestKey);
+      }
       const tag = action.kind === "form" ? `form(${action.method})` : "link";
-      elementLines.push(`[${idx}] ${tag}: ${action.label} -> ${action.url.slice(0, 140)}`);
+      elementLines.push(`[${id}] ${tag}: ${action.label} -> ${action.url.slice(0, 140)}`);
     }
-    const text = stripHtmlToText(rawHtml).slice(0, MAX_PAGE_TEXT_CHARS);
+    const text = stripHtmlToText(rawHtml).slice(0, MAX_HTTP_PAGE_TEXT_CHARS);
     return [
       `URL: ${finalUrl}`,
       `HTTP Status: ${response.status}`,

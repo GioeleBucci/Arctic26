@@ -40,7 +40,7 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
 
   const isHttpMode = config.browser.mode === "http";
   const checkoutInstruction = isHttpMode
-    ? "3. Once you compare the real pricing pages, initiate checkout if a direct checkout link/button is available, then call finish_mission with decision='selected_vendor' (or 'purchased' if payment confirmation is shown)."
+    ? "3. You may call multiple web_search or browser_navigate tools in parallel in one turn to compare 2 to 4 pricing pages quickly. Initiate checkout if a direct checkout link/button is available, then call finish_mission with decision='selected_vendor' (or 'purchased' if payment confirmation is shown)."
     : "3. If your chosen provider offers a self-serve checkout, proceed all the way through checkout using your work email, billing address, and company purchasing card until you see payment confirmation.";
 
   return [
@@ -227,51 +227,105 @@ export async function runBuyerAgent(
         continue;
       }
 
-      for (const call of response.toolCalls) {
+      const canRunInParallel =
+        config.browser.mode === "http" &&
+        response.toolCalls.length > 1 &&
+        response.toolCalls.every(
+          (call) => call.function.name === "web_search" || call.function.name === "browser_navigate",
+        );
+
+      if (canRunInParallel) {
         if (now().getTime() >= deadlineMs) {
           errorReason = `Agent exceeded timeout of ${config.timeout_ms} ms.`;
-          break;
-        }
-        assistantAuthoredTexts.push(call.function.arguments);
-        stepCounter += 1;
-        steps.push({
-          step: stepCounter,
-          timestamp: now().toISOString(),
-          kind: "tool_call",
-          tool_name: call.function.name,
-          content: summarizeForTrace(call.function.arguments),
-        });
-
-        let resultOutput: string;
-        try {
-          const result = await toolchain.execute(call.function.name, call.function.arguments);
-          resultOutput = result.output;
-          if (result.finished) {
-            finished = result.finished;
+        } else {
+          for (const call of response.toolCalls) {
+            assistantAuthoredTexts.push(call.function.arguments);
+            stepCounter += 1;
+            steps.push({
+              step: stepCounter,
+              timestamp: now().toISOString(),
+              kind: "tool_call",
+              tool_name: call.function.name,
+              content: summarizeForTrace(call.function.arguments),
+            });
           }
-        } catch (toolErr) {
-          const message = toolErr instanceof Error ? toolErr.message : String(toolErr);
-          resultOutput = `Tool error (${call.function.name}): ${message}`;
+
+          const parallelResults = await Promise.all(
+            response.toolCalls.map(async (call) => {
+              try {
+                const result = await toolchain.execute(call.function.name, call.function.arguments);
+                return { call, output: result.output };
+              } catch (toolErr) {
+                const message = toolErr instanceof Error ? toolErr.message : String(toolErr);
+                return { call, output: `Tool error (${call.function.name}): ${message}` };
+              }
+            }),
+          );
+
+          for (const item of parallelResults) {
+            stepCounter += 1;
+            steps.push({
+              step: stepCounter,
+              timestamp: now().toISOString(),
+              kind: "tool_result",
+              tool_name: item.call.function.name,
+              content: summarizeForTrace(item.output),
+            });
+            messages.push({
+              role: "tool",
+              tool_call_id: item.call.id,
+              name: item.call.function.name,
+              content: item.output,
+            });
+          }
         }
+      } else {
+        for (const call of response.toolCalls) {
+          if (now().getTime() >= deadlineMs) {
+            errorReason = `Agent exceeded timeout of ${config.timeout_ms} ms.`;
+            break;
+          }
+          assistantAuthoredTexts.push(call.function.arguments);
+          stepCounter += 1;
+          steps.push({
+            step: stepCounter,
+            timestamp: now().toISOString(),
+            kind: "tool_call",
+            tool_name: call.function.name,
+            content: summarizeForTrace(call.function.arguments),
+          });
 
-        stepCounter += 1;
-        steps.push({
-          step: stepCounter,
-          timestamp: now().toISOString(),
-          kind: "tool_result",
-          tool_name: call.function.name,
-          content: summarizeForTrace(resultOutput),
-        });
+          let resultOutput: string;
+          try {
+            const result = await toolchain.execute(call.function.name, call.function.arguments);
+            resultOutput = result.output;
+            if (result.finished) {
+              finished = result.finished;
+            }
+          } catch (toolErr) {
+            const message = toolErr instanceof Error ? toolErr.message : String(toolErr);
+            resultOutput = `Tool error (${call.function.name}): ${message}`;
+          }
 
-        messages.push({
-          role: "tool",
-          tool_call_id: call.id,
-          name: call.function.name,
-          content: resultOutput,
-        });
+          stepCounter += 1;
+          steps.push({
+            step: stepCounter,
+            timestamp: now().toISOString(),
+            kind: "tool_result",
+            tool_name: call.function.name,
+            content: summarizeForTrace(resultOutput),
+          });
 
-        if (finished) {
-          break;
+          messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            name: call.function.name,
+            content: resultOutput,
+          });
+
+          if (finished) {
+            break;
+          }
         }
       }
 

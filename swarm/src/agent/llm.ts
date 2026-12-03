@@ -192,6 +192,14 @@ export class VerdaLlmClient implements LlmClient {
 
       const rawText = await response.text();
       if (!response.ok) {
+        if (
+          response.status === 400 &&
+          body.reasoning_effort !== undefined &&
+          /reasoning_effort|unsupported|unknown/i.test(rawText)
+        ) {
+          delete body.reasoning_effort;
+          continue;
+        }
         const snippet = rawText.slice(0, 400);
         throw new LlmApiError(
           `LLM completion failed with HTTP ${response.status} for '${this.config.model}': ${snippet}`,
