@@ -57,6 +57,13 @@ export interface RunCommandInput {
   stdin?: string;
   timeoutSeconds?: number;
   cwd?: string;
+  detached?: boolean;
+}
+
+export interface DetachedCommandResult {
+  processId: number;
+  pid: number;
+  commandId: string | null;
 }
 
 export interface CommandResult {
@@ -450,6 +457,40 @@ export class BoatClient {
       timedOut,
       oomKilled,
       signal,
+      commandId: readString(data.commandId) ?? readString(data.command_id),
+    };
+  }
+
+  /**
+   * Starts a command asynchronously using Boat's native `detached: true` API.
+   * Returns immediately with processId/pid without holding an HTTP connection open.
+   */
+  async startDetachedCommand(sandboxId: string, input: RunCommandInput): Promise<DetachedCommandResult> {
+    if (!input.command.trim()) {
+      throw new Error("Boat command must be a non-empty string.");
+    }
+    const payload: Record<string, unknown> = {
+      command: input.command,
+      detached: true,
+    };
+    if (input.env && Object.keys(input.env).length > 0) {
+      payload.env = input.env;
+    }
+    if (input.cwd) {
+      payload.cwd = input.cwd;
+    }
+
+    const { data } = await this.requestJson("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/commands`, {
+      body: payload,
+    });
+    const processId = readNumber(data.processId) ?? readNumber(data.pid);
+    const pid = readNumber(data.pid) ?? processId;
+    if (processId === null || pid === null) {
+      throw new Error("Boat detached command response did not include processId/pid.");
+    }
+    return {
+      processId,
+      pid,
       commandId: readString(data.commandId) ?? readString(data.command_id),
     };
   }

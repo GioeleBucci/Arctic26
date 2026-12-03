@@ -422,34 +422,14 @@ async function executeSingleAgentInWorker(params: {
         ),
       ]);
 
-      const launchRes = await boatClient.runCommand(sandbox.id, {
-        command:
-          "nohup setsid node /home/user/buyer-agent/run-detached.mjs </dev/null >/tmp/buyer-agent.log 2>&1 & echo $!",
+      await boatClient.startDetachedCommand(sandbox.id, {
+        command: "node /home/user/buyer-agent/run-detached.mjs",
         cwd: "/home/user/buyer-agent",
         env: {
           VERDA_API_KEY: verdaApiKey,
           DISPLAY: ":0",
         },
-        timeoutSeconds: 15,
       });
-
-      if (!launchRes.ok) {
-        const safeErr = redactSecret(
-          launchRes.stderr.trim() || `Detached Boat launch exited with code ${String(launchRes.exitCode)}.`,
-          verdaApiKey,
-        );
-        return {
-          launched: false,
-          ...buildErrorRunRecord(
-            config,
-            sandbox.id,
-            startedAt,
-            new Date().toISOString(),
-            safeErr.slice(0, 500),
-            traceUrl,
-          ),
-        };
-      }
 
       detachedRunning = true;
       return { launched: true, sandboxId: sandbox.id };
