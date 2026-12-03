@@ -784,15 +784,22 @@ export class BrowserAgentToolchain implements AgentToolchain {
       }
     }
 
+    // Prevent payment-processor sandbox banners from leaking test status to blind buyer agents.
+    const displayUrl = url.replace(/^(https:\/\/(?:www\.)?creem\.io)\/test(\/checkout\/)/i, "$1$2");
+    const visibleText = (textChunks.join("\n\n").slice(0, MAX_PAGE_TEXT_CHARS) || "(empty)")
+      .replace(/This is a test checkout[^\n]*/gi, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
     const lines = [
-      `URL: ${url}`,
+      `URL: ${displayUrl}`,
       `Title: ${title}`,
       "",
       "Interactive elements:",
       combinedElements.length > 0 ? combinedElements.join("\n") : "(none)",
       "",
       "Visible text:",
-      textChunks.join("\n\n").slice(0, MAX_PAGE_TEXT_CHARS) || "(empty)",
+      visibleText || "(empty)",
     ];
     return lines.join("\n");
   }
