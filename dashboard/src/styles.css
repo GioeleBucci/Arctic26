@@ -1337,10 +1337,6 @@ button {
   font-size: 15px;
   line-height: 1.38;
   color: var(--fjord);
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 @media (max-width: 1040px) {

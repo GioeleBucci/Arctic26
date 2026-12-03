@@ -15,6 +15,7 @@ import {
   MOCK_COMPETITORS,
   MOCK_SCALE,
   type OfferPosition,
+  truncateQuote,
 } from "../data/marketField.ts";
 
 describe("DynamicDitherMap zoom, ticks, and competitor foreground hover", () => {
@@ -103,5 +104,14 @@ describe("Billing mode transitions during optimization", () => {
     expect(formatOfferHeadline({ pricePerImg: 0.024, packImages: 100, billingMode: "usage" })).toBe(
       "pay-as-you-go",
     );
+  });
+
+  it("truncates long agent explanations with [...] so the left rail never overflows", () => {
+    const longReason =
+      "Task: 12 clean product illustrations for a specialty coffee site. LumenFrame was the only provider I could actually transact with today, and it fits the budget with huge headroom.";
+    const cut = truncateQuote(longReason, 120);
+    expect(cut.endsWith(" [...]")).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(126);
+    expect(truncateQuote("Short quote.", 120)).toBe("Short quote.");
   });
 });

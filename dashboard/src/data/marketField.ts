@@ -601,6 +601,16 @@ export function formatDateFromStart(startUtcMs: number, day: number): string {
   });
 }
 
+export function truncateQuote(text: string, maxChars = 120): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  const cut = clean
+    .slice(0, maxChars)
+    .replace(/\s+\S*$/, "")
+    .trimEnd();
+  return `${cut || clean.slice(0, maxChars).trimEnd()} [...]`;
+}
+
 export function getQuoteForOffer(
   offer: OfferPosition,
   youPct: number,
@@ -616,13 +626,8 @@ export function getQuoteForOffer(
         : latestReal.chosen_vendor
           ? `chose ${latestReal.chosen_vendor}`
           : (latestReal.outcome ?? "deciding");
-    const rawReason = latestReal.reason.replace(/\s+/g, " ").trim();
-    const chosenIdx = rawReason.indexOf("Chosen:");
-    const excerptSrc = chosenIdx >= 0 ? rawReason.slice(chosenIdx) : rawReason;
-    const compactReason =
-      excerptSrc.length > 150 ? `${excerptSrc.slice(0, 147).replace(/\s+\S*$/, "")}…` : excerptSrc;
     return {
-      quote: compactReason,
+      quote: truncateQuote(latestReal.reason, 120),
       byline: `${latestReal.id} · ${shortModel} · ${outcomeTag}`,
     };
   }
@@ -632,26 +637,37 @@ export function getQuoteForOffer(
 
   if (youPct <= 14) {
     return {
-      quote: `€${offer.pricePerImg.toFixed(3)}/image for ${offer.packImages} images is uncompetitive. Agents routed directly to ${topRivalName}.`,
+      quote: truncateQuote(
+        `€${offer.pricePerImg.toFixed(3)}/image for ${offer.packImages} images is uncompetitive. Agents routed directly to ${topRivalName}.`,
+        120,
+      ),
       byline: `Agent #04 · fled to ${topRivalName}`,
     };
   }
   if (offer.billingMode === "subscription" && youPct < 52) {
     return {
-      quote:
+      quote: truncateQuote(
         runLoss?.reason ??
-        `A monthly plan is too much commitment for one page. ${topRivalName} sells metered API calls.`,
+          `A monthly plan is too much commitment for one page. ${topRivalName} sells metered API calls.`,
+        120,
+      ),
       byline: `Agent #42 · herded to ${topRivalName}`,
     };
   }
   if (offer.billingMode === "credits" && youPct >= 54) {
     return {
-      quote: runWin?.reason ?? "Credits fit a one-off job, and the pack covered all six images under budget.",
+      quote: truncateQuote(
+        runWin?.reason ?? "Credits fit a one-off job, and the pack covered all six images under budget.",
+        120,
+      ),
       byline: "Agent #19 · checked out via Creem",
     };
   }
   return {
-    quote: `€${offer.pricePerImg.toFixed(3)}/image (${offer.packImages} img) clears budget with low friction.`,
+    quote: truncateQuote(
+      `€${offer.pricePerImg.toFixed(3)}/image (${offer.packImages} img) clears budget with low friction.`,
+      120,
+    ),
     byline: "Agent #27 · checked out via Creem",
   };
 }
