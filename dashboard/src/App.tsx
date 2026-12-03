@@ -52,6 +52,7 @@ const START_MOCK_OFFER: OfferPosition = {
 
 const BASE_AGENT_COUNTS = [50, 100, 300] as const;
 const AGENT_SCALES = [1, 10, 100] as const;
+const MAX_BOAT_AGENTS = 50;
 
 function formatAgentCount(n: number): string {
   if (n >= 1_000) {
@@ -320,12 +321,15 @@ export function App() {
     setIsOptimizing(false);
   }
 
+  function computeBoatBatchSize(): number {
+    return Math.min(MAX_BOAT_AGENTS, Math.max(10, Math.round(agentTarget / 20)));
+  }
+
   function startSwarmRun(customStart?: OfferPosition, launchBoat = false) {
     const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
     beginOptimization(startPt);
     if (launchBoat && swarm.swarmOnline && !swarm.isRunning) {
-      const boatCount = baseAgentCount >= 300 ? 10 : baseAgentCount >= 100 ? 5 : 3;
-      void handleLaunchRealBoatBatch(boatCount);
+      void handleLaunchRealBoatBatch(computeBoatBatchSize());
     }
   }
 
@@ -390,7 +394,7 @@ export function App() {
       );
       return;
     }
-    const boatCount = Math.min(10, Math.max(1, boatCountOverride ?? (baseAgentCount >= 300 ? 10 : 5)));
+    const boatCount = Math.min(MAX_BOAT_AGENTS, Math.max(1, boatCountOverride ?? computeBoatBatchSize()));
     const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "deepseek-4-1-flash-1017";
     const freshSeed = Math.floor(Date.now() % 1_000_000);
     try {
@@ -403,7 +407,7 @@ export function App() {
         boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
         vm_type: "small",
         agent_count: boatCount,
-        max_concurrency: Math.min(10, boatCount),
+        max_concurrency: Math.min(25, boatCount),
         seed: freshSeed,
         max_steps: 24,
         models: [modelId],
