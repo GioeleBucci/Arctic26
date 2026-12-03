@@ -479,7 +479,11 @@ async function main(): Promise<void> {
   process.stdout.write(`${RESULT_START_MARKER}\n${JSON.stringify(output)}\n${RESULT_END_MARKER}\n`);
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isMain =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   await main();
 }

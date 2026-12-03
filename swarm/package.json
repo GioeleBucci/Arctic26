@@ -7,14 +7,23 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "dev": "node src/server/server.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "dev": "wrangler dev --port 4002",
+    "dev:node": "node src/server/server.ts",
+    "build": "node scripts/generate-bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
     "test": "vitest run",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply arctic26 --local",
     "snapshot:build": "node src/boat/snapshot.ts",
     "agent:local": "node src/cli/run-agent.ts",
     "experiment:run": "node src/cli/run-experiment.ts"
   },
   "dependencies": {
     "@arctic/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261201.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.170.0"
   }
 }

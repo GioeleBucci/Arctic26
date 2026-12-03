@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { AgentRun, Experiment, PricingModel, Variant } from "@arctic/contracts";
 import {
   type AgentExecutionOutput,
@@ -164,7 +165,7 @@ function redactSecret(text: string, secret: string): string {
 function loadAgentBundleSources(): Array<{ filename: string; content: string }> {
   return AGENT_BUNDLE_FILES.map((filename) => ({
     filename,
-    content: readFileSync(new URL(`../agent/${filename}`, import.meta.url), "utf8"),
+    content: readFileSync(fileURLToPath(new URL(`../agent/${filename}`, import.meta.url).href), "utf8"),
   }));
 }
 

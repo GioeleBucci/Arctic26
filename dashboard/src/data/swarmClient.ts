@@ -1,6 +1,6 @@
 import { AgentRun, Experiment, type PricingModel, Purchase, type Variant } from "@arctic/contracts";
 
-export const DEFAULT_SWARM_API_BASE = "http://127.0.0.1:4002";
+export const DEFAULT_SWARM_API_BASE = "https://arctic26-swarm.derewah.workers.dev";
 export const DEFAULT_MOCK_TARGET_URL = "https://generative.derewah.workers.dev";
 
 export interface SwarmModelSpec {

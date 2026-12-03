@@ -1,0 +1,63 @@
+name: Deploy swarm worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - swarm/**
+      - packages/contracts/**
+      - db/**
+      - pnpm-lock.yaml
+      - mise.toml
+      - .github/workflows/_deploy-worker.yml
+      - .github/workflows/deploy-swarm.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/_deploy-worker.yml
+    with:
+      folder: swarm
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+  sync-secrets:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: deploy-swarm
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: swarm
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: "false"
+      VERDA_API_KEY: ${{ secrets.VERDA_API_KEY }}
+      BOAT_API_KEY: ${{ secrets.BOAT_API_KEY }}
+      MOCK_ADMIN_KEY: ${{ secrets.MOCK_ADMIN_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - name: Sync Verda and Boat secrets to Cloudflare Worker when configured
+        run: |
+          if [ -n "${VERDA_API_KEY}" ]; then
+            printf '%s' "${VERDA_API_KEY}" | pnpm exec wrangler secret put VERDA_API_KEY
+          else
+            echo "VERDA_API_KEY GitHub secret is empty; skipping."
+          fi
+          if [ -n "${BOAT_API_KEY}" ]; then
+            printf '%s' "${BOAT_API_KEY}" | pnpm exec wrangler secret put BOAT_API_KEY
+          else
+            echo "BOAT_API_KEY GitHub secret is empty; skipping."
+          fi
+          if [ -n "${MOCK_ADMIN_KEY}" ]; then
+            printf '%s' "${MOCK_ADMIN_KEY}" | pnpm exec wrangler secret put MOCK_ADMIN_KEY
+          else
+            echo "MOCK_ADMIN_KEY GitHub secret is empty; skipping."
+          fi

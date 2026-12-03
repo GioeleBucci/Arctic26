@@ -168,7 +168,11 @@ async function main(): Promise<void> {
   console.log(`Add to .env: BOAT_SNAPSHOT=${result.snapshotName}`);
 }
 
-const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isMain =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   await main();
 }

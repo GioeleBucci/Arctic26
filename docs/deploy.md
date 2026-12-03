@@ -1,12 +1,13 @@
 # Deploy
 
-Three public Cloudflare Workers share one D1 database.
+Four public Cloudflare Workers share one D1 database.
 
 | Site          | Folder       | Worker               | URL now                                          | Domain later              |
 | ------------- | ------------ | -------------------- | ------------------------------------------------ | ------------------------- |
 | Dashboard     | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev> | `dashboard.<our domain>`  |
 | Mock site     | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>         | `generative.<our domain>` |
 | Market worker | `market/`    | `arctic26-market`    | <https://arctic26-market.derewah.workers.dev>    | `market.<our domain>`     |
+| Swarm worker  | `swarm/`     | `arctic26-swarm`     | <https://arctic26-swarm.derewah.workers.dev>     | `swarm.<our domain>`      |
 
 Both answer `GET /api/health` with `{"ok":true,"db":true}` when the Worker and D1 are up.
 
@@ -25,6 +26,7 @@ The mock Worker is named `generative` on purpose. Its URL is public and the buye
 | `deploy-dashboard.yml` | Push to `main` that touches `dashboard/` or a shared file | check, migrate, build, deploy |
 | `deploy-mock.yml`      | Push to `main` that touches `mock/` or a shared file      | check, migrate, deploy        |
 | `deploy-market.yml`    | Push to `main` that touches `market/` or a shared file    | check, migrate, deploy, sync  |
+| `deploy-swarm.yml`     | Push to `main` that touches `swarm/` or a shared file     | check, migrate, deploy, sync  |
 
 Shared files are `packages/contracts/`, `db/`, `pnpm-lock.yaml`, `mise.toml` and the deploy
 workflows. Both deploy workflows call `_deploy-worker.yml`. Migrations never run twice at once. Run

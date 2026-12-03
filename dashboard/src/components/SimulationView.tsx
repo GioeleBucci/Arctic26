@@ -114,14 +114,8 @@ function toEditableVariants(exp: Experiment): EditableVariant[] {
 }
 
 export function SimulationView({ onBackToMap }: SimulationViewProps) {
-  // Swarm connection & preflight
-  const [swarmBase, setSwarmBase] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem("arctic_swarm_base") || DEFAULT_SWARM_API_BASE;
-    } catch {
-      return DEFAULT_SWARM_API_BASE;
-    }
-  });
+  // Swarm connection & preflight (always targets the deployed Cloudflare Worker)
+  const swarmBase = DEFAULT_SWARM_API_BASE;
   const [preflight, setPreflight] = useState<SwarmPreflightResponse | null>(null);
   const [swarmOnline, setSwarmOnline] = useState<boolean>(false);
   const [preflightLoading, setPreflightLoading] = useState<boolean>(false);
@@ -220,7 +214,7 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
     } finally {
       setPreflightLoading(false);
     }
-  }, [swarmBase, targetOrigin, boatSnapshot]);
+  }, [targetOrigin, boatSnapshot]);
 
   useEffect(() => {
     void loadD1Data();
@@ -271,7 +265,7 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
     } finally {
       setRunsLoading(false);
     }
-  }, [activeEntry, swarmOnline, swarmBase]);
+  }, [activeEntry, swarmOnline]);
 
   useEffect(() => {
     void loadActiveRuns();
@@ -291,7 +285,7 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
       void loadD1Data();
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [swarmOnline, activeEntry?.exp.status, activeEntry?.exp.id, swarmBase, loadD1Data]);
+  }, [swarmOnline, activeEntry?.exp.status, activeEntry?.exp.id, loadD1Data]);
 
   // Poll Boat snapshot build only while running
   useEffect(() => {
@@ -307,7 +301,7 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
         .catch(() => {});
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [swarmOnline, snapshotStatus?.status, swarmBase]);
+  }, [swarmOnline, snapshotStatus?.status]);
 
   const analytics: ExperimentAnalytics = useMemo(
     () => computeExperimentAnalytics(activeEntry?.exp ?? null, selectedRuns, purchases),
@@ -331,15 +325,6 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
     setMaxConcurrency(useBoat ? 4 : 12);
     if (useBoat && !boatSnapshot) {
       setAdvancedOpen(true);
-    }
-  }
-
-  function handleSaveSwarmBase(next: string) {
-    setSwarmBase(next);
-    try {
-      window.localStorage.setItem("arctic_swarm_base", next);
-    } catch {
-      // ignore
     }
   }
 
@@ -671,8 +656,15 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
 
           {!swarmOnline ? (
             <p className="sim-hint mono">
-              Local swarm server not detected at <code>{swarmBase}</code>. Start it with{" "}
-              <code>pnpm --filter @arctic/swarm run server</code> or click Reconnect below.
+              Swarm worker at <code>{swarmBase}</code> is unreachable.{" "}
+              <button
+                type="button"
+                className="sim-mini-btn mono"
+                disabled={preflightLoading}
+                onClick={() => void loadSwarmData()}
+              >
+                {preflightLoading ? "Checking…" : "Retry"}
+              </button>
             </p>
           ) : null}
 
@@ -694,29 +686,6 @@ export function SimulationView({ onBackToMap }: SimulationViewProps) {
             </summary>
 
             <div className="sim-advanced-body">
-              <div className="sim-adv-row">
-                <label className="sim-label mono" htmlFor="swarm-url-input">
-                  SWARM SERVER URL
-                </label>
-                <div className="sim-inline-group">
-                  <input
-                    id="swarm-url-input"
-                    type="url"
-                    className="sim-input mono"
-                    value={swarmBase}
-                    onChange={(e) => handleSaveSwarmBase(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="sim-mini-btn mono"
-                    disabled={preflightLoading}
-                    onClick={() => void loadSwarmData()}
-                  >
-                    {preflightLoading ? "…" : "Reconnect"}
-                  </button>
-                </div>
-              </div>
-
               <div className="sim-adv-grid">
                 <label className="sim-adv-cell">
                   <span className="sim-label mono">PARALLEL WORKERS</span>

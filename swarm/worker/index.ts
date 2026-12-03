@@ -1,0 +1,844 @@
+import { AgentRun, Experiment } from "@arctic/contracts";
+import { type AgentRunConfig, type AgentTrace, extractAgentOutputFromStdout } from "../src/agent/config.ts";
+import { runBuyerAgent } from "../src/agent/runner.ts";
+import { BoatClient, type BoatLimits, type BoatVmType, type FetchLike } from "../src/boat/client.ts";
+import { buildGoldenSnapshot } from "../src/boat/snapshot.ts";
+import {
+  checkMockHealth,
+  createMockSession,
+  DEFAULT_TARGET_ORIGIN,
+  registerMockExperiment,
+} from "../src/orchestrator/mock-client.ts";
+import {
+  DEFAULT_MISSIONS,
+  DEFAULT_PERSONAS,
+  DEFAULT_VERDA_BASE_URL,
+  DEFAULT_VERDA_MODELS,
+  MASTER_PROMPT_PARAPHRASES,
+  type VerdaModelSpec,
+} from "../src/orchestrator/prompts.ts";
+import { createExperiment, planAgentAssignments, type VariantDraft } from "../src/orchestrator/scheduler.ts";
+import { renderWorkbenchHtml } from "../src/server/workbench.ts";
+import AGENT_BUNDLE_SOURCES from "./agent-bundle.json" with { type: "json" };
+import { SwarmD1Repository } from "./db.ts";
+
+export interface SwarmWorkerEnv {
+  DB: D1Database;
+  VERDA_API_KEY?: string;
+  VERDA_BASE_URL?: string;
+  BOAT_API_KEY?: string;
+  BOAT_SNAPSHOT?: string;
+  MOCK_API_URL?: string;
+  MOCK_ADMIN_KEY?: string;
+}
+
+const EXP_ID_RE = /^exp_[A-Za-z0-9]+$/;
+const RUN_ID_RE = /^run_[A-Za-z0-9]+$/;
+
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...CORS_HEADERS,
+    },
+  });
+}
+
+function redactSecret(text: string, secret: string): string {
+  if (!secret) return text;
+  return text.split(secret).join("[REDACTED]");
+}
+
+function resolveModels(rawModels: unknown): readonly VerdaModelSpec[] | undefined {
+  if (!Array.isArray(rawModels) || rawModels.length === 0) return undefined;
+  const resolved: VerdaModelSpec[] = [];
+  for (const item of rawModels) {
+    if (typeof item === "string" && item.trim()) {
+      const preset = DEFAULT_VERDA_MODELS.find((m) => m.id === item.trim());
+      resolved.push(
+        preset ?? {
+          id: item.trim(),
+          label: item.trim(),
+          temperature: 0.4,
+          reasoning_effort: "low",
+          price_per_1m_in_cents: 50,
+          price_per_1m_out_cents: 150,
+        },
+      );
+    } else if (isRecord(item) && typeof item.id === "string" && item.id.trim()) {
+      resolved.push({
+        id: item.id.trim(),
+        label: typeof item.label === "string" ? item.label : item.id.trim(),
+        temperature: typeof item.temperature === "number" ? item.temperature : 0.4,
+        reasoning_effort: "low",
+        price_per_1m_in_cents:
+          typeof item.price_per_1m_in_cents === "number" ? Math.round(item.price_per_1m_in_cents) : 50,
+        price_per_1m_out_cents:
+          typeof item.price_per_1m_out_cents === "number" ? Math.round(item.price_per_1m_out_cents) : 150,
+      });
+    }
+  }
+  return resolved.length > 0 ? resolved : undefined;
+}
+
+async function fetchVerdaModels(
+  baseUrl: string,
+  apiKey: string,
+  fetchImpl: FetchLike,
+): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/models`;
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(12_000),
+    });
+    const rawText = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: `Verda GET /models failed with HTTP ${response.status}: ${rawText.slice(0, 300)}`,
+      };
+    }
+    const parsed: unknown = JSON.parse(rawText);
+    const list = isRecord(parsed) && Array.isArray(parsed.data) ? parsed.data : [];
+    const ids = list
+      .map((item) => (isRecord(item) && typeof item.id === "string" ? item.id.trim() : ""))
+      .filter(Boolean);
+    return { ok: true, models: ids };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+async function computeInternalToken(verdaApiKey: string): Promise<string> {
+  const data = new TextEncoder().encode(`arctic26-swarm-internal:${verdaApiKey}`);
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function buildErrorRunRecord(
+  config: AgentRunConfig,
+  sandboxId: string | null,
+  startedAt: string,
+  endedAt: string,
+  reason: string,
+  traceUrl: string | null,
+): { run: AgentRun; trace: AgentTrace } {
+  const run = AgentRun.parse({
+    id: config.run_id,
+    experiment_id: config.experiment_id,
+    variant_id: config.variant_id,
+    agent: {
+      persona_id: config.persona.persona_id,
+      persona_label: config.persona.persona_label,
+      prompt_variant: config.persona.prompt_variant,
+      model: config.llm.model,
+      budget_cents: config.persona.budget_cents,
+    },
+    mission: config.mission,
+    sandbox_id: sandboxId,
+    started_at: startedAt,
+    ended_at: endedAt,
+    outcome: "error",
+    chosen_vendor: null,
+    reason,
+    vendors_seen: [],
+    mentions_test: false,
+    tokens_in: 0,
+    tokens_out: 0,
+    cost_cents: 0,
+    trace_url: traceUrl,
+  });
+  const trace: AgentTrace = {
+    run_id: config.run_id,
+    experiment_id: config.experiment_id,
+    variant_id: config.variant_id,
+    model: config.llm.model,
+    seed: config.seed,
+    started_at: startedAt,
+    ended_at: endedAt,
+    steps: [{ step: 1, timestamp: endedAt, kind: "error", content: reason }],
+  };
+  return { run, trace };
+}
+
+async function executeSingleAgentInWorker(params: {
+  config: AgentRunConfig;
+  mode: "boat" | "local";
+  vmType: BoatVmType;
+  boatSnapshot?: string;
+  verdaApiKey: string;
+  boatApiKey: string;
+  traceUrl: string;
+  fetchImpl: FetchLike;
+}): Promise<{ run: AgentRun; trace: AgentTrace }> {
+  const { config, mode, vmType, boatSnapshot, verdaApiKey, boatApiKey, traceUrl, fetchImpl } = params;
+  const startedAt = new Date().toISOString();
+
+  if (mode === "local") {
+    try {
+      const output = await runBuyerAgent(
+        { ...config, browser: { ...config.browser, mode: "http", headless: true } },
+        { apiKey: verdaApiKey },
+      );
+      const run = AgentRun.parse({
+        ...output.run,
+        sandbox_id: null,
+        trace_url: traceUrl,
+      });
+      return { run, trace: output.trace };
+    } catch (err) {
+      const msg = redactSecret(err instanceof Error ? err.message : String(err), verdaApiKey);
+      return buildErrorRunRecord(
+        config,
+        null,
+        startedAt,
+        new Date().toISOString(),
+        msg.slice(0, 500),
+        traceUrl,
+      );
+    }
+  }
+
+  // Boat VM sandbox execution via Boat REST API (pure fetch)
+  const boatClient = new BoatClient({ apiKey: boatApiKey, fetchImpl });
+  let sandboxId: string | null = null;
+  try {
+    const created = await boatClient.createSandboxes({
+      from: boatSnapshot,
+      type: vmType,
+      count: 1,
+      ttlSeconds: 3600,
+      noEnv: true,
+    });
+    const sandbox = created[0];
+    if (!sandbox) {
+      throw new Error("Boat did not return a sandbox.");
+    }
+    sandboxId = sandbox.id;
+    await boatClient.waitUntilReady(sandbox.id);
+
+    for (const file of AGENT_BUNDLE_SOURCES) {
+      await boatClient.writeFile(sandbox.id, `/home/user/buyer-agent/${file.filename}`, file.content);
+    }
+
+    const vmConfig: AgentRunConfig = {
+      ...config,
+      sandbox_id: sandbox.id,
+      browser: { ...config.browser, mode: "playwright", headless: false },
+    };
+    const timeoutSeconds = Math.min(600, Math.max(30, Math.ceil(config.timeout_ms / 1000) + 30));
+    const cmdResult = await boatClient.runCommand(sandbox.id, {
+      command: "node /home/user/buyer-agent/runner.ts --stdin",
+      cwd: "/home/user/buyer-agent",
+      env: {
+        VERDA_API_KEY: verdaApiKey,
+        DISPLAY: ":0",
+      },
+      stdin: JSON.stringify(vmConfig),
+      timeoutSeconds,
+    });
+
+    if (cmdResult.timedOut) {
+      return buildErrorRunRecord(
+        config,
+        sandbox.id,
+        startedAt,
+        new Date().toISOString(),
+        `Boat command timed out after ${timeoutSeconds}s.`,
+        traceUrl,
+      );
+    }
+    if (!cmdResult.ok) {
+      const safeErr = redactSecret(
+        cmdResult.stderr.trim() || `Agent exited with code ${String(cmdResult.exitCode)}.`,
+        verdaApiKey,
+      );
+      return buildErrorRunRecord(
+        config,
+        sandbox.id,
+        startedAt,
+        new Date().toISOString(),
+        safeErr.slice(0, 500),
+        traceUrl,
+      );
+    }
+    const output = extractAgentOutputFromStdout(cmdResult.stdout);
+    const run = AgentRun.parse({
+      ...output.run,
+      sandbox_id: sandbox.id,
+      trace_url: traceUrl,
+    });
+    return { run, trace: output.trace };
+  } catch (err) {
+    const msg = redactSecret(err instanceof Error ? err.message : String(err), verdaApiKey);
+    return buildErrorRunRecord(
+      config,
+      sandboxId,
+      startedAt,
+      new Date().toISOString(),
+      msg.slice(0, 500),
+      traceUrl,
+    );
+  } finally {
+    if (sandboxId) {
+      try {
+        await boatClient.deleteSandbox(sandboxId);
+      } catch {
+        // Retry once on transient teardown error.
+        try {
+          await boatClient.deleteSandbox(sandboxId);
+        } catch {
+          // TTL acts as final safety net.
+        }
+      }
+    }
+  }
+}
+
+export async function handleSwarmWorkerRequest(
+  request: Request,
+  env: SwarmWorkerEnv,
+  ctx?: ExecutionContext,
+  fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  const url = new URL(request.url);
+  const pathname = url.pathname.replace(/\/+$/, "") || "/";
+  const method = request.method.toUpperCase();
+  const repo = new SwarmD1Repository(env.DB);
+
+  try {
+    if (method === "GET" && pathname === "/") {
+      return new Response(renderWorkbenchHtml(), {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
+
+    if (method === "GET" && (pathname === "/health" || pathname === "/api/health")) {
+      const dbOk = await repo.ping();
+      return jsonResponse({
+        ok: true,
+        db: dbOk,
+        service: "swarm",
+        fixture_mode: false,
+        active_jobs: [],
+      });
+    }
+
+    if (method === "GET" && pathname === "/api/preflight") {
+      const boatApiKey = env.BOAT_API_KEY?.trim() ?? "";
+      const verdaApiKey = env.VERDA_API_KEY?.trim() ?? "";
+      const verdaBaseUrl = env.VERDA_BASE_URL?.trim() || DEFAULT_VERDA_BASE_URL;
+      const snapshotJob = await repo.getSnapshotJob();
+      const boatSnapshot = env.BOAT_SNAPSHOT?.trim() || snapshotJob.result?.snapshotName || null;
+      const targetOrigin = env.MOCK_API_URL?.trim() || DEFAULT_TARGET_ORIGIN;
+
+      let boatStatus: { ok: true; limits: Omit<BoatLimits, "raw"> } | { ok: false; error: string };
+      if (!boatApiKey) {
+        boatStatus = { ok: false, error: "BOAT_API_KEY is not configured on this Worker." };
+      } else {
+        try {
+          const client = new BoatClient({ apiKey: boatApiKey, fetchImpl });
+          const limits = await client.getLimits();
+          boatStatus = {
+            ok: true,
+            limits: {
+              canStart: limits.canStart,
+              maxConcurrent: limits.maxConcurrent,
+              currentSandboxes: limits.currentSandboxes,
+              startsPerMinute: limits.startsPerMinute,
+              minuteRemaining: limits.minuteRemaining,
+              hourLimit: limits.hourLimit,
+              dayLimit: limits.dayLimit,
+              walletBalanceDollars: limits.walletBalanceDollars,
+            },
+          };
+        } catch (err) {
+          boatStatus = { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+
+      const [verdaStatus, mockStatus] = await Promise.all([
+        verdaApiKey
+          ? fetchVerdaModels(verdaBaseUrl, verdaApiKey, fetchImpl)
+          : Promise.resolve({ ok: false as const, error: "VERDA_API_KEY is not configured on this Worker." }),
+        checkMockHealth(targetOrigin, fetchImpl),
+      ]);
+
+      return jsonResponse({
+        env: {
+          boat_api_key_set: Boolean(boatApiKey),
+          boat_snapshot: boatSnapshot,
+          verda_api_key_set: Boolean(verdaApiKey),
+          verda_base_url: verdaBaseUrl,
+          target_origin: targetOrigin,
+        },
+        boat: boatStatus,
+        verda: verdaStatus,
+        mock: mockStatus,
+        default_models: DEFAULT_VERDA_MODELS,
+        personas: DEFAULT_PERSONAS,
+        default_missions: DEFAULT_MISSIONS,
+        prompt_count: MASTER_PROMPT_PARAPHRASES.length,
+      });
+    }
+
+    if (method === "GET" && pathname === "/api/snapshot/status") {
+      return jsonResponse(await repo.getSnapshotJob());
+    }
+
+    if (method === "POST" && pathname === "/api/snapshot/build") {
+      const currentJob = await repo.getSnapshotJob();
+      if (currentJob.status === "running") {
+        return jsonResponse({ error: "A snapshot build is already running." }, 409);
+      }
+      const boatApiKey = env.BOAT_API_KEY?.trim() ?? "";
+      if (!boatApiKey) {
+        return jsonResponse({ error: "Missing BOAT_API_KEY Worker secret." }, 400);
+      }
+      let body: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = await request.json();
+        if (isRecord(parsed)) body = parsed;
+      } catch {
+        // Empty body is fine.
+      }
+      const snapshotName =
+        typeof body.name === "string" && body.name.trim()
+          ? body.name.trim()
+          : env.BOAT_SNAPSHOT?.trim() || "shadow-market-buyer-v1";
+      const vmTypeRaw = body.vm_type;
+      const vmType: BoatVmType =
+        vmTypeRaw === "small" || vmTypeRaw === "default" || vmTypeRaw === "large" || vmTypeRaw === "xlarge"
+          ? vmTypeRaw
+          : "small";
+
+      const logs: string[] = [];
+      await repo.saveSnapshotJob({ status: "running", logs, result: null, error: null });
+      const client = new BoatClient({ apiKey: boatApiKey, fetchImpl });
+
+      const task = buildGoldenSnapshot({
+        client,
+        snapshotName,
+        vmType,
+        log: (line) => {
+          logs.push(line);
+          void repo.saveSnapshotJob({ status: "running", logs: [...logs], result: null, error: null });
+        },
+      })
+        .then(async (result) => {
+          await repo.saveSnapshotJob({
+            status: "done",
+            logs: [...logs, `Golden snapshot ready: ${result.snapshotName}`],
+            result,
+            error: null,
+          });
+        })
+        .catch(async (err) => {
+          await repo.saveSnapshotJob({
+            status: "error",
+            logs: [...logs],
+            result: null,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+
+      if (ctx) {
+        ctx.waitUntil(task);
+      } else {
+        await task;
+      }
+      return jsonResponse({ status: "running", name: snapshotName, vm_type: vmType }, 202);
+    }
+
+    if (method === "GET" && pathname === "/experiments") {
+      return jsonResponse(await repo.listExperiments());
+    }
+
+    const expMatch = /^\/experiments\/([^/]+)$/.exec(pathname);
+    if (method === "GET" && expMatch?.[1]) {
+      const expId = decodeURIComponent(expMatch[1]);
+      if (!EXP_ID_RE.test(expId)) {
+        return jsonResponse({ error: `Invalid experiment id '${expId}'.` }, 400);
+      }
+      const found = await repo.getExperiment(expId);
+      if (!found) {
+        return jsonResponse({ error: `Experiment '${expId}' not found.` }, 404);
+      }
+      return jsonResponse({ experiment: found.experiment, source: found.source });
+    }
+
+    const expRunsMatch = /^\/experiments\/([^/]+)\/runs$/.exec(pathname);
+    if (method === "GET" && expRunsMatch?.[1]) {
+      const expId = decodeURIComponent(expRunsMatch[1]);
+      if (!EXP_ID_RE.test(expId)) {
+        return jsonResponse({ error: `Invalid experiment id '${expId}'.` }, 400);
+      }
+      const found = await repo.listRunsForExperiment(expId);
+      if (!found) {
+        return jsonResponse({ error: `Experiment '${expId}' not found.` }, 404);
+      }
+      return jsonResponse({ experiment_id: expId, ...found });
+    }
+
+    if (method === "GET" && pathname === "/runs") {
+      const expIdFilter = url.searchParams.get("experiment_id");
+      if (expIdFilter) {
+        if (!EXP_ID_RE.test(expIdFilter)) {
+          return jsonResponse({ error: `Invalid experiment_id '${expIdFilter}'.` }, 400);
+        }
+        const found = await repo.listRunsForExperiment(expIdFilter);
+        if (!found) {
+          return jsonResponse({ error: `Experiment '${expIdFilter}' not found.` }, 404);
+        }
+        return jsonResponse(found);
+      }
+      return jsonResponse(await repo.listAllRuns());
+    }
+
+    const traceMatch = /^\/traces\/([^/]+)\/([^/]+)$/.exec(pathname);
+    if (method === "GET" && traceMatch?.[1] && traceMatch[2]) {
+      const expId = decodeURIComponent(traceMatch[1]);
+      const runId = decodeURIComponent(traceMatch[2]);
+      if (!EXP_ID_RE.test(expId) || !RUN_ID_RE.test(runId)) {
+        return jsonResponse({ error: "Invalid experiment_id or run_id." }, 400);
+      }
+      const trace = await repo.readTrace(expId, runId);
+      if (!trace) {
+        return jsonResponse({ error: `Trace not found for ${expId}/${runId}.` }, 404);
+      }
+      return jsonResponse(trace);
+    }
+
+    // Internal per-agent Worker fan-out endpoint (1 fresh Worker invocation per agent).
+    if (method === "POST" && pathname === "/api/internal/run-agent") {
+      const verdaApiKey = env.VERDA_API_KEY?.trim() ?? "";
+      const expectedToken = await computeInternalToken(verdaApiKey);
+      if (request.headers.get("x-swarm-internal") !== expectedToken) {
+        return jsonResponse({ error: "Unauthorized internal worker call." }, 401);
+      }
+      const payload = (await request.json()) as {
+        config: AgentRunConfig;
+        mode: "boat" | "local";
+        vm_type: BoatVmType;
+        boat_snapshot?: string;
+        trace_url: string;
+      };
+      const result = await executeSingleAgentInWorker({
+        config: payload.config,
+        mode: payload.mode,
+        vmType: payload.vm_type,
+        boatSnapshot: payload.boat_snapshot,
+        verdaApiKey,
+        boatApiKey: env.BOAT_API_KEY?.trim() ?? "",
+        traceUrl: payload.trace_url,
+        fetchImpl,
+      });
+      await repo.saveRunAndCheckCompletion(result.run, result.trace);
+      return jsonResponse({ ok: true, run_id: result.run.id, outcome: result.run.outcome });
+    }
+
+    if (method === "POST" && pathname === "/experiments/run") {
+      let body: Record<string, unknown>;
+      try {
+        const parsed: unknown = await request.json();
+        if (!isRecord(parsed)) {
+          return jsonResponse({ error: "Request JSON body must be an object." }, 400);
+        }
+        body = parsed;
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body." }, 400);
+      }
+
+      const rawMode = body.mode;
+      if (rawMode !== undefined && rawMode !== "boat" && rawMode !== "local") {
+        return jsonResponse({ error: "mode must be 'boat' or 'local'." }, 400);
+      }
+      const rawSandboxInBoat = body.sandbox_in_boat;
+      if (rawSandboxInBoat !== undefined && typeof rawSandboxInBoat !== "boolean") {
+        return jsonResponse({ error: "sandbox_in_boat must be a boolean." }, 400);
+      }
+      const mode: "boat" | "local" = rawMode ?? (rawSandboxInBoat === true ? "boat" : "local");
+
+      const agentCount = typeof body.agent_count === "number" ? body.agent_count : 3;
+      if (!Number.isInteger(agentCount) || agentCount < 1 || agentCount > 100) {
+        return jsonResponse({ error: "agent_count must be an integer between 1 and 100." }, 400);
+      }
+
+      const seed =
+        typeof body.seed === "number" && Number.isInteger(body.seed)
+          ? body.seed
+          : Math.floor(Date.now() % 1_000_000);
+      const name =
+        typeof body.name === "string" && body.name.trim() ? body.name.trim() : `Pricing experiment (${mode})`;
+      const vmTypeRaw = body.vm_type;
+      const vmType: BoatVmType =
+        vmTypeRaw === "small" || vmTypeRaw === "default" || vmTypeRaw === "large" || vmTypeRaw === "xlarge"
+          ? vmTypeRaw
+          : "small";
+
+      const verdaApiKey = env.VERDA_API_KEY?.trim() ?? "";
+      const verdaBaseUrl = env.VERDA_BASE_URL?.trim() || DEFAULT_VERDA_BASE_URL;
+      if (!verdaApiKey) {
+        return jsonResponse({ error: "Missing VERDA_API_KEY secret on swarm Worker." }, 400);
+      }
+
+      const boatApiKey = env.BOAT_API_KEY?.trim() ?? "";
+      let boatSnapshot: string | undefined;
+      if (mode === "boat") {
+        if (!boatApiKey) {
+          return jsonResponse({ error: "Missing BOAT_API_KEY secret on swarm Worker." }, 400);
+        }
+        const snapJob = await repo.getSnapshotJob();
+        boatSnapshot =
+          typeof body.boat_snapshot === "string" && body.boat_snapshot.trim()
+            ? body.boat_snapshot.trim()
+            : env.BOAT_SNAPSHOT?.trim() || snapJob.result?.snapshotName || undefined;
+        if (!boatSnapshot && body.allow_base_image !== true) {
+          return jsonResponse(
+            { error: "Missing BOAT_SNAPSHOT. Build one or pass boat_snapshot / allow_base_image=true." },
+            400,
+          );
+        }
+      }
+
+      let targetOrigin: string | undefined;
+      if (body.target_origin === undefined) {
+        targetOrigin = env.MOCK_API_URL?.trim() || DEFAULT_TARGET_ORIGIN;
+      } else if (body.target_origin === null || body.target_origin === "") {
+        targetOrigin = undefined;
+      } else if (typeof body.target_origin === "string") {
+        try {
+          targetOrigin = new URL(body.target_origin).origin;
+        } catch {
+          return jsonResponse({ error: `Invalid target_origin URL '${body.target_origin}'.` }, 400);
+        }
+      } else {
+        return jsonResponse(
+          { error: "target_origin must be an http(s) URL string, empty string, or null." },
+          400,
+        );
+      }
+
+      let personasOverride: typeof DEFAULT_PERSONAS | undefined;
+      if (typeof body.persona_id === "string" && body.persona_id.trim()) {
+        const matched = DEFAULT_PERSONAS.find((p) => p.persona_id === body.persona_id);
+        if (!matched) {
+          return jsonResponse({ error: `Unknown persona_id '${body.persona_id}'.` }, 400);
+        }
+        personasOverride = [matched];
+      }
+
+      const budgetCentsOverride =
+        typeof body.budget_cents === "number" && Number.isInteger(body.budget_cents) && body.budget_cents >= 0
+          ? body.budget_cents
+          : undefined;
+      const promptVariantOverride =
+        typeof body.prompt_variant === "number" &&
+        Number.isInteger(body.prompt_variant) &&
+        body.prompt_variant >= 0
+          ? body.prompt_variant
+          : undefined;
+      const maxStepsOverride =
+        typeof body.max_steps === "number" &&
+        Number.isInteger(body.max_steps) &&
+        body.max_steps >= 1 &&
+        body.max_steps <= 30
+          ? body.max_steps
+          : 12;
+
+      let experiment: Experiment;
+      try {
+        experiment = createExperiment({
+          id: typeof body.id === "string" ? body.id : undefined,
+          name,
+          seed,
+          variants: Array.isArray(body.variants) ? (body.variants as VariantDraft[]) : undefined,
+          parent_experiment_id:
+            typeof body.parent_experiment_id === "string" ? body.parent_experiment_id : null,
+          notes: typeof body.notes === "string" ? body.notes : undefined,
+        });
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : "Invalid experiment parameters." },
+          400,
+        );
+      }
+
+      if (targetOrigin) {
+        const hydrated = await registerMockExperiment(targetOrigin, experiment, {
+          adminKey: env.MOCK_ADMIN_KEY,
+          fetchImpl,
+        });
+        if (hydrated) {
+          try {
+            experiment = Experiment.parse({ ...hydrated, status: "running" });
+          } catch {
+            // Keep locally validated experiment if mock returned a partial shape.
+          }
+        }
+      }
+
+      const runningExp = await repo.saveExperiment({ ...experiment, status: "running" }, agentCount);
+      const plans = planAgentAssignments(runningExp, {
+        agentCount,
+        models: resolveModels(body.models),
+        personas: personasOverride,
+        promptVariant: promptVariantOverride,
+        budgetCentsOverride,
+        maxSteps: maxStepsOverride,
+        verdaBaseUrl,
+        browserMode: mode === "local" ? "http" : "playwright",
+        headless: mode === "local",
+        missions: Array.isArray(body.missions)
+          ? body.missions.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+          : undefined,
+        targetOrigin,
+        targetVendorNames: Array.isArray(body.target_vendor_names)
+          ? body.target_vendor_names.filter((v): v is string => typeof v === "string")
+          : undefined,
+      });
+
+      if (targetOrigin) {
+        await Promise.all(
+          plans.map(async (plan) => {
+            const session = await createMockSession(
+              targetOrigin,
+              {
+                experiment_id: runningExp.id,
+                variant_id: plan.variant.id,
+                run_id: plan.runId,
+              },
+              { adminKey: env.MOCK_ADMIN_KEY, fetchImpl },
+            );
+            if (session) {
+              const existing = plan.config.browser.extra_headers_by_origin?.[targetOrigin] ?? {};
+              plan.config.browser.extra_headers_by_origin = {
+                ...plan.config.browser.extra_headers_by_origin,
+                [targetOrigin]: {
+                  ...existing,
+                  [session.header_name]: session.header_value,
+                },
+              };
+            }
+          }),
+        );
+      }
+
+      const origin = url.origin;
+      const internalToken = await computeInternalToken(verdaApiKey);
+      const maxConcurrency =
+        typeof body.max_concurrency === "number" &&
+        Number.isInteger(body.max_concurrency) &&
+        body.max_concurrency >= 1
+          ? Math.min(25, body.max_concurrency)
+          : mode === "local"
+            ? 12
+            : 10;
+
+      const dispatchAll = async (): Promise<void> => {
+        let nextIdx = 0;
+        const workerCount = Math.min(plans.length, maxConcurrency);
+        const runWorker = async (): Promise<void> => {
+          while (true) {
+            const idx = nextIdx;
+            if (idx >= plans.length) return;
+            nextIdx += 1;
+            const plan = plans[idx];
+            if (!plan) return;
+            const traceUrl = `${origin}/traces/${encodeURIComponent(runningExp.id)}/${encodeURIComponent(plan.runId)}`;
+            try {
+              // Fan out each agent to its own Worker invocation so subrequest limits apply per agent.
+              const resp = await fetchImpl(`${origin}/api/internal/run-agent`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-swarm-internal": internalToken,
+                },
+                body: JSON.stringify({
+                  config: plan.config,
+                  mode,
+                  vm_type: vmType,
+                  boat_snapshot: boatSnapshot,
+                  trace_url: traceUrl,
+                }),
+              });
+              if (!resp.ok) {
+                const errText = await resp.text();
+                const errItem = buildErrorRunRecord(
+                  plan.config,
+                  null,
+                  new Date().toISOString(),
+                  new Date().toISOString(),
+                  `Worker fan-out failed (HTTP ${resp.status}): ${errText.slice(0, 300)}`,
+                  traceUrl,
+                );
+                await repo.saveRunAndCheckCompletion(errItem.run, errItem.trace);
+              }
+            } catch (err) {
+              const errMsg = redactSecret(err instanceof Error ? err.message : String(err), verdaApiKey);
+              const errItem = buildErrorRunRecord(
+                plan.config,
+                null,
+                new Date().toISOString(),
+                new Date().toISOString(),
+                errMsg.slice(0, 400),
+                traceUrl,
+              );
+              await repo.saveRunAndCheckCompletion(errItem.run, errItem.trace);
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+        const latest = await repo.getExperiment(runningExp.id);
+        if (latest && latest.source === "live" && latest.experiment.status !== "done") {
+          await repo.saveExperiment({ ...latest.experiment, status: "done" }, plans.length);
+        }
+      };
+
+      if (ctx) {
+        ctx.waitUntil(dispatchAll());
+      } else {
+        await dispatchAll();
+      }
+
+      return jsonResponse({ experiment: runningExp, status: "running" }, 202);
+    }
+
+    return jsonResponse({ error: `Route not found: ${method} ${pathname}` }, 404);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Internal server error.";
+    return jsonResponse({ error: message }, 500);
+  }
+}
+
+export default {
+  async fetch(request: Request, env: SwarmWorkerEnv, ctx: ExecutionContext): Promise<Response> {
+    return handleSwarmWorkerRequest(request, env, ctx);
+  },
+};
