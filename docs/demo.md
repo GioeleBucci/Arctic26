@@ -17,19 +17,20 @@ Round 1 is a 1:30 pitch. The final is 2:30. The submission needs a 2-minute vide
 
 1. We sell a product. 70% of buyer agents choose us.
 2. Next month a competitor launches. Our share drops to 40%.
-3. Market memory shows why: the slider moves to that month, and the launch and its new price appear.
-4. We read the agents' reasons, try another pricing model, and approve it.
-5. The month after, our share is back at 70-80%. The new price is live on Creem.
+3. The competitor history shows why: the slider moves to that month, and the launch and its new price
+   appear.
+4. We read the agents' reasons and run a new experiment with other pricing models.
+5. The month after, our share is back at 70-80%. The winning variant is live on Creem.
 
 ## Round 1 script (1:30)
 
-| Time      | Beat                                                                                                     |
-| --------- | -------------------------------------------------------------------------------------------------------- |
-| 0:00-0:15 | Customers are becoming agents. Keenable already sells to agents. Nobody can test a price on an agent.    |
-| 0:15-0:35 | Persona and market memory: the competitors Keenable found, their prices, the slider through past months. |
-| 0:35-1:00 | The live swarm: decisions scroll, Creem webhooks arrive, conversion per variant grows.                   |
-| 1:00-1:20 | The main result with its interval and its robustness count. The winning variant goes live on Creem.      |
-| 1:20-1:30 | "We priced ourselves this way. You can buy us with Creem."                                               |
+| Time      | Beat                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------- |
+| 0:00-0:15 | Your next customers are agents. Keenable already sells to them. Test your price on agents before they arrive. |
+| 0:15-0:35 | Persona and competitor history: the competitors Keenable found, their prices, the slider through past months. |
+| 0:35-1:00 | The live swarm: decisions scroll, Creem webhooks arrive, conversion per variant grows.                        |
+| 1:00-1:20 | The main result with its interval and its robustness count. The winning variant goes live on Creem.           |
+| 1:20-1:30 | "We priced ourselves this way. You can buy us with Creem."                                                    |
 
 The final adds a live competitor change: a public pricing page that we control (say so), a Keenable
 page monitor fired with `trigger()`, a re-run, and a new proposed price.

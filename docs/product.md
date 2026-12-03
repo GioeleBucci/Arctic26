@@ -2,43 +2,40 @@
 
 ## The problem
 
-When you sell to a human, you get one try. You quote a price and they say yes or no. You never learn
-whether a lower price would have closed, or a higher one too. Each wrong guess costs customers and
-weeks, and the competitors move in the meantime.
+Your next customers are AI agents. They already buy APIs, datasets, developer tools, generated
+images and MCP servers on behalf of people and companies. Keenable, a sponsor in the room, already
+sells to agents. An agent decides in seconds, from its budget, its spend rules and what web search
+shows it.
 
-Now agents buy on behalf of people and companies: APIs, datasets, developer tools, MCP servers.
-Keenable, a sponsor in the room, already sells to agents. Surveys and A/B tests assume a human
-buyer. An agent decides in seconds, from a budget, spend rules and the alternatives in front of it.
+You get one try at a price. You never learn whether a lower price would have won the agent, or a
+higher one too. Each wrong guess costs sales and weeks, and the competitors move in the meantime.
 
 ## The idea
 
-An agent buyer is a buyer you can copy. Shadow Market sends many buyer agents through your real
-checkout and your competitors' real prices. It changes one thing at a time and watches what they do.
+An agent buyer is a buyer you can copy. Send a swarm of buyer agents at your product before the real
+ones arrive, and watch what they choose.
 
-With human customers, a simulated buyer is a proxy. With agent customers, it is the same kind of
-model that will buy in production, paying through the same Creem checkout. That is the Sim2Real
-claim: zero gap from simulation to production.
+With human customers, a simulated buyer is a proxy. Your customers are agents, so the simulated buyer
+is the same kind of agent that will buy from you, paying through the same Creem checkout. That is the
+Sim2Real claim: zero gap from simulation to production. You optimise for the moment real agents come
+to buy.
 
 ## How it works
 
-1. **Input.** The seller describes the product, its marginal cost per unit, and one or more personas.
-2. **Market memory (Keenable).** Search finds competitors. Fetch reads their pricing pages into rows.
-   Time Machine reads the pages as they were in past months. Monitors report changes as they happen.
-   Signals that are not prices count too: launches, new models, viral campaigns, SEO spikes.
-3. **Offer grid (Creem).** Each pricing model (credits, monthly subscription, one-time) at each price
-   becomes a real Creem test product. Each competitor plan becomes a shadow offer at its real price.
-4. **Arena (Boat, Verda).** Each buyer agent runs in its own Boat sandbox on an open-weight model. It
-   gets a mission, a budget and a paraphrase of the master prompt. It buys our offer, buys a
-   competitor, does the job itself with Keenable, or walks away. Time runs over a simulated month,
-   so renewals, cancellations and top-ups count.
-5. **Optimiser.** Conversion, revenue and margin per variant, with bootstrap intervals. Adaptive
-   allocation moves agents to the promising variants. Robustness checks vary the persona wording,
-   the budget and the model, and report how often the ranking holds.
-6. **Human in the loop.** The seller reads the result per persona, scrolls the market through time,
-   reads why agents said no, and approves the price. The approved variant becomes the live Creem
-   product.
-7. **Autopilot.** When a Keenable monitor reports a competitor change, the affected part of the
-   simulation runs again and proposes a new price.
+1. **Target product (`mock/`).** The product on sale, with one Creem test product per variant.
+2. **Experiment (`swarm/`).** A few variants, each one pricing model at one price, fixed before the
+   run. Each agent lands on one variant at random. Prices are never tailored to an agent.
+3. **Swarm (`swarm/`, Boat, Verda).** Each buyer agent runs in its own Boat sandbox. It gets a
+   mission, a persona, a budget, a paraphrase of the master prompt and web search. Nobody tells it
+   about the target or about the test. It finds the options, compares them, and buys or walks away.
+4. **Sampling and optimisation.** Many agents per variant give conversion, revenue and margin with
+   intervals. The results set the variants of the next experiment, and Creem prices change between
+   experiments. Spread in persona, wording, budget and model shows whether the ranking holds.
+5. **Competitor history (`market/`, Keenable).** Prices and plans, plus launches, new models,
+   campaigns and viral moments, each with its date. It stays out of the pricing loop. It explains the
+   results afterwards.
+6. **Dashboard (`dashboard/`).** The findings per variant and per persona, the agents' reasons, and
+   agent behaviour over time next to the competitor history on the same time axis.
 
 ## Who pays, and how
 

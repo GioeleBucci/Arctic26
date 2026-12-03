@@ -1,0 +1,16 @@
+[
+  {
+    "id": "cmp_pixelforge",
+    "name": "PixelForge (fixture)",
+    "homepage": "https://example.com/pixelforge",
+    "pricing_url": "https://example.com/pixelforge/pricing",
+    "category": "image_generation"
+  },
+  {
+    "id": "cmp_imagina",
+    "name": "Imagina (fixture)",
+    "homepage": "https://example.com/imagina",
+    "pricing_url": null,
+    "category": "image_generation"
+  }
+]

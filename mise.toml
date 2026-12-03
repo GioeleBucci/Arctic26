@@ -47,6 +47,10 @@ run = "pnpm exec vitest run --passWithNoTests"
 description = "Scan the tree for npm supply-chain worm fingerprints"
 run = "bash scripts/supply-chain-scan.sh"
 
+[tasks.boundaries]
+description = "Fail if a workstream imports from another workstream"
+run = "bash scripts/check-boundaries.sh"
+
 [tasks.check]
 description = "Run before you hand work back or push"
-depends = ["scan", "typecheck", "lint", "test"]
+depends = ["scan", "boundaries", "typecheck", "lint", "test"]

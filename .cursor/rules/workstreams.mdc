@@ -1,0 +1,25 @@
+---
+description: The four workstream boundaries and the shared contracts. Applies to every change.
+alwaysApply: true
+---
+
+# Workstreams
+
+The repo has four workstreams. Each has one folder, one owner and one skill.
+
+| Folder       | Workstream                                  | Skill               |
+| ------------ | ------------------------------------------- | ------------------- |
+| `mock/`      | Target product and its Creem checkout       | `mock-creem`        |
+| `swarm/`     | Buyer agents on Boat, and the experiments   | `swarm-boat`        |
+| `market/`    | Competitor history database (Keenable)      | `market-keenable`   |
+| `dashboard/` | The demo: findings, analytics, correlation  | `dashboard-demo`    |
+
+Before you change a folder, read its `AGENTS.md` and its skill.
+
+## Rules
+
+- Work inside one workstream folder per change. If you must touch another, stop and say so.
+- Workstreams share data only through `@arctic/contracts` (`packages/contracts`). Never import from
+  another workstream folder. `scripts/check-boundaries.sh` fails the check if you do.
+- To change a shared shape, follow the `change-a-contract` skill.
+- Market data never reaches the swarm. Agents never learn that they are in a test.

@@ -1,0 +1,9 @@
+{
+  "name": "@arctic/market",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@arctic/contracts": "workspace:*"
+  }
+}

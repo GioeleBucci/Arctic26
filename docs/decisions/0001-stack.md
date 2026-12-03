@@ -19,5 +19,5 @@ and the review load. Creem, Keenable and Boat all have TypeScript SDKs or plain 
 
 ## Consequences
 
-- One set of types from `packages/core` covers the API, the agents and the UI.
+- One set of types from `packages/contracts` covers every workstream.
 - A Python-only library means a separate uv project with a small HTTP or CLI boundary.

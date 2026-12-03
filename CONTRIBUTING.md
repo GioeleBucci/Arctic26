@@ -16,16 +16,19 @@ rules. This file holds the workflow.
 
 ## Who owns what
 
-One owner per vertical (see `AGENTS.md`). Ask the owner before you change their package.
+One owner per workstream (see `AGENTS.md`). Ask the owner before you change their folder.
 
-| Vertical                | Owner | Package                               |
-| ----------------------- | ----- | ------------------------------------- |
-| 1. Sim2Real arena       | TBD   | `packages/arena`, `packages/commerce` |
-| 2. Price optimisation   | TBD   | `packages/optimizer`                  |
-| 3. Market memory        | TBD   | `packages/market`                     |
-| 4. Human-in-the-loop UI | TBD   | `apps/web`                            |
+| Workstream                                  | Owner | Folder       | Skill             |
+| ------------------------------------------- | ----- | ------------ | ----------------- |
+| 1. Target product and Creem checkout        | TBD   | `mock/`      | `mock-creem`      |
+| 2. Buyer swarm on Boat, and the experiments | TBD   | `swarm/`     | `swarm-boat`      |
+| 3. Competitor history database              | TBD   | `market/`    | `market-keenable` |
+| 4. Dashboard and demo                       | TBD   | `dashboard/` | `dashboard-demo`  |
 
-`packages/core` and `apps/api` are shared. Keep changes there small and tell the team.
+`packages/contracts` is shared. Change it with the `change-a-contract` skill and tell the team.
+
+Each workstream picks its own framework, libraries and storage inside its folder. Record a choice
+that others must know in `docs/decisions/`.
 
 ## Branches and pushes
 
@@ -35,12 +38,12 @@ Today we work on `main` to move fast.
 2. Make small commits that each leave `mise run check` green.
 3. Pull again with `--rebase`, run `mise run check`, then push.
 4. Never force push. The Cursor hook blocks it.
-5. For a risky change, use a short branch (`<vertical>/<topic>`) and merge it within the hour.
+5. For a risky change, use a short branch (`<workstream>/<topic>`) and merge it within the hour.
 
 ## Commits
 
-- Title: imperative, 72 characters or fewer, with the vertical as a prefix. Example:
-  `arena: add the persona paraphrase step`.
+- Title: imperative, 72 characters or fewer, with the workstream folder as a prefix. Example:
+  `swarm: add the persona paraphrase step`.
 - Body: why the change exists, and what a reviewer must know. No file-by-file list.
 
 ## Before you push

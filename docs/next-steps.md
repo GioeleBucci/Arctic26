@@ -1,25 +1,25 @@
 # Next steps
 
-In order. The first block decides the architecture, so do it before any module work.
+## Now, in parallel
 
-## Feasibility checks (30 minutes)
+| Workstream   | First milestone                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `mock/`      | Choose the product. One agent buys it through a Creem test checkout, and the webhook lands. |
+| `swarm/`     | One agent in one Boat sandbox finishes a mission and writes an `AgentRun`.                  |
+| `market/`    | The competitors of the chosen product are stored as `MarketRecord` rows with sources.       |
+| `dashboard/` | Each beat of the demo story renders from `packages/contracts/fixtures/`.                    |
 
-1. **Creem.** Create a test product, open a checkout, pay it in a browser with the test card, receive
-   the webhook. If the browser payment fails, fall back: buy a credit pack once, then spend credits
-   only through the API.
-2. **Keenable.** Fetch one pricing page with a prompt, create a page monitor and fire it, ask for
-   Time Machine access.
-3. **Boat.** Fork one sandbox from a snapshot, run one command, delete it.
-4. **Verda.** One tool call round trip on two models.
+Each folder's `AGENTS.md` lists its later milestones under "Done when".
 
-Write each result in the **Status** section of the integration doc.
+## Decisions to make together
+
+1. Name the owner of each workstream in `CONTRIBUTING.md`.
+2. Choose the target product. It drives the competitors, the personas and the missions.
+3. Answer the open questions in `docs/contracts.md`.
+4. Email Keenable to turn on Time Machine.
 
 ## Then
 
-1. Name the owner of each vertical in `CONTRIBUTING.md`.
-2. Write the zod types in `packages/core`: persona, offer, variant, agent run, decision, market event.
-3. Write the master prompt and its paraphrase step.
-4. One agent, one mission, one real Creem purchase in the event log.
-5. Scale to 30-50 agents. First results table.
-6. Run the big simulation, save it, and run the robustness checks.
-7. 16:30: feature freeze. README, journey doc, video.
+1. Scale the swarm to 30-50 agents on one experiment. First results on the dashboard.
+2. Run the big experiment, save it, and run a second experiment from its results.
+3. 16:30: feature freeze. README, journey doc, video.

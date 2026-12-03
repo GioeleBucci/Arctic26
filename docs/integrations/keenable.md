@@ -1,8 +1,9 @@
 # Keenable
 
-Keenable feeds market memory. It finds competitors, reads their pricing pages, reads the pages as they
-were in past months, and reports when a page changes. Buyer agents also use it as their "do it
-myself" option, and each call costs them budget.
+Keenable feeds the competitor history in `market/`. It finds competitors, reads their pricing pages,
+reads the pages as they were in past months, and reports when a page changes. This data stays out of
+the pricing loop. Buyer agents never get the history, Time Machine or monitors. They only have
+plain web search, and the swarm owner picks its backend.
 
 ## Links
 
@@ -33,4 +34,4 @@ myself" option, and each call costs them budget.
 ## Status
 
 Nothing has run from this repo yet. **Action:** email Keenable to turn on Time Machine. Without it,
-market memory for past months must come from a fixture, and the UI must say so.
+the competitor history for past months must come from a fixture, and the UI must say so.

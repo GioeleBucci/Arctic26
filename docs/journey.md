@@ -11,6 +11,7 @@ chose each product. Add to it as you go. One or two sentences per entry.
 | Overnight         | A coding agent built a first attempt. We kept the lessons and dropped the code and UI. |
 | 10:38             | Team meeting fixed the four verticals and the demo story.                              |
 | 11:00             | This repository set up: rules, toolchain, hooks, docs. No product code.                |
+| 11:25             | New split into four workstreams: target product, swarm, competitor history, dashboard. |
 
 ## Why each product
 

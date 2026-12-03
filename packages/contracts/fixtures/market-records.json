@@ -1,0 +1,26 @@
+[
+  {
+    "id": "mkt_m1",
+    "competitor_id": "cmp_pixelforge",
+    "observed_at": "2026-10-01T00:00:00+02:00",
+    "captured_at": "2026-12-03T11:30:00+02:00",
+    "kind": "price",
+    "title": "PixelForge charges 0.08 EUR per image",
+    "summary": "Pay as you go, no plan needed.",
+    "data": { "plans": [{ "name": "Pay as you go", "price_cents": 8, "unit": "image" }] },
+    "source": "fixture",
+    "source_url": null
+  },
+  {
+    "id": "mkt_m2",
+    "competitor_id": "cmp_imagina",
+    "observed_at": "2026-11-10T00:00:00+02:00",
+    "captured_at": "2026-12-03T11:30:00+02:00",
+    "kind": "model_release",
+    "title": "Imagina launches a new image model",
+    "summary": "Launch post went viral. Higher quality at the same price.",
+    "data": {},
+    "source": "fixture",
+    "source_url": null
+  }
+]

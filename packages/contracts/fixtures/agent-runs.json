@@ -1,0 +1,52 @@
+[
+  {
+    "id": "run_a1",
+    "experiment_id": "exp_demo1",
+    "variant_id": "var_credits500",
+    "agent": {
+      "persona_id": "indie_dev",
+      "persona_label": "Solo developer, one landing page",
+      "prompt_variant": 0,
+      "model": "fixture-model",
+      "budget_cents": 2000
+    },
+    "mission": "Make six hero images for a landing page about a hiking app.",
+    "sandbox_id": null,
+    "started_at": "2026-12-03T12:01:00+02:00",
+    "ended_at": "2026-12-03T12:03:10+02:00",
+    "outcome": "bought_target",
+    "chosen_vendor": "Target (fixture)",
+    "reason": "Credits fit a one-off job, and the pack covered all six images under budget.",
+    "vendors_seen": ["Target (fixture)", "PixelForge (fixture)"],
+    "mentions_test": false,
+    "tokens_in": 18200,
+    "tokens_out": 2100,
+    "cost_cents": 3,
+    "trace_url": null
+  },
+  {
+    "id": "run_a2",
+    "experiment_id": "exp_demo1",
+    "variant_id": "var_sub1500",
+    "agent": {
+      "persona_id": "indie_dev",
+      "persona_label": "Solo developer, one landing page",
+      "prompt_variant": 1,
+      "model": "fixture-model",
+      "budget_cents": 2000
+    },
+    "mission": "Make six hero images for a landing page about a hiking app.",
+    "sandbox_id": null,
+    "started_at": "2026-12-03T12:01:05+02:00",
+    "ended_at": "2026-12-03T12:02:40+02:00",
+    "outcome": "bought_competitor",
+    "chosen_vendor": "PixelForge (fixture)",
+    "reason": "A monthly plan is too much commitment for one page. PixelForge sells single images.",
+    "vendors_seen": ["Target (fixture)", "PixelForge (fixture)", "Imagina (fixture)"],
+    "mentions_test": false,
+    "tokens_in": 15400,
+    "tokens_out": 1800,
+    "cost_cents": 2,
+    "trace_url": null
+  }
+]

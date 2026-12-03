@@ -1,0 +1,18 @@
+[
+  {
+    "id": "pur_p1",
+    "experiment_id": "exp_demo1",
+    "variant_id": "var_credits500",
+    "run_id": "run_a1",
+    "creem_checkout_id": "ch_fixture1",
+    "creem_order_id": null,
+    "creem_customer_id": null,
+    "amount_cents": 500,
+    "currency": "EUR",
+    "status": "paid",
+    "verified": false,
+    "created_at": "2026-12-03T12:02:30+02:00",
+    "paid_at": "2026-12-03T12:02:50+02:00",
+    "units_used": 6
+  }
+]

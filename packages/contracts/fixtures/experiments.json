@@ -1,0 +1,50 @@
+[
+  {
+    "id": "exp_demo1",
+    "name": "Image generation, first price grid",
+    "status": "done",
+    "created_at": "2026-12-03T12:00:00+02:00",
+    "seed": 42,
+    "assignment": "uniform_random",
+    "parent_experiment_id": null,
+    "notes": "Fixture. Fictional data for building the dashboard before real runs exist.",
+    "variants": [
+      {
+        "id": "var_credits500",
+        "experiment_id": "exp_demo1",
+        "label": "Credits, 100 images for 5 EUR",
+        "pricing_model": "credits",
+        "price_cents": 500,
+        "currency": "EUR",
+        "unit": "100 images",
+        "units_included": 100,
+        "billing_period": null,
+        "creem_product_id": null
+      },
+      {
+        "id": "var_sub1500",
+        "experiment_id": "exp_demo1",
+        "label": "Monthly, 15 EUR, 500 images",
+        "pricing_model": "subscription",
+        "price_cents": 1500,
+        "currency": "EUR",
+        "unit": "month",
+        "units_included": 500,
+        "billing_period": "month",
+        "creem_product_id": null
+      },
+      {
+        "id": "var_once300",
+        "experiment_id": "exp_demo1",
+        "label": "One time, 3 EUR, 50 images",
+        "pricing_model": "one_time",
+        "price_cents": 300,
+        "currency": "EUR",
+        "unit": "50 images",
+        "units_included": 50,
+        "billing_period": null,
+        "creem_product_id": null
+      }
+    ]
+  }
+]
