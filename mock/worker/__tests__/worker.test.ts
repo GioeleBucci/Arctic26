@@ -649,4 +649,41 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(() => new CreemClient("https://test-api.creem.io", "creem_live_abc")).toThrow();
     expect(new CreemClient("https://test-api.creem.io", "creem_test_abc").isConfigured).toBe(true);
   });
+
+  it("resolves swarm direct X-Pricing-Variant and X-Run-Id headers on pricing and checkout", async () => {
+    const env = makeEnv();
+    const pricingHtml = await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/pricing", {
+          headers: {
+            "X-Pricing-Variant": "var_once190",
+            "X-Run-Id": "run_boat77",
+          },
+        }),
+        env,
+      )
+    ).text();
+    expect(pricingHtml).toContain("€1.90");
+    expect(pricingHtml).not.toContain("€3.90");
+
+    const chkRes = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/checkout", {
+        method: "POST",
+        headers: {
+          "X-Pricing-Variant": "var_once190",
+          "X-Run-Id": "run_boat77",
+        },
+      }),
+      env,
+    );
+    expect(chkRes.status).toBe(200);
+
+    const purchases = (await (
+      await worker.fetch(new Request("https://generative.derewah.workers.dev/api/internal/purchases"), env)
+    ).json()) as unknown[];
+    const p = Purchase.parse(purchases[0]);
+    expect(p.variant_id).toBe("var_once190");
+    expect(p.run_id).toBe("run_boat77");
+    expect(p.amount_cents).toBe(190);
+  });
 });

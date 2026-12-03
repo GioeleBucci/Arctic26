@@ -24,6 +24,8 @@ export interface Env {
 
 const SESSION_COOKIE = "lf_sid";
 const SESSION_HEADER = "x-lf-session";
+const VARIANT_HEADER = "x-pricing-variant";
+const RUN_ID_HEADER = "x-run-id";
 
 const ExpId = Id("exp");
 const VarId = Id("var");
@@ -139,18 +141,44 @@ async function resolveSessionAndVariant(
   request: Request,
   repo: MockRepository,
   env: Env,
-): Promise<{ session: SessionRow | null; experimentId: string; variant: Variant } | null> {
+): Promise<{
+  session: SessionRow | null;
+  runId: string | null;
+  experimentId: string;
+  variant: Variant;
+} | null> {
   const headerToken = request.headers.get(SESSION_HEADER)?.trim() || null;
   const cookies = parseCookies(request.headers.get("cookie"));
   const rawToken = headerToken ?? cookies[SESSION_COOKIE] ?? null;
+  const rawRunIdHeader = request.headers.get(RUN_ID_HEADER)?.trim() || null;
+  const validRunIdHeader = rawRunIdHeader && RunId.safeParse(rawRunIdHeader).success ? rawRunIdHeader : null;
 
   if (rawToken) {
     const session = await repo.getSession(rawToken);
     if (session) {
       const found = await repo.findVariant(session.variant_id);
       if (found) {
-        return { session, experimentId: found.experimentId, variant: found.variant };
+        return {
+          session,
+          runId: session.run_id ?? validRunIdHeader,
+          experimentId: found.experimentId,
+          variant: found.variant,
+        };
       }
+    }
+  }
+
+  // Direct variant/run headers used by swarm Playwright route interception.
+  const variantHeader = request.headers.get(VARIANT_HEADER)?.trim() || null;
+  if (variantHeader) {
+    const found = await repo.findVariant(variantHeader);
+    if (found) {
+      return {
+        session: null,
+        runId: validRunIdHeader,
+        experimentId: found.experimentId,
+        variant: found.variant,
+      };
     }
   }
 
@@ -158,7 +186,12 @@ async function resolveSessionAndVariant(
   if (!fallback) {
     return null;
   }
-  return { session: null, experimentId: fallback.experimentId, variant: fallback.variant };
+  return {
+    session: null,
+    runId: validRunIdHeader,
+    experimentId: fallback.experimentId,
+    variant: fallback.variant,
+  };
 }
 
 export default {
@@ -255,7 +288,7 @@ export default {
           const pendingPurchase = await repo.createPendingPurchase({
             experiment_id: ctx.experimentId,
             variant_id: ctx.variant.id,
-            run_id: ctx.session?.run_id ?? null,
+            run_id: ctx.runId,
             creem_checkout_id: `pending_${randomHex(6)}`,
             amount_cents: ctx.variant.price_cents,
             currency: ctx.variant.currency,
@@ -268,8 +301,8 @@ export default {
             purchase_id: pendingPurchase.id,
             session_token: refToken,
           };
-          if (ctx.session?.run_id) {
-            metadata.run_id = ctx.session.run_id;
+          if (ctx.runId) {
+            metadata.run_id = ctx.runId;
           }
 
           let checkout: { id: string; checkout_url: string };
@@ -318,7 +351,7 @@ export default {
         const pendingPurchase = await repo.createPendingPurchase({
           experiment_id: ctx.experimentId,
           variant_id: ctx.variant.id,
-          run_id: ctx.session?.run_id ?? null,
+          run_id: ctx.runId,
           creem_checkout_id: offlineCheckoutId,
           amount_cents: ctx.variant.price_cents,
           currency: ctx.variant.currency,
