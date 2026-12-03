@@ -493,7 +493,7 @@ export function computeOptimizationTrajectory(
   scale: MapScaleConfig,
   empiricalBias = 0,
 ): OptimizationTrajectory {
-  const minP = Math.max(UNIT_COST_EUR + 0.008, scale.minPrice + 0.006);
+  const minP = Math.max(UNIT_COST_EUR + 0.005, scale.minPrice + 0.004);
   const maxP = scale.maxPrice - 0.006;
 
   let best: OptimizationStep = {
@@ -513,8 +513,8 @@ export function computeOptimizationTrajectory(
           ? [60, 100, 140, 180]
           : [80, 120, 150, 220, 300];
 
-  for (let pStep = 0; pStep <= 14; pStep++) {
-    const price = minP + (pStep / 14) * (maxP - minP);
+  for (let pStep = 0; pStep <= 16; pStep++) {
+    const price = minP + (pStep / 16) * (maxP - minP);
     for (const pack of candidatePacks) {
       const candidate: OfferPosition = {
         pricePerImg: Math.round(price * 500) / 500,
@@ -522,9 +522,10 @@ export function computeOptimizationTrajectory(
         billingMode: currentOffer.billingMode,
       };
       const summary = computeMarketCut(candidate, day, competitors, scale, empiricalBias);
-      const competitivenessBonus = summary.youPct >= 40 ? 1.08 : 0.84;
-      const score = summary.expectedProfitPerAgentEur * competitivenessBonus;
-      const bestScore = best.profitPerAgentEur * (best.youPct >= 40 ? 1.08 : 0.84);
+      // Balance profitable revenue AND strong competitive capture share
+      const shareMultiplier = 0.65 + (summary.youPct / 100) * 0.95;
+      const score = summary.expectedProfitPerAgentEur * shareMultiplier;
+      const bestScore = best.profitPerAgentEur * (0.65 + (best.youPct / 100) * 0.95);
       if (score > bestScore) {
         best = {
           pricePerImg: candidate.pricePerImg,
@@ -628,7 +629,7 @@ export function getQuoteForOffer(
           : (latestReal.outcome ?? "deciding");
     return {
       quote: truncateQuote(latestReal.reason, 120),
-      byline: `${latestReal.id} · ${shortModel} · ${outcomeTag}`,
+      byline: truncateQuote(`${latestReal.id} · ${shortModel} · ${outcomeTag}`, 64),
     };
   }
 

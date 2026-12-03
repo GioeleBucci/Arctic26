@@ -2,9 +2,9 @@ import type { PricingModel } from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
+import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import {
   buildLiveTelemetry,
-  CHECKOUT_PHASES,
   computeNextOptimizationStep,
   type TriedPricePoint,
 } from "./data/liveOptimizer.ts";
@@ -62,12 +62,6 @@ function formatAgentCount(n: number): string {
   return String(n);
 }
 
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
 function nowClock(): string {
   return new Date().toLocaleTimeString([], {
     hour: "2-digit",
@@ -77,30 +71,27 @@ function nowClock(): string {
 }
 
 export function App() {
-  // Stage 1 (hero shader) -> Stage 2 (full live map + below-the-fold swarm monitor)
   const [started, setStarted] = useState<boolean>(false);
   const [dataMode, setDataMode] = useState<DataMode>("market");
   const [baseAgentCount, setBaseAgentCount] = useState<number>(100);
   const [agentScale, setAgentScale] = useState<(typeof AGENT_SCALES)[number]>(10);
   const agentTarget = baseAgentCount * agentScale;
 
-  // Connected real Boat/HTTP swarm + D1 Creem bridge
   const swarm = useSwarmRunner();
 
-  // Live market DB state
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
 
-  // Pull-up History timeline state
   const [timeOpen, setTimeOpen] = useState<boolean>(false);
   const [day, setDay] = useState<number>(LIVE_TOTAL_DAYS);
   const [playingTime, setPlayingTime] = useState<boolean>(false);
 
-  // Autonomous optimization character state
   const [offer, setOffer] = useState<OfferPosition>(START_LIVE_OFFER);
   const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
+  const [isConfirmed, setIsConfirmed] = useState<boolean>(false);
+  const [popupDismissed, setPopupDismissed] = useState<boolean>(false);
   const [iteration, setIteration] = useState<number>(0);
   const [tick, setTick] = useState<number>(0);
   const [runEpoch, setRunEpoch] = useState<number>(0);
@@ -115,6 +106,7 @@ export function App() {
   const iterationRef = useRef<number>(0);
   const offerRef = useRef<OfferPosition>(offer);
   offerRef.current = offer;
+  const tickRef = useRef<number>(0);
 
   const isMarket = dataMode === "market";
   const totalDays = isMarket ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
@@ -167,7 +159,7 @@ export function App() {
       glideRafRef.current = 0;
     }
     const gen = expectedGen ?? ++motionGenRef.current;
-    const duration = 920;
+    const duration = 900;
     const t0 = performance.now();
 
     const frame = (now: number) => {
@@ -195,17 +187,18 @@ export function App() {
     glideRafRef.current = window.requestAnimationFrame(frame);
   }, []);
 
-  // Real-time 1s telemetry heartbeat while active
+  // 1s live heartbeat — STOPS cleanly once optimization finishes!
   useEffect(() => {
     if (!started || !isOptimizing) return;
     const id = window.setInterval(() => {
-      setTick((prev) => prev + 1);
+      const nextTick = tickRef.current + 1;
+      tickRef.current = nextTick;
+      setTick(nextTick);
     }, 1000);
     return () => window.clearInterval(id);
   }, [started, isOptimizing]);
 
-  // Every ~2.4s, LumenFrame computes a noisy optimization vector and moves along it!
-  // Includes runEpoch so restarting/switching billing mode resets the 2.4s cadence cleanly.
+  // Every ~2.3s, LumenFrame steps along a noisy optimization vector until confirmed green.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runEpoch intentionally resets the interval phase
   useEffect(() => {
     if (!started || !isOptimizing) return;
@@ -225,6 +218,7 @@ export function App() {
         empiricalBias,
       );
 
+      setStepVector({ from: cur, to: nextOffer });
       const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias);
       setTriedHistory((hist) =>
         [
@@ -237,25 +231,29 @@ export function App() {
             noiseDelta,
             timestamp: nowClock(),
           },
-          ...hist,
-        ].slice(0, 14),
+          ...hist.filter((h) => h.step !== nextIter),
+        ].slice(0, 12),
       );
 
-      if (converged && nextIter >= 12) {
-        setStepVector(null);
-        glideToOffer(cur, nextOffer);
-        setIsOptimizing(false);
-        return;
-      }
-
-      setStepVector({ from: cur, to: nextOffer });
       glideToOffer(cur, nextOffer);
-    }, 2400);
+
+      if (converged) {
+        const gen = motionGenRef.current;
+        window.clearTimeout(kickoffTimeoutRef.current);
+        kickoffTimeoutRef.current = window.setTimeout(() => {
+          kickoffTimeoutRef.current = 0;
+          if (motionGenRef.current !== gen) return;
+          setIsOptimizing(false);
+          setIsConfirmed(true);
+          setPopupDismissed(false);
+          setStepVector(null);
+        }, 950);
+      }
+    }, 2300);
 
     return () => window.clearInterval(timer);
   }, [started, isOptimizing, runEpoch, clampedDay, competitors, scale, empiricalBias, glideToOffer]);
 
-  // History timeline playback
   useEffect(() => {
     if (!playingTime) return;
     const timer = window.setInterval(() => {
@@ -287,8 +285,11 @@ export function App() {
     offerRef.current = startPt;
     setOffer(startPt);
     setStarted(true);
+    setIsConfirmed(false);
+    setPopupDismissed(false);
     setIsOptimizing(true);
     iterationRef.current = 1;
+    tickRef.current = 1;
     setIteration(1);
     setTick(1);
     setRunEpoch((prev) => prev + 1);
@@ -313,12 +314,6 @@ export function App() {
       if (motionGenRef.current !== gen) return;
       glideToOffer(startPt, firstNext.nextOffer, gen);
     }, 520);
-  }
-
-  function pauseOptimization() {
-    cancelActiveMotion();
-    setStepVector(null);
-    setIsOptimizing(false);
   }
 
   function computeBoatBatchSize(): number {
@@ -353,6 +348,7 @@ export function App() {
     } else {
       offerRef.current = nextStart;
       setOffer(nextStart);
+      setIsConfirmed(false);
       setTriedHistory([]);
       setStepVector(null);
     }
@@ -466,15 +462,24 @@ export function App() {
         scale,
         empiricalBias,
         swarm.selectedRuns,
+        isConfirmed,
       ),
-    [tick, iteration, agentTarget, offer, clampedDay, competitors, scale, empiricalBias, swarm.selectedRuns],
+    [
+      tick,
+      iteration,
+      agentTarget,
+      offer,
+      clampedDay,
+      competitors,
+      scale,
+      empiricalBias,
+      swarm.selectedRuns,
+      isConfirmed,
+    ],
   );
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // STAGE 1: CENTERED NORDIC DITHERED SHADER HERO ("START SWARM")
-  // ═══════════════════════════════════════════════════════════════════════════
   if (!started) {
     return (
       <div className="hero-landing">
@@ -565,45 +570,41 @@ export function App() {
     );
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // STAGE 2 + 3: FULL-SIZE CONSISTENT LIVE MAP + SCROLLABLE SWARM TELEMETRY
-  // ═══════════════════════════════════════════════════════════════════════════
-  const maxPhaseCount = Math.max(1, ...Object.values(telemetry.phaseCounts));
-
   return (
     <div className="unified-page">
-      {/* Sticky Minimal Instrument Top Bar */}
       <header className="topbar">
         <div className="brand-left">
           <button type="button" className="brand" onClick={() => setStarted(false)}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
-              <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+              <circle cx="8" cy="8" r="2.2" fill={isConfirmed ? "#0B6E5B" : "#1D4ED8"} />
             </svg>
             <span className="wordmark">CALIBRE</span>
           </button>
 
-          <div className={`run-status-pill mono ${isOptimizing ? "is-running" : "is-settled"}`}>
-            <span className={isOptimizing ? "dot-live pulse-dot" : "dot-settled"} />
-            {isOptimizing
-              ? `OPTIMIZING · STEP ${iteration} · TRYING €${offer.pricePerImg.toFixed(3)}/IMG`
-              : `SETTLED · €${offer.pricePerImg.toFixed(3)}/IMG (${stats.youPct}% CUT)`}
+          {/* Visual 8-Step Progress Meter (replaces verbose text pill!) */}
+          <div className="run-meter mono" role="status" aria-label="Optimization progress">
+            <div className="meter-segs" aria-hidden="true">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((stepNum) => {
+                const done = isConfirmed || stepNum < iteration;
+                const current = !isConfirmed && stepNum === iteration;
+                return (
+                  <span
+                    key={stepNum}
+                    className={`m-seg ${done ? (isConfirmed ? "confirmed" : "done") : ""} ${current ? "active" : ""}`}
+                  />
+                );
+              })}
+            </div>
+            <span className={`meter-label ${isConfirmed ? "is-high" : ""}`}>
+              {isConfirmed
+                ? `Confirmed · €${offer.pricePerImg.toFixed(3)}/img`
+                : `Searching · €${offer.pricePerImg.toFixed(3)}/img`}
+            </span>
           </div>
         </div>
 
         <div className="top-actions mono">
-          <button
-            type="button"
-            className="ghost-btn"
-            onClick={() => (isOptimizing ? pauseOptimization() : startSwarmRun(offerRef.current))}
-          >
-            {isOptimizing ? "Pause search" : "Re-optimize"}
-          </button>
-
-          <a href="#telemetry" className="ghost-btn">
-            ↓ Swarm data
-          </a>
-
           <div className="source-toggle" role="tablist" aria-label="Market data source">
             <button
               type="button"
@@ -626,9 +627,17 @@ export function App() {
             </button>
           </div>
         </div>
+
+        {/* Hairline Top-Bar Progress Track */}
+        <div className="topbar-progress" aria-hidden="true">
+          <div
+            className={`topbar-progress-fill ${isConfirmed ? "confirmed" : ""}`}
+            style={{ width: `${isConfirmed ? 100 : Math.min(95, (iteration / 8) * 100)}%` }}
+          />
+        </div>
       </header>
 
-      {/* FULL-HEIGHT CONSISTENT LIVE MAP VIEWPORT */}
+      {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section className="map-viewport" aria-label="Live price optimization map">
         <aside className="left-rail">
           <div className="rail-top">
@@ -640,7 +649,7 @@ export function App() {
 
               <div className="cut-row">
                 <span
-                  className={`cut-num mono ${stats.youPct >= 50 ? "is-high" : stats.youPct <= 25 ? "is-low" : ""}`}
+                  className={`cut-num mono ${isConfirmed || stats.youPct >= 50 ? "is-high" : stats.youPct <= 25 ? "is-low" : ""}`}
                 >
                   {stats.youPct}%
                 </span>
@@ -725,6 +734,7 @@ export function App() {
               triedHistory={triedHistory}
               stepVector={stepVector}
               isOptimizing={isOptimizing}
+              isConfirmed={isConfirmed}
               liveRuns={swarm.selectedRuns}
               empiricalBias={empiricalBias}
               hoveredCompetitorId={hoveredCompetitorId}
@@ -742,6 +752,7 @@ export function App() {
                 setStepVector(null);
                 iterationRef.current = 1;
                 setIteration(1);
+                setIsConfirmed(false);
                 setIsOptimizing(true);
                 setRunEpoch((prev) => prev + 1);
               }}
@@ -753,7 +764,36 @@ export function App() {
               }}
             />
 
-            {/* Pull-Up History Handle at Bottom Center */}
+            {isConfirmed && !popupDismissed ? (
+              <div className="confirm-popup" role="status" aria-live="polite">
+                <div className="cp-top mono">
+                  <span className="cp-badge">● CLEARING PRICE CONFIRMED</span>
+                  <button
+                    type="button"
+                    className="cp-close"
+                    onClick={() => setPopupDismissed(true)}
+                    aria-label="Dismiss confirmation"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="cp-main">
+                  <strong className="mono">€{offer.pricePerImg.toFixed(3)}/img</strong>
+                  <span className="mono">
+                    {offer.packImages} images · {formatOfferHeadline(offer)} · {stats.youPct}% cut
+                  </span>
+                </div>
+                <div className="cp-actions mono">
+                  <button type="button" className="cp-rerun-btn" onClick={() => startSwarmRun()}>
+                    Re-run swarm ↻
+                  </button>
+                  <a href="#telemetry" className="cp-inspect-link">
+                    Inspect breakdown ↓
+                  </a>
+                </div>
+              </div>
+            ) : null}
+
             <button
               type="button"
               className={`time-pull-tab mono ${timeOpen ? "open" : ""}`}
@@ -768,7 +808,6 @@ export function App() {
             </button>
           </div>
 
-          {/* Slide-Up Historical Timeline Drawer */}
           <div className={`timeline-tray ${timeOpen ? "open" : ""}`}>
             <div className="timeline-dock">
               <button
@@ -832,169 +871,19 @@ export function App() {
         </div>
       </section>
 
-      {/* ═════════════════════════════════════════════════════════════════════ */}
-      {/* BELOW THE FOLD: LIVE SWARM TELEMETRY, CHECKOUT PHASES & TRIED PRICES */}
-      {/* ═════════════════════════════════════════════════════════════════════ */}
-      <section id="telemetry" className="telemetry-section" aria-label="Live swarm telemetry">
-        <div className="telemetry-container">
-          <div className="sec-head">
-            <div>
-              <div className="sec-kicker mono">LIVE SWARM TELEMETRY · REAL-TIME CHECKOUT MONITOR</div>
-              <h2>How the swarm is deciding right now.</h2>
-            </div>
-            <div className="sec-head-right mono">
-              <span>
-                {isOptimizing ? "● Streaming live" : "● Run settled"} · Step #{iteration}
-              </span>
-              <button type="button" className="ghost-btn" onClick={() => void handleLaunchRealBoatBatch()}>
-                {swarm.swarmOnline ? "Launch real Boat/HTTP batch →" : "Connect Boat engine"}
-              </button>
-            </div>
-          </div>
-
-          {boatLaunchNote ? <div className="boat-note mono">{boatLaunchNote}</div> : null}
-
-          {/* 1. Real-Time Metric Strip */}
-          <div className="metric-strip mono">
-            <article className="m-cell">
-              <span className="m-lbl">MARKET CUT</span>
-              <strong className={`m-val ${stats.youPct >= 50 ? "is-high" : ""}`}>{stats.youPct}%</strong>
-              <span className="m-sub">of buyer swarm chooses you</span>
-            </article>
-            <article className="m-cell">
-              <span className="m-lbl">ACTIVE AGENTS</span>
-              <strong className="m-val">
-                {formatAgentCount(telemetry.activeAgents)} / {formatAgentCount(agentTarget)}
-              </strong>
-              <span className="m-sub">{formatAgentCount(telemetry.settledAgents)} settled decisions</span>
-            </article>
-            <article className="m-cell">
-              <span className="m-lbl">DECISION RATE</span>
-              <strong className="m-val">{telemetry.decisionRatePerMin}/m</strong>
-              <span className="m-sub">live throughput</span>
-            </article>
-            <article className="m-cell">
-              <span className="m-lbl">CREDITS BOUGHT</span>
-              <strong className="m-val">{formatCompact(telemetry.totalCreditsBought)}</strong>
-              <span className="m-sub">images via Creem · {telemetry.rebuyCount} re-buys</span>
-            </article>
-            <article className="m-cell">
-              <span className="m-lbl">TOKENS PROCESSED</span>
-              <strong className="m-val">{formatCompact(telemetry.totalTokensUsed)}</strong>
-              <span className="m-sub">{swarm.verifiedOrders.length} D1 Creem verified orders</span>
-            </article>
-          </div>
-
-          {/* 2. Real-Time Checkout Phase Funnel */}
-          <div className="funnel-panel">
-            <div className="panel-bar mono">
-              <strong>AGENT CHECKOUT PHASES</strong>
-              <span>
-                {telemetry.creemCheckouts} agents in / past Creem checkout · {telemetry.rebuyCount} re-buying
-              </span>
-            </div>
-
-            <div className="phase-grid">
-              {CHECKOUT_PHASES.map((ph, idx) => {
-                const count = telemetry.phaseCounts[ph.id];
-                const barPct = Math.round((count / maxPhaseCount) * 100);
-                const isCheckout = ph.id === "buying" || ph.id === "confirmed" || ph.id === "rebuying";
-                return (
-                  <div key={ph.id} className={`phase-cell ${isCheckout ? "is-checkout" : ""}`}>
-                    <div className="phase-top mono">
-                      <span>0{idx + 1}</span>
-                      <strong>{count}</strong>
-                    </div>
-                    <div className="phase-name">{ph.label}</div>
-                    <div className="phase-sub">{ph.sub}</div>
-                    <div className="phase-bar-bg">
-                      <div
-                        className={`phase-bar-fill ${isCheckout ? "is-blue" : ""}`}
-                        style={{ width: `${barPct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3. Two-Column Live Ledger: Tried Prices (with noise) + Live Checkout Activity */}
-          <div className="ledger-grid">
-            {/* Tried Prices with Exploration Noise */}
-            <div className="ledger-panel">
-              <div className="panel-bar mono">
-                <strong>PRICES TRIED (WITH EXPLORATION NOISE)</strong>
-                <span>Updates every ~2.4s</span>
-              </div>
-              <div className="tried-table-wrap">
-                <table className="tried-table mono">
-                  <thead>
-                    <tr>
-                      <th>Step</th>
-                      <th>Price / img</th>
-                      <th>Noise</th>
-                      <th>Pack</th>
-                      <th>Cut</th>
-                      <th>Profit/ag</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {triedHistory.map((row, idx) => (
-                      <tr key={row.step} className={idx === 0 ? "is-latest" : ""}>
-                        <td>#{row.step}</td>
-                        <td>
-                          <strong>€{row.pricePerImg.toFixed(3)}</strong>
-                        </td>
-                        <td className="muted-cell">
-                          {row.noiseDelta === 0
-                            ? "—"
-                            : `${row.noiseDelta > 0 ? "+" : ""}€${row.noiseDelta.toFixed(3)}`}
-                        </td>
-                        <td>{row.packImages}</td>
-                        <td className={row.youPct >= 50 ? "is-high" : ""}>
-                          <strong>{row.youPct}%</strong>
-                        </td>
-                        <td>€{row.profitPerAgentEur.toFixed(2)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Live Agent Checkout Feed */}
-            <div className="ledger-panel">
-              <div className="panel-bar mono">
-                <strong>LIVE AGENT ACTIVITY</strong>
-                <span>
-                  {swarm.selectedRuns.length > 0
-                    ? `${swarm.selectedRuns.length} real Boat/HTTP runs + live stream`
-                    : "Real-time checkout phases"}
-                </span>
-              </div>
-              <div className="ticket-list">
-                {telemetry.recentTickets.map((t) => (
-                  <div key={`${t.id}_${t.phase}`} className="ticket-row">
-                    <div className="ticket-top mono">
-                      <span className={`phase-pill phase-${t.phase}`}>{t.phase.toUpperCase()}</span>
-                      <span>
-                        {t.id} · {t.model}
-                      </span>
-                      <span className="muted-cell">
-                        {t.creditsBought > 0
-                          ? `+${t.creditsBought} img`
-                          : `${formatCompact(t.tokensUsed)} tok`}
-                      </span>
-                    </div>
-                    <div className="ticket-reason">“{t.reason}”</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* COHESIVE, SIMPLIFIED NORDIC DITHERED BREAKDOWN BELOW */}
+      <SwarmVisualizations
+        telemetry={telemetry}
+        triedHistory={triedHistory}
+        agentTarget={agentTarget}
+        youPct={stats.youPct}
+        verifiedOrdersCount={swarm.verifiedOrders.length}
+        isRunning={isOptimizing}
+        isConverged={isConfirmed}
+        swarmOnline={swarm.swarmOnline}
+        boatNote={boatLaunchNote}
+        onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
+      />
     </div>
   );
 }
