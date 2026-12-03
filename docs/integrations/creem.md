@@ -32,15 +32,17 @@ Add `.md` to any docs URL to read it as markdown.
 
 Ran live against `https://test-api.creem.io`:
 
-- Created keyless test store `sto_7c6qlSBA5rIhCapfzeHUsI` (saved in `.secrets/creem-sandbox.json`).
-- Registered webhook `wh_test_5iiEOX2NLpY4yi96pvbNkX` for
-  `https://generative.derewah.workers.dev/api/webhooks/creem` (secret saved in `.secrets/` and `.env`).
-- Created 4 live Creem test products (`prod_2ejwy6AlXZzhHQ7gGgncim`, `prod_45v9PsQ306DxZq6q1PTvJ0`,
-  `prod_2ednavzmyTnKHaV1dqVJiU`, `prod_1lu7VzyDn3ILP3RRwX15Ty`) mapped in
-  `db/migrations/0002_mock_competitive_pricing.sql`.
-- Verified live checkout creation (`POST /v1/checkouts` returned a valid `https://creem.io/test/checkout/...` URL).
-- Unit tests verify Web Crypto HMAC-SHA256 webhook verification, idempotency, and D1 `mock_purchases` writes.
+- Configured team Creem test-mode store (`CREEM_API_KEY` and `CREEM_WEBHOOK_SECRET` stored in local `.env` and `.secrets/`).
+- Registered webhook `wh_test_1csLXak1EQxgCrSjHSbzEU` for
+  `https://generative.derewah.workers.dev/api/webhooks/creem`.
+- Created 4 live Creem test products (`prod_1yvWOoXyZHTyzsAomTuRoj`, `prod_5m7R9qyIkGN2rbSQHSz4Zy`,
+  `prod_4evqiHnDVQMnn5l5ymilTA`, `prod_5yNzCho8dXnZLFpTvOsCFl`) mapped in
+  `db/migrations/0003_mock_creem_products.sql`.
+- Verified live checkout creation (`POST /v1/checkouts` returned `https://creem.io/test/checkout/...`).
+- Unit tests verify Web Crypto HMAC-SHA256 webhook verification, idempotency, dynamic variant
+  generation, and D1 `mock_purchases` writes.
 
-Not yet run live: setting `CREEM_API_KEY` and `CREEM_WEBHOOK_SECRET` as Cloudflare Worker secrets on
-`generative`, completing one hosted checkout payment in a browser, and confirming the live webhook
-delivery on `https://generative.derewah.workers.dev/api/webhooks/creem`.
+Remaining to verify live: ensure `CREEM_API_KEY` and `CREEM_WEBHOOK_SECRET` are set in GitHub
+Repository Secrets so `deploy-mock.yml` syncs them to Cloudflare Worker `generative`, complete one
+hosted checkout payment in a browser, and verify `Purchase.verified === true` on
+`https://generative.derewah.workers.dev/api/internal/purchases?verified=true`.

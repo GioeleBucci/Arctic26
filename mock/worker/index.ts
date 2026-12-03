@@ -272,12 +272,31 @@ export default {
             metadata.run_id = ctx.session.run_id;
           }
 
-          const checkout = await creem.createCheckout({
-            productId,
-            requestId: pendingPurchase.id,
-            successUrl,
-            metadata,
-          });
+          let checkout: { id: string; checkout_url: string };
+          try {
+            checkout = await creem.createCheckout({
+              productId,
+              requestId: pendingPurchase.id,
+              successUrl,
+              metadata,
+            });
+          } catch (checkoutErr) {
+            // Self-heal if the stored productId belongs to a previous Creem test store.
+            const msg = checkoutErr instanceof Error ? checkoutErr.message : "";
+            if (msg.includes("(404)") || msg.includes("(403)") || msg.includes("(400)")) {
+              const recreated = await creem.createProductForVariant(brandName, ctx.variant);
+              productId = recreated.id;
+              await repo.setVariantCreemProductId(ctx.variant.id, productId);
+              checkout = await creem.createCheckout({
+                productId,
+                requestId: pendingPurchase.id,
+                successUrl,
+                metadata,
+              });
+            } else {
+              throw checkoutErr;
+            }
+          }
           await repo.updatePurchaseCheckoutId(pendingPurchase.id, checkout.id);
 
           if (isJson) {

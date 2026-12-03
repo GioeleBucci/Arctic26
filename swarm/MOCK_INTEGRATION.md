@@ -85,10 +85,10 @@ Pre-seeded competitive launch variants in `exp_live01` (all backed by live Creem
 
 | Variant ID       | Model          | Price          | Quota      | Effective Rate | Creem Product ID              |
 | ---------------- | -------------- | -------------- | ---------- | -------------- | ----------------------------- |
-| `var_credits390` | `credits`      | €3.90 one-time | 150 images | €0.026 / image | `prod_2ejwy6AlXZzhHQ7gGgncim` |
-| `var_once190`    | `one_time`     | €1.90 one-time | 60 images  | €0.032 / image | `prod_45v9PsQ306DxZq6q1PTvJ0` |
-| `var_sub1200`    | `subscription` | €12.00 / month | 600 images | €0.020 / image | `prod_2ednavzmyTnKHaV1dqVJiU` |
-| `var_usage250`   | `usage`        | €2.50 metered  | 100 images | €0.025 / image | `prod_1lu7VzyDn3ILP3RRwX15Ty` |
+| `var_credits390` | `credits`      | €3.90 one-time | 150 images | €0.026 / image | `prod_1yvWOoXyZHTyzsAomTuRoj` |
+| `var_once190`    | `one_time`     | €1.90 one-time | 60 images  | €0.032 / image | `prod_5m7R9qyIkGN2rbSQHSz4Zy` |
+| `var_sub1200`    | `subscription` | €12.00 / month | 600 images | €0.020 / image | `prod_4evqiHnDVQMnn5l5ymilTA` |
+| `var_usage250`   | `usage`        | €2.50 metered  | 100 images | €0.025 / image | `prod_5yNzCho8dXnZLFpTvOsCFl` |
 
 Response:
 
