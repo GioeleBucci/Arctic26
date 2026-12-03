@@ -17,52 +17,52 @@ function createMemoryD1(): D1Database {
   const data: MockTableStore = {
     experiments: [
       {
-        id: "exp_initial1",
-        name: "Image generation, initial grid",
+        id: "exp_live01",
+        name: "LumenFrame competitive launch grid",
         status: "running",
-        created_at: "2026-12-03T12:00:00+02:00",
+        created_at: "2026-12-03T12:45:00+02:00",
         seed: 42,
         assignment: "uniform_random",
-        parent_experiment_id: null,
-        notes: "Initial LumenFrame pricing variants.",
+        parent_experiment_id: "exp_initial1",
+        notes: "Competitive image generation variants backed by live Creem test-mode products.",
       },
     ],
     variants: [
       {
-        id: "var_credits500",
-        experiment_id: "exp_initial1",
-        label: "Credits, 100 images for 5 EUR",
+        id: "var_credits390",
+        experiment_id: "exp_live01",
+        label: "Credit Pack, 150 images for 3.90 EUR",
         pricing_model: "credits",
-        price_cents: 500,
+        price_cents: 390,
         currency: "EUR",
-        unit: "100 images",
-        units_included: 100,
+        unit: "150 images",
+        units_included: 150,
         billing_period: null,
-        creem_product_id: null,
+        creem_product_id: "prod_2ejwy6AlXZzhHQ7gGgncim",
       },
       {
-        id: "var_sub1500",
-        experiment_id: "exp_initial1",
-        label: "Monthly, 15 EUR, 500 images",
+        id: "var_sub1200",
+        experiment_id: "exp_live01",
+        label: "Pro Monthly, 12 EUR, 600 images",
         pricing_model: "subscription",
-        price_cents: 1500,
+        price_cents: 1200,
         currency: "EUR",
         unit: "month",
-        units_included: 500,
+        units_included: 600,
         billing_period: "month",
-        creem_product_id: null,
+        creem_product_id: "prod_2ednavzmyTnKHaV1dqVJiU",
       },
       {
-        id: "var_once300",
-        experiment_id: "exp_initial1",
-        label: "One time, 3 EUR, 50 images",
+        id: "var_once190",
+        experiment_id: "exp_live01",
+        label: "Starter Pack, 60 images for 1.90 EUR",
         pricing_model: "one_time",
-        price_cents: 300,
+        price_cents: 190,
         currency: "EUR",
-        unit: "50 images",
-        units_included: 50,
+        unit: "60 images",
+        units_included: 60,
         billing_period: null,
-        creem_product_id: null,
+        creem_product_id: "prod_45v9PsQ306DxZq6q1PTvJ0",
       },
     ],
     sessions: [],
@@ -335,8 +335,8 @@ describe("LumenFrame Cloudflare Worker", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          experiment_id: "exp_initial1",
-          variant_id: "var_credits500",
+          experiment_id: "exp_live01",
+          variant_id: "var_credits390",
           run_id: "run_agent1",
         }),
       }),
@@ -350,8 +350,8 @@ describe("LumenFrame Cloudflare Worker", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          experiment_id: "exp_initial1",
-          variant_id: "var_sub1500",
+          experiment_id: "exp_live01",
+          variant_id: "var_sub1200",
           run_id: "run_agent2",
         }),
       }),
@@ -384,15 +384,31 @@ describe("LumenFrame Cloudflare Worker", () => {
       )
     ).text();
 
-    expect(pricing1).toContain("€5.00");
-    expect(pricing1).not.toContain("€15.00");
-    expect(pricing2).toContain("€15.00");
-    expect(pricing2).not.toContain("€5.00");
-    expect(llms1).toContain("€5.00");
+    const home1 = await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/", {
+          headers: { [s1.header_name]: s1.header_value },
+        }),
+        env,
+      )
+    ).text();
+    const docs1 = await (
+      await worker.fetch(new Request("https://generative.derewah.workers.dev/docs"), env)
+    ).text();
+
+    expect(pricing1).toContain("€3.90");
+    expect(pricing1).toContain("€0.026 / image");
+    expect(pricing1).not.toContain("€12.00");
+    expect(pricing2).toContain("€12.00");
+    expect(pricing2).toContain("€0.020 / image");
+    expect(pricing2).not.toContain("€3.90");
+    expect(llms1).toContain("€3.90");
 
     const forbidden = /\b(test|demo|mock|simulation|experiment|variant|shadow market|arctic26)\b/i;
+    expect(home1).not.toMatch(forbidden);
     expect(pricing1).not.toMatch(forbidden);
     expect(pricing2).not.toMatch(forbidden);
+    expect(docs1).not.toMatch(forbidden);
     expect(llms1).not.toMatch(forbidden);
   });
 
@@ -405,8 +421,8 @@ describe("LumenFrame Cloudflare Worker", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          experiment_id: "exp_initial1",
-          variant_id: "var_credits500",
+          experiment_id: "exp_live01",
+          variant_id: "var_credits390",
           run_id: "run_buyer42",
         }),
       }),
@@ -426,10 +442,10 @@ describe("LumenFrame Cloudflare Worker", () => {
         id: "chk_creem001",
         status: "completed",
         customer: { id: "cust_creem001" },
-        order: { id: "ord_creem001", amount: 500, currency: "EUR" },
+        order: { id: "ord_creem001", amount: 390, currency: "EUR" },
         metadata: {
-          experiment_id: "exp_initial1",
-          variant_id: "var_credits500",
+          experiment_id: "exp_live01",
+          variant_id: "var_credits390",
           run_id: "run_buyer42",
           session_token: session.session_token,
         },
@@ -480,7 +496,7 @@ describe("LumenFrame Cloudflare Worker", () => {
     const parsedPurchase = Purchase.parse(purchases[0]);
     expect(parsedPurchase.verified).toBe(true);
     expect(parsedPurchase.run_id).toBe("run_buyer42");
-    expect(parsedPurchase.amount_cents).toBe(500);
+    expect(parsedPurchase.amount_cents).toBe(390);
 
     const successHtml = await (
       await worker.fetch(
@@ -512,7 +528,7 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(genRes.status).toBe(200);
     const genBody = (await genRes.json()) as { url: string; units_used: number; units_remaining: number };
     expect(genBody.units_used).toBe(1);
-    expect(genBody.units_remaining).toBe(99);
+    expect(genBody.units_remaining).toBe(149);
 
     const assetRes = await worker.fetch(new Request(genBody.url), env);
     expect(assetRes.status).toBe(200);

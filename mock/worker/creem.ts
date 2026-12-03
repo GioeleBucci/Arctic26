@@ -93,6 +93,7 @@ export class CreemClient {
       headers: {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
+        "user-agent": "lumenframe-api/1.0",
       },
       body: JSON.stringify(payload),
     });
@@ -131,6 +132,7 @@ export class CreemClient {
       headers: {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
+        "user-agent": "lumenframe-api/1.0",
       },
       body: JSON.stringify({
         product_id: params.productId,
