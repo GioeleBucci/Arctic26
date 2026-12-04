@@ -276,6 +276,8 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
 
         sendJson(res, 200, {
           env: {
+            local_only: env.SWARM_LOCAL_ONLY === "1",
+            realtime_url: env.REALTIME_URL || null,
             boat_api_key_set: Boolean(boatApiKey),
             boat_snapshot: boatSnapshot,
             verda_api_key_set: Boolean(verdaApiKey),
@@ -468,12 +470,19 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
           sendJson(res, 400, { error: "sandbox_in_boat must be a boolean." });
           return;
         }
-        const mode: "boat" | "local" = rawMode ?? (rawSandboxInBoat === true ? "boat" : "local");
-        const agentCount = typeof body.agent_count === "number" ? body.agent_count : 3;
-        if (!Number.isInteger(agentCount) || agentCount < 1 || agentCount > 200) {
+        const runtimeEnv = resolveRuntimeEnv(options);
+        // SWARM_LOCAL_ONLY=1 (set by `mise run local`) keeps every run on this machine and caps the
+        // agent count, so a dashboard click never starts Boat VMs or a large Verda bill by accident.
+        const localOnly = runtimeEnv.SWARM_LOCAL_ONLY === "1";
+        const requestedMode: "boat" | "local" = rawMode ?? (rawSandboxInBoat === true ? "boat" : "local");
+        const mode: "boat" | "local" = localOnly ? "local" : requestedMode;
+        const requestedAgents = typeof body.agent_count === "number" ? body.agent_count : 3;
+        if (!Number.isInteger(requestedAgents) || requestedAgents < 1 || requestedAgents > 200) {
           sendJson(res, 400, { error: "agent_count must be an integer between 1 and 200." });
           return;
         }
+        const localMax = Math.max(1, Number(runtimeEnv.SWARM_LOCAL_MAX_AGENTS ?? 1) || 1);
+        const agentCount = localOnly ? Math.min(requestedAgents, localMax) : requestedAgents;
 
         const seed =
           typeof body.seed === "number" && Number.isInteger(body.seed)
@@ -664,6 +673,10 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
             : undefined,
           headless: mode === "local",
           traceBaseUrl,
+          live:
+            env.REALTIME_URL && env.REALTIME_INGEST_KEY
+              ? { realtimeUrl: env.REALTIME_URL, ingestKey: env.REALTIME_INGEST_KEY, verdaBaseUrl, fetchImpl }
+              : null,
           onRunComplete: (run, trace) => {
             store.saveTrace(runningExp.id, run.id, trace);
             store.appendRun(runningExp.id, run);
@@ -715,6 +728,8 @@ export function createSwarmServer(options: SwarmServerOptions = {}): {
         sendJson(res, 202, {
           experiment: runningExp,
           status: "running",
+          planned_runs: agentCount,
+          mode,
         });
         return;
       }

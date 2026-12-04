@@ -11,7 +11,8 @@
   "vars": {
     "VERDA_BASE_URL": "https://inference.verda.com/v1",
     "BOAT_SNAPSHOT": "shadow-market-buyer-v1",
-    "MOCK_API_URL": "https://generative.derewah.workers.dev"
+    "MOCK_API_URL": "https://generative.derewah.workers.dev",
+    "REALTIME_URL": "https://arctic26-realtime.derewah.workers.dev"
   },
   "d1_databases": [
     {

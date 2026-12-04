@@ -15,6 +15,11 @@ budget and web search. It finds options by itself, compares them, and buys one o
 - The agent loop and its tools (web search, browser, payment).
 - The Boat runner: snapshot, fork, run, collect, delete.
 - The `AgentRun` records (`packages/contracts/src/swarm.ts`).
+- Live agent state: the agent publishes `AgentLiveState` to the `realtime/` room on every tool call, and a
+  cheap Verda judge rates its leaning and conviction (`src/agent/live.ts`, `docs/live-protocol.md`).
+- VM reuse: `agent_count` is the number of parallel VMs; each VM works through `runs_per_vm` runs (1 to 4)
+  back to back with a fresh browser, and the sandbox is deleted after its last run.
+- The `http_request` tool, so agents can buy through a documented checkout API.
 - The choice of prices for the next experiment, from the results of the last one.
 
 ## Gives to the others

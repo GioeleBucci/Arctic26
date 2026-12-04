@@ -84,6 +84,16 @@ export interface SearchSpliceConfig {
   rank_index: number;
 }
 
+/** Where the agent publishes its live state (see live.ts and @arctic/contracts AgentLiveState). */
+export interface AgentLiveConfig {
+  /** Full room URL, for example https://arctic26-realtime.<acct>.workers.dev/parties/swarm-room/exp_x */
+  url: string;
+  /** Per-run HMAC token minted by the swarm with signLiveToken. Never the ingest key itself. */
+  token: string;
+  /** Cheap model that rates the agent's leaning and conviction from its trace. Null turns the judge off. */
+  judge?: AgentLlmConfig | null;
+}
+
 export interface AgentRunConfig {
   run_id: string;
   experiment_id: string;
@@ -101,6 +111,7 @@ export interface AgentRunConfig {
   search_endpoint?: string;
   search_splice?: SearchSpliceConfig;
   target_matcher?: TargetMatcherConfig;
+  live?: AgentLiveConfig;
 }
 
 /** Structural match to @arctic/contracts AgentRun. */
@@ -128,6 +139,8 @@ export interface AgentRunRecord {
   tokens_out: number;
   cost_cents: number;
   trace_url: string | null;
+  checkout_path?: "agent_api" | "browser" | null;
+  cites_agent_ready?: boolean;
 }
 
 export interface AgentTraceStep {
@@ -420,6 +433,36 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     targetMatcher = { origins, vendor_names: vendorNames };
   }
 
+  let live: AgentLiveConfig | undefined;
+  if (raw.live !== undefined) {
+    if (!isRecord(raw.live)) {
+      throw new Error("Invalid AgentRunConfig.live: expected object.");
+    }
+    const liveUrl = assertNonEmptyString(raw.live.url, "live.url");
+    if (!/^https?:\/\//.test(liveUrl)) {
+      throw new Error(`Invalid AgentRunConfig.live.url: '${liveUrl}'.`);
+    }
+    let judge: AgentLlmConfig | null = null;
+    if (isRecord(raw.live.judge)) {
+      judge = {
+        model: assertNonEmptyString(raw.live.judge.model, "live.judge.model"),
+        base_url: assertNonEmptyString(raw.live.judge.base_url, "live.judge.base_url"),
+        temperature: typeof raw.live.judge.temperature === "number" ? raw.live.judge.temperature : 0,
+        reasoning_effort: raw.live.judge.reasoning_effort as ReasoningEffort | undefined,
+        max_tokens: typeof raw.live.judge.max_tokens === "number" ? raw.live.judge.max_tokens : 256,
+        price_per_1m_in_cents: assertNonNegativeInt(
+          raw.live.judge.price_per_1m_in_cents,
+          "live.judge.price_per_1m_in_cents",
+        ),
+        price_per_1m_out_cents: assertNonNegativeInt(
+          raw.live.judge.price_per_1m_out_cents,
+          "live.judge.price_per_1m_out_cents",
+        ),
+      };
+    }
+    live = { url: liveUrl, token: assertNonEmptyString(raw.live.token, "live.token"), judge };
+  }
+
   const startDelayMs = raw.start_delay_ms;
   if (
     startDelayMs !== undefined &&
@@ -471,6 +514,7 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     search_endpoint: searchEndpoint,
     search_splice: searchSplice,
     target_matcher: targetMatcher,
+    live,
   };
 }
 

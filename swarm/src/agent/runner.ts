@@ -13,8 +13,18 @@ import {
   type TargetMatcherConfig,
 } from "./config.ts";
 import {
+  AGENT_READY_RE,
+  describeToolCall,
+  heuristicLeaning,
+  type JudgeVerdict,
+  judgeLeaning,
+  LiveReporter,
+  matchesTarget,
+} from "./live.ts";
+import {
   type ChatCompletionResponse,
   type ChatMessage,
+  type FetchLike,
   LlmApiError,
   type LlmClient,
   VerdaLlmClient,
@@ -32,7 +42,13 @@ export interface RunBuyerAgentOptions {
   toolchain?: AgentToolchain;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
+  /** Overrides the judge model client (tests). */
+  judgeClient?: LlmClient | null;
+  /** Overrides fetch for live reporting (tests). */
+  liveFetch?: FetchLike;
 }
+
+const NON_VENDOR_HOST_RE = /duckduckgo\.com|keenable\.ai|creem\.io|stripe\.com|google\.|bing\.com/i;
 
 function defaultRunnerSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -75,6 +91,7 @@ export function buildAgentSystemPrompt(config: AgentRunConfig): string {
     "1. Search the web for suitable services, open their pricing pages, and compare at least two real providers.",
     "2. Stay strictly within your spending cap. Reject pricing models that exceed your budget or do not fit the job.",
     checkoutInstruction,
+    "If a provider documents a purchase or checkout API (for example in its docs or an llms.txt file), you may buy through it with http_request and then open the checkout link it returns to pay.",
     "4. You must choose one concrete real provider — pick the strongest overall fit within your spending cap and explain why you chose it over the alternatives you inspected.",
     "5. Always call finish_mission with your chosen_vendor and clear reasoning when done.",
   ].join("\n");
@@ -159,15 +176,125 @@ export async function runBuyerAgent(
       searchSplice: config.search_splice,
     });
 
+  const steps: AgentTraceStep[] = [];
+  const assistantAuthoredTexts: string[] = [];
+  let finished: FinishMissionPayload | null = null;
+  let errorReason: string | null = null;
+
   const messages: ChatMessage[] = [
     { role: "system", content: buildAgentSystemPrompt(config) },
     { role: "user", content: `Task: ${config.mission}` },
   ];
 
-  const steps: AgentTraceStep[] = [];
-  const assistantAuthoredTexts: string[] = [];
-  let finished: FinishMissionPayload | null = null;
-  let errorReason: string | null = null;
+  const reporter = config.live
+    ? new LiveReporter({
+        config: config.live,
+        fetchImpl: options.liveFetch,
+        now,
+        initial: {
+          run_id: config.run_id,
+          experiment_id: config.experiment_id,
+          variant_id: config.variant_id,
+          sandbox_id: config.sandbox_id ?? null,
+          model: config.llm.model,
+          persona_id: config.persona.persona_id,
+          phase: "starting",
+          step: 0,
+          max_steps: config.max_steps,
+          inclination: { vendor: null, is_target: false, conviction: 0, source: "heuristic" },
+          considering: [],
+          last_action: null,
+          checkout_path: null,
+          cites_agent_ready: false,
+          outcome: null,
+          chosen_vendor: null,
+        },
+      })
+    : null;
+  reporter?.update({ phase: "starting", last_action: "Reading the task" });
+
+  let judge: LlmClient | null = null;
+  if (options.judgeClient !== undefined) {
+    judge = options.judgeClient;
+  } else if (reporter && config.live?.judge) {
+    const judgeKey = options.apiKey ?? process.env.VERDA_API_KEY ?? "";
+    if (judgeKey.trim()) {
+      judge = new VerdaLlmClient({ config: config.live.judge, apiKey: judgeKey, maxRetries: 0 });
+    }
+  }
+  let judgeInflight: Promise<void> | null = null;
+  let latestVerdict: JudgeVerdict | null = null;
+  let lastVendorHost: string | null = null;
+
+  const vendorHosts = (): string[] =>
+    toolchain
+      .getObservedVendors()
+      .filter((h) => !NON_VENDOR_HOST_RE.test(h))
+      .slice(-6);
+
+  const runJudge = (turn: number): void => {
+    if (!reporter || !judge || judgeInflight) return;
+    const notes = steps
+      .slice(-12)
+      .map((s) => {
+        if (s.kind === "tool_result") return `[result of ${s.tool_name}] ${s.content.slice(0, 350)}`;
+        if (s.kind === "tool_call") return `[${s.tool_name}] ${s.content.slice(0, 300)}`;
+        return `[note] ${s.content.slice(0, 600)}`;
+      })
+      .join("\n");
+    const judgeClient = judge;
+    judgeInflight = judgeLeaning(judgeClient, notes, config.seed + 1000 + turn)
+      .then((verdict) => {
+        if (!verdict || finished) return;
+        latestVerdict = verdict;
+        const current = reporter.current();
+        reporter.update({
+          inclination: {
+            vendor: verdict.leaning_vendor,
+            is_target: matchesTarget(verdict.leaning_vendor, config.target_matcher),
+            conviction: verdict.conviction,
+            source: "judge",
+          },
+          considering: verdict.considering.length > 0 ? verdict.considering : current.considering,
+          cites_agent_ready: current.cites_agent_ready || verdict.cites_agent_ready,
+        });
+      })
+      .finally(() => {
+        judgeInflight = null;
+      });
+  };
+
+  const reportToolCall = (toolName: string, rawArgs: string, turn: number): void => {
+    if (!reporter) return;
+    const described = describeToolCall(toolName, rawArgs, vendorHosts().length);
+    if (described.url) {
+      try {
+        const host = new URL(described.url).hostname.replace(/^www\./, "");
+        if (!NON_VENDOR_HOST_RE.test(host)) lastVendorHost = host;
+      } catch {
+        // Keep the previous vendor host.
+      }
+    }
+    const current = reporter.current();
+    const patch: Parameters<LiveReporter["update"]>[0] = {
+      phase: described.phase,
+      step: turn + 1,
+      last_action: described.action,
+      considering: current.inclination.source === "judge" ? current.considering : vendorHosts(),
+      checkout_path: toolchain.getCheckoutPath?.() ?? current.checkout_path,
+    };
+    if (current.inclination.source !== "judge") {
+      const guess = heuristicLeaning(lastVendorHost, turn + 1, config.max_steps);
+      patch.inclination = {
+        vendor: guess.vendor,
+        is_target: matchesTarget(guess.vendor, config.target_matcher),
+        conviction: guess.conviction,
+        source: "heuristic",
+      };
+    }
+    reporter.update(patch);
+  };
+
   let stepCounter = 0;
 
   try {
@@ -272,6 +399,7 @@ export async function runBuyerAgent(
               tool_name: call.function.name,
               content: summarizeForTrace(call.function.arguments),
             });
+            reportToolCall(call.function.name, call.function.arguments, turn);
           }
 
           const parallelResults = await Promise.all(
@@ -318,6 +446,9 @@ export async function runBuyerAgent(
             tool_name: call.function.name,
             content: summarizeForTrace(call.function.arguments),
           });
+          if (call.function.name !== "finish_mission") {
+            reportToolCall(call.function.name, call.function.arguments, turn);
+          }
 
           let resultOutput: string;
           try {
@@ -356,6 +487,9 @@ export async function runBuyerAgent(
       if (finished || errorReason) {
         break;
       }
+      if (turn % 2 === 1 || reporter?.current().phase === "checkout") {
+        runJudge(turn);
+      }
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -375,6 +509,12 @@ export async function runBuyerAgent(
   const usage = llm.getUsage();
   const effectiveModel = llm.getActiveModel?.() || config.llm.model;
   const observedVendors = toolchain.getObservedVendors();
+  const checkoutPath = toolchain.getCheckoutPath?.() ?? null;
+  const finalVerdict = latestVerdict as JudgeVerdict | null;
+  const citesAgentReady =
+    Boolean(reporter?.current().cites_agent_ready) ||
+    Boolean(finalVerdict?.cites_agent_ready) ||
+    (finished !== null && AGENT_READY_RE.test((finished as FinishMissionPayload).reason));
 
   let run: AgentRunRecord;
   if (finished) {
@@ -405,6 +545,8 @@ export async function runBuyerAgent(
       tokens_out: usage.tokensOut,
       cost_cents: usage.costCents,
       trace_url: null,
+      checkout_path: checkoutPath,
+      cites_agent_ready: citesAgentReady,
     };
   } else if (errorReason) {
     run = {
@@ -458,6 +600,30 @@ export async function runBuyerAgent(
       cost_cents: usage.costCents,
       trace_url: null,
     };
+  }
+
+  if (reporter) {
+    const isDone = run.outcome === "bought_target" || run.outcome === "bought_competitor";
+    const decision = (finished as FinishMissionPayload | null)?.decision;
+    reporter.update({
+      phase: isDone ? "done" : "error",
+      outcome: run.outcome,
+      chosen_vendor: run.chosen_vendor,
+      inclination: isDone
+        ? {
+            vendor: run.chosen_vendor,
+            is_target: run.outcome === "bought_target",
+            conviction: 1,
+            source: "final",
+          }
+        : reporter.current().inclination,
+      last_action: isDone
+        ? `${decision === "purchased" ? "Bought" : "Chose"} ${run.chosen_vendor ?? "a vendor"}`
+        : run.reason.slice(0, 160),
+      checkout_path: checkoutPath,
+      cites_agent_ready: citesAgentReady,
+    });
+    await reporter.flush();
   }
 
   return {

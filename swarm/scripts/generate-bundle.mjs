@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const swarmRoot = fileURLToPath(new URL("../", import.meta.url));
 const agentDir = join(swarmRoot, "src", "agent");
 const outPath = join(swarmRoot, "worker", "agent-bundle.json");
-const files = ["config.ts", "llm.ts", "tools.ts", "runner.ts"];
+const files = ["config.ts", "llm.ts", "tools.ts", "live.ts", "runner.ts"];
 
 const entries = files.map((filename) => ({
   filename,

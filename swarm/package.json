@@ -16,6 +16,7 @@
     "db:migrate:local": "wrangler d1 migrations apply arctic26 --local",
     "snapshot:build": "node src/boat/snapshot.ts",
     "agent:local": "node src/cli/run-agent.ts",
+    "agent:live": "node src/cli/local-agent.ts",
     "experiment:run": "node src/cli/run-experiment.ts"
   },
   "dependencies": {

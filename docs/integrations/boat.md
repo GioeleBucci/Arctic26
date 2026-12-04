@@ -42,5 +42,9 @@ Verified live against `https://boat.dev/api/v1`:
 - Implemented `swarm/src/boat/client.ts`, `swarm/src/boat/snapshot.ts`, `swarm/src/orchestrator/scheduler.ts`,
   and the local test workbench (`http://127.0.0.1:4002`).
 
+- VM reuse (2026-12-04): one sandbox works through `runs_per_vm` runs (1 to 4) in order. Each run reports
+  by signed callback; only the last asks the swarm to delete the sandbox. The sandbox TTL is
+  `min(3600 s, 720 s × runs)` as the last-resort cleanup. Verified in unit tests, not yet on a live batch.
+
 **Next step:** run live multi-model buyer agents from `shadow-market-buyer-v1` against LumenFrame and
 verify Creem test-mode checkouts end-to-end.

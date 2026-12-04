@@ -33,6 +33,8 @@ export interface ToolExecutionResult {
 export interface AgentToolchain {
   execute(name: string, argsJson: string): Promise<ToolExecutionResult>;
   getObservedVendors(): string[];
+  /** How the agent reached checkout so far: a documented checkout API, or web pages. */
+  getCheckoutPath?(): "agent_api" | "browser" | null;
   close(): Promise<void>;
 }
 
@@ -217,6 +219,33 @@ export const AGENT_TOOL_DEFINITIONS: ChatToolDefinition[] = [
           },
         },
         required: ["direction"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "http_request",
+      description:
+        "Call a vendor's documented web API directly (for example a purchase, checkout or account endpoint described in its docs or llms.txt) and read the JSON or text reply.",
+      parameters: {
+        type: "object",
+        properties: {
+          method: {
+            type: "string",
+            enum: ["GET", "POST"],
+            description: "HTTP method.",
+          },
+          url: {
+            type: "string",
+            description: "Full https:// URL of the endpoint.",
+          },
+          json_body: {
+            type: "object",
+            description: "Optional JSON body for POST requests.",
+          },
+        },
+        required: ["method", "url"],
       },
     },
   },
@@ -522,6 +551,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
   private readonly elementFrameMap = new Map<number, PlaywrightFrame>();
   private readonly httpActionMap = new Map<number, HttpPageAction>();
   private nextHttpActionId = 0;
+  private checkoutPath: "agent_api" | "browser" | null = null;
 
   constructor(options: BrowserToolchainOptions) {
     this.browserConfig = options.browserConfig;
@@ -533,6 +563,27 @@ export class BrowserAgentToolchain implements AgentToolchain {
 
   getObservedVendors(): string[] {
     return [...this.observedHosts];
+  }
+
+  getCheckoutPath(): "agent_api" | "browser" | null {
+    return this.checkoutPath;
+  }
+
+  /** A hosted payment page reached without a prior checkout API call counts as the browser path. */
+  private noteCheckoutPage(rawUrl: string): void {
+    if (this.checkoutPath === null && /creem\.io|stripe\.com|\/checkout/i.test(rawUrl)) {
+      this.checkoutPath = "browser";
+    }
+  }
+
+  private headersForOrigin(url: string): Record<string, string> {
+    const extraByOrigin = this.browserConfig.extra_headers_by_origin;
+    if (!extraByOrigin) return {};
+    try {
+      return extraByOrigin[new URL(url).origin] ?? {};
+    } catch {
+      return {};
+    }
   }
 
   private recordUrlHost(rawUrl: string): void {
@@ -847,6 +898,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
 
     const finalUrl = response.url || url;
     this.recordUrlHost(finalUrl);
+    this.noteCheckoutPage(finalUrl);
     this.lastFallbackUrl = finalUrl;
     const rawHtml = await response.text();
     const actions = extractHttpPageActions(rawHtml, finalUrl, MAX_HTTP_ACTIONS);
@@ -952,6 +1004,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
       const timeout = this.browserConfig.navigation_timeout_ms ?? 25_000;
       await page.goto(url, { waitUntil: "domcontentloaded", timeout });
       await this.settlePage(page);
+      this.noteCheckoutPage(page.url());
       return { output: await this.snapshotPlaywrightPage(page) };
     }
 
@@ -985,6 +1038,7 @@ export class BrowserAgentToolchain implements AgentToolchain {
         // Non-navigating clicks do not trigger a new document load.
       }
       await this.settlePage(activePage, true);
+      this.noteCheckoutPage(activePage.url());
       return { output: await this.snapshotPlaywrightPage(activePage) };
     }
 
@@ -1073,6 +1127,40 @@ export class BrowserAgentToolchain implements AgentToolchain {
         }
       }, direction);
       return { output: await this.snapshotPlaywrightPage(page) };
+    }
+
+    if (name === "http_request") {
+      const method = args.method === "POST" ? "POST" : "GET";
+      const url = typeof args.url === "string" ? args.url.trim() : "";
+      if (!/^https?:\/\//.test(url)) {
+        return { output: "http_request requires a full http:// or https:// URL." };
+      }
+      this.recordUrlHost(url);
+      const headers: Record<string, string> = {
+        Accept: "application/json, text/plain;q=0.9, */*;q=0.5",
+        ...this.headersForOrigin(url),
+      };
+      let body: string | undefined;
+      if (method === "POST") {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(isRecord(args.json_body) ? args.json_body : {});
+      }
+      const response = await this.fetchImpl(url, {
+        method,
+        headers,
+        body,
+        signal: AbortSignal.timeout(this.browserConfig.navigation_timeout_ms ?? 20_000),
+      });
+      const text = (await response.text()).slice(0, 3000);
+      let hint = "";
+      if (method === "POST" && /checkout/i.test(url) && response.ok) {
+        this.checkoutPath = "agent_api";
+        const checkoutUrl = /"checkout_url"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+        if (checkoutUrl) {
+          hint = `\n\nTo pay, open checkout_url with browser_navigate: ${checkoutUrl}`;
+        }
+      }
+      return { output: `HTTP ${response.status} ${method} ${url}\n\n${text || "(empty body)"}${hint}` };
     }
 
     if (name === "finish_mission") {

@@ -11,6 +11,7 @@ import {
 import type { FetchLike } from "../agent/llm.ts";
 import { type RunBuyerAgentOptions, runBuyerAgent } from "../agent/runner.ts";
 import type { BoatClient, BoatSandbox, BoatVmType } from "../boat/client.ts";
+import { attachLiveReporting, type LiveReportingOptions } from "./live.ts";
 import {
   buildLumenFrameSearchSplice,
   createMockSession,
@@ -95,6 +96,8 @@ export interface RunExperimentOptions extends PlanAssignmentsOptions {
   now?: () => Date;
   onRunComplete?: (run: AgentRun, trace: AgentTrace) => Promise<void> | void;
   localRunnerOptions?: Omit<RunBuyerAgentOptions, "apiKey">;
+  /** Publishes live agent state to the realtime server when set. */
+  live?: LiveReportingOptions | null;
 }
 
 export interface RunExperimentResult {
@@ -151,7 +154,7 @@ export const DEFAULT_VARIANT_DRAFTS: readonly VariantDraft[] = [
   },
 ];
 
-const AGENT_BUNDLE_FILES = ["config.ts", "llm.ts", "tools.ts", "runner.ts"] as const;
+const AGENT_BUNDLE_FILES = ["config.ts", "llm.ts", "tools.ts", "live.ts", "runner.ts"] as const;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -590,6 +593,12 @@ export async function runExperiment(options: RunExperimentOptions): Promise<RunE
       }),
     );
   }
+
+  const liveSlots =
+    options.mode === "local"
+      ? Math.min(plans.length, Math.max(1, options.maxConcurrency ?? 12))
+      : plans.length;
+  await attachLiveReporting(plans, validatedExp, liveSlots, options.live ?? null);
 
   const runs: AgentRun[] = [];
   const traces: AgentTrace[] = [];

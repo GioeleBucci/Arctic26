@@ -40,6 +40,7 @@ jobs:
       VERDA_API_KEY: ${{ secrets.VERDA_API_KEY }}
       BOAT_API_KEY: ${{ secrets.BOAT_API_KEY }}
       MOCK_ADMIN_KEY: ${{ secrets.MOCK_ADMIN_KEY }}
+      REALTIME_INGEST_KEY: ${{ secrets.REALTIME_INGEST_KEY }}
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -60,4 +61,9 @@ jobs:
             printf '%s' "${MOCK_ADMIN_KEY}" | pnpm exec wrangler secret put MOCK_ADMIN_KEY
           else
             echo "MOCK_ADMIN_KEY GitHub secret is empty; skipping."
+          fi
+          if [ -n "${REALTIME_INGEST_KEY}" ]; then
+            printf '%s' "${REALTIME_INGEST_KEY}" | pnpm exec wrangler secret put REALTIME_INGEST_KEY
+          else
+            echo "REALTIME_INGEST_KEY GitHub secret is empty; agents run without live state."
           fi
