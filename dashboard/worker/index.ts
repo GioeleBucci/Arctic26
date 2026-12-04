@@ -546,6 +546,7 @@ function runHooks(env: Env, requestHostname: string, fetchImpl: typeof fetch): R
         updated_by: "calibre",
         experiment_id: experimentId,
         creem_strategy: "auto" as const,
+        dynamic: true,
       };
       await applyCreemPrice({ payload, env, requestHostname, fetchImpl });
       await notifyPriceHook(ACTIVE_PRODUCT.offer.price_hook_url, payload, estimate, fetchImpl);

@@ -198,7 +198,8 @@ export async function applyCreemPrice(params: {
   requestHostname: string;
   fetchImpl?: typeof fetch;
 }): Promise<ApplyPriceResponse> {
-  const validated = ApplyPriceRequest.parse(params.payload);
+  // Every price Calibre sets comes from a swarm run, so the site shows it as a dynamic price.
+  const validated = ApplyPriceRequest.parse({ ...params.payload, dynamic: true });
   const res = await fetchMockHook({
     path: "/api/internal/creem/apply-price",
     method: "POST",
