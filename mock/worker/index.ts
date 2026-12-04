@@ -14,7 +14,7 @@ import {
 import { CreemClient, parseCreemWebhookEvent, verifyCreemWebhookSignature } from "./creem.ts";
 import { MockRepository, randomHex, type SessionRow } from "./db.ts";
 import { generateImageAsset } from "./generator.ts";
-import { renderAdminPage } from "./pages.ts";
+import { adminPlanModel, renderAdminPage } from "./pages.ts";
 import { storefrontFor } from "./storefront.ts";
 import { buildGeneratedExperiment } from "./variants.ts";
 
@@ -408,10 +408,11 @@ export async function handleMockRequest(
 
     if (method === "POST" && pathname === "/admin") {
       const form = await request.formData();
-      const model = String(form.get("pricing_model") ?? "credits");
-      const perImage = Number(String(form.get("price_per_image") ?? "").replace(",", "."));
-      const units = Math.round(Number(form.get("units_included") ?? 0));
-      const pricingModel = PricingModel.safeParse(model);
+      const slot = String(form.get("plan") ?? "");
+      const current = await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null);
+      const pricingModel = PricingModel.safeParse(adminPlanModel(slot, current?.variant ?? null));
+      const perImage = Number(String(form.get(`price_per_image_${slot}`) ?? "").replace(",", "."));
+      const units = Math.round(Number(form.get(`units_${slot}`) ?? 0));
       if (!pricingModel.success || !(perImage > 0) || !(units > 0) || units > 100_000) {
         return Response.redirect(
           `${baseUrl}/admin?error=${encodeURIComponent("Enter a price above 0 and a pack size.")}`,

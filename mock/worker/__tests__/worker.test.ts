@@ -912,10 +912,12 @@ describe("Pricing admin and dynamic price", () => {
     expect(adminHtml).toContain("Price per image");
     expect(adminHtml).toContain('content="noindex, nofollow"');
 
+    expect(adminHtml).toContain("Monthly Subscription");
+    expect(adminHtml).toContain("Publish price");
     const form = new FormData();
-    form.set("price_per_image", "0.031");
-    form.set("units_included", "100");
-    form.set("pricing_model", "credits");
+    form.set("plan", "per_image");
+    form.set("price_per_image_per_image", "0.031");
+    form.set("units_per_image", "100");
     const saved = await handleMockRequest(new Request(`${site}/admin`, { method: "POST", body: form }), env);
     expect(saved.status).toBe(303);
     expect(saved.headers.get("location")).toBe(`${site}/admin?saved=1`);
@@ -945,16 +947,16 @@ describe("Pricing admin and dynamic price", () => {
     expect(dynamicHtml).toContain("Dynamic price");
     expect(dynamicHtml).toContain('class="dyn-value num">€0.025<');
     expect(await (await handleMockRequest(new Request(`${site}/admin`), env)).text()).toContain(
-      "The live price is dynamic",
+      "Dynamic: set automatically from the latest pricing run.",
     );
   });
 
   it("rejects a pack that would cost less than 1.00", async () => {
     const env = makeEnv();
     const form = new FormData();
-    form.set("price_per_image", "0.002");
-    form.set("units_included", "10");
-    form.set("pricing_model", "credits");
+    form.set("plan", "per_image");
+    form.set("price_per_image_per_image", "0.002");
+    form.set("units_per_image", "10");
     const res = await handleMockRequest(new Request(`${site}/admin`, { method: "POST", body: form }), env);
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toContain("/admin?error=");

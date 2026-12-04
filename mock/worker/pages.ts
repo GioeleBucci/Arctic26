@@ -1634,9 +1634,57 @@ export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Var
   ].join("\n");
 }
 
+/** The three plan cards on /pricing, and the pricing model each one sells when it is made live. */
+const ADMIN_PLANS: Array<{
+  slot: PricingTierSlot;
+  title: string;
+  subtitle: string;
+  model: Variant["pricing_model"];
+  defaultPerImage: number;
+  defaultUnits: number;
+  unitsLabel: string;
+}> = [
+  {
+    slot: "per_image",
+    title: "Pay per Image",
+    subtitle: "A pack of images, paid once. Ideal for occasional or unpredictable agent workloads.",
+    model: "credits",
+    defaultPerImage: 0.03,
+    defaultUnits: 150,
+    unitsLabel: "Images per pack",
+  },
+  {
+    slot: "subscription",
+    title: "Monthly Subscription",
+    subtitle: "A recurring monthly plan. Ideal for agents and workflows that generate images regularly.",
+    model: "subscription",
+    defaultPerImage: 0.02,
+    defaultUnits: 600,
+    unitsLabel: "Images per month",
+  },
+  {
+    slot: "usage",
+    title: "Usage-Based Pricing",
+    subtitle: "Pay according to actual consumption. Ideal for variable or high-volume workloads.",
+    model: "usage",
+    defaultPerImage: 0.025,
+    defaultUnits: 100,
+    unitsLabel: "Images per bundle",
+  },
+];
+
+/** The pricing model a plan card sells. A live one-time pack stays one-time; a new pack is a credit pack. */
+export function adminPlanModel(slot: string, current: Variant | null): Variant["pricing_model"] | null {
+  const plan = ADMIN_PLANS.find((p) => p.slot === slot);
+  if (!plan) return null;
+  if (plan.slot === "per_image" && current?.pricing_model === "one_time") return "one_time";
+  return plan.model;
+}
+
 /**
- * /admin: the owner sets the price per image by hand. Open on purpose (it simulates the owner deciding
- * the price) and kept out of search results. A price set here is never shown as a dynamic price.
+ * /admin: the owner's view of the pricing page. The same three plan cards, editable: pick the live plan,
+ * set its price per image and pack size, publish. Open on purpose and kept out of search results.
+ * A price published here is never shown as a dynamic price.
  */
 export function renderAdminPage(params: {
   brandName: string;
@@ -1647,84 +1695,131 @@ export function renderAdminPage(params: {
   error: string | null;
 }): string {
   const v = params.variant;
-  const units = v?.units_included ?? 100;
-  const perImage = v && units > 0 ? (v.price_cents / 100 / units).toFixed(3) : "0.030";
   const sym = currencySymbol(v?.currency ?? "EUR");
-  const models: Array<[Variant["pricing_model"], string]> = [
-    ["credits", "Credit pack"],
-    ["one_time", "One-time pack"],
-    ["usage", "Pay as you go"],
-    ["subscription", "Monthly plan"],
-  ];
-  const brand = escapeHtml(params.brandName);
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="robots" content="noindex, nofollow" />
-  <title>${brand} · Pricing admin</title>
-  <style>
-    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #f7f7f8; color: #0f1115; }
-    main { max-width: 460px; margin: 56px auto; padding: 0 20px; }
-    h1 { font-size: 22px; margin: 0 0 6px; }
-    p { color: #5b6170; font-size: 14px; line-height: 1.5; margin: 0 0 22px; }
-    .card { background: #fff; border: 1px solid #e3e5ea; border-radius: 12px; padding: 20px; }
-    .now { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid #eceef2; font-size: 13px; color: #5b6170; }
-    .now strong { font-size: 22px; color: #0f1115; }
-    label { display: block; font-size: 12px; font-weight: 600; color: #3b404c; margin: 0 0 6px; }
-    input, select { width: 100%; box-sizing: border-box; padding: 10px 12px; margin-bottom: 14px; border: 1px solid #d6d9e0; border-radius: 8px; font: inherit; font-size: 15px; background: #fff; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    button { width: 100%; padding: 11px; border: 0; border-radius: 8px; background: #0f1115; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-    .note { margin-top: 14px; font-size: 13px; padding: 10px 12px; border-radius: 8px; }
-    .ok { background: #eaf7ef; color: #1d6b3d; }
-    .err { background: #fdecea; color: #a12a1e; }
-    .src { font-size: 12px; color: #8a8f9c; margin-top: 12px; }
-    a { color: #0f1115; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>${brand} pricing</h1>
-    <p>Set the price per image for the live plan. It shows on the <a href="/pricing">pricing page</a> right away.</p>
-    <div class="card">
-      <div class="now">
-        <span>Live now${v ? ` · ${escapeHtml(v.label)}` : ""}</span>
-        <strong>${v ? `${sym}${perImage}` : "—"}<span style="font-size:13px;font-weight:500;color:#5b6170"> / image</span></strong>
+  const liveSlot = v ? getActiveTierSlot(v.pricing_model) : "per_image";
+  const livePerImage = v?.units_included ? v.price_cents / 100 / v.units_included : null;
+
+  const cards = ADMIN_PLANS.map((plan) => {
+    const isLive = plan.slot === liveSlot;
+    const perImage = isLive && livePerImage !== null ? livePerImage : plan.defaultPerImage;
+    const units = isLive && v?.units_included ? v.units_included : plan.defaultUnits;
+    const total = perImage * units;
+    return `
+        <label class="tier-card admin-card${isLive ? " is-active" : ""}" data-slot="${plan.slot}">
+          <div class="tier-head">
+            <h3>${escapeHtml(plan.title)}</h3>
+            <span class="tier-state${isLive ? " tier-state-active" : ""}">${isLive ? "Live now" : "Not live"}</span>
+          </div>
+          <p class="tier-desc">${escapeHtml(plan.subtitle)}</p>
+          <div class="tier-pricing">
+            <span class="admin-k">Price per image</span>
+            <span class="admin-price">
+              <span class="admin-sym">${escapeHtml(sym)}</span>
+              <input name="price_per_image_${plan.slot}" type="number" step="0.001" min="0.001" value="${perImage.toFixed(3)}" aria-label="${escapeHtml(plan.title)} price per image" />
+            </span>
+            <span class="admin-k">${escapeHtml(plan.unitsLabel)}</span>
+            <input class="admin-units" name="units_${plan.slot}" type="number" step="1" min="1" value="${units}" aria-label="${escapeHtml(plan.unitsLabel)}" />
+            <p class="tier-meta mono num admin-total">${escapeHtml(sym)}${total.toFixed(2)} ${plan.slot === "subscription" ? "per month" : "per pack"}</p>
+          </div>
+          <span class="admin-pick">
+            <input type="radio" name="plan" value="${plan.slot}"${isLive ? " checked" : ""} />
+            <span>Make this the live plan</span>
+          </span>
+        </label>`;
+  }).join("");
+
+  const status = params.dynamic
+    ? "Dynamic: set automatically from the latest pricing run."
+    : params.updatedBy === "admin"
+      ? "Set by hand on this page."
+      : `Last set by ${escapeHtml(params.updatedBy ?? "the default plan")}.`;
+
+  const body = `
+    <style>
+      .admin-card { cursor: pointer; }
+      .admin-k { display: block; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); margin: 0 0 6px; }
+      .admin-price { display: flex; align-items: baseline; gap: 2px; margin-bottom: 12px; }
+      .admin-sym { font-size: 1.6rem; font-weight: 700; }
+      .admin-price input { width: 100%; min-width: 0; border: 0; border-bottom: 2px dashed var(--border); background: transparent; font: inherit; font-size: 2.1rem; font-weight: 700; letter-spacing: -0.03em; padding: 0 0 2px; color: var(--ink); }
+      .admin-price input:focus { outline: none; border-bottom-color: var(--ink); }
+      .admin-units { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 15px; background: #fff; }
+      .admin-total { margin-top: 10px; }
+      .admin-pick { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; font-size: 13.5px; font-weight: 600; }
+      .admin-pick input { width: 16px; height: 16px; accent-color: var(--ink); }
+      .admin-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 22px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
+      .admin-bar p { margin: 0; font-size: 14px; color: var(--ink-secondary); }
+      .admin-bar strong { color: var(--ink); }
+      .admin-actions { display: flex; align-items: center; gap: 12px; }
+      .admin-note { margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+      .admin-note.ok { background: #eaf7ef; color: #1d6b3d; }
+      .admin-note.err { background: #fdecea; color: #a12a1e; }
+    </style>
+    <div class="hero-canvas">
+      <div class="container">
+        <section class="hero-top">
+          <div class="hero-copy">
+            <p class="eyebrow">Pricing · owner view</p>
+            <h1>Set the prices on your pricing page.</h1>
+            <p class="lead">
+              These are the plans buyers see on <a href="/pricing">/pricing</a>. Pick the live plan, set its price per
+              image, and publish. The pricing page changes right away.
+            </p>
+          </div>
+        </section>
       </div>
-      <form method="POST" action="/admin">
-        <label for="price_per_image">Price per image (${sym})</label>
-        <input id="price_per_image" name="price_per_image" type="number" step="0.001" min="0.001" value="${perImage}" required />
-        <div class="row">
-          <div>
-            <label for="units_included">Images per pack</label>
-            <input id="units_included" name="units_included" type="number" step="1" min="1" value="${units}" required />
-          </div>
-          <div>
-            <label for="pricing_model">Plan type</label>
-            <select id="pricing_model" name="pricing_model">
-              ${models
-                .map(
-                  ([id, label]) =>
-                    `<option value="${id}"${v?.pricing_model === id ? " selected" : ""}>${escapeHtml(label)}</option>`,
-                )
-                .join("")}
-            </select>
-          </div>
-        </div>
-        <button type="submit">Set price</button>
-      </form>
-      ${params.saved ? '<div class="note ok">Price saved. The pricing page now shows it.</div>' : ""}
-      ${params.error ? `<div class="note err">${escapeHtml(params.error)}</div>` : ""}
-      <div class="src">${
-        params.dynamic
-          ? "The live price is dynamic: it was set automatically from the latest pricing run."
-          : params.updatedBy === "admin"
-            ? "The live price was set by hand on this page."
-            : `The live price was last set by ${escapeHtml(params.updatedBy ?? "the default plan")}.`
-      }</div>
     </div>
-  </main>
-</body>
-</html>`;
+
+    <section class="pricing-band" aria-label="Edit pricing">
+      <div class="container">
+        <form method="POST" action="/admin" id="admin-form">
+          <div class="pricing-grid">${cards}</div>
+          <div class="admin-bar">
+            <p>
+              Live now:
+              <strong>${livePerImage !== null ? `${escapeHtml(sym)}${livePerImage.toFixed(3)} per image` : "no plan yet"}</strong>
+              ${v ? ` · ${escapeHtml(v.label)}` : ""}<br />${status}
+            </p>
+            <div class="admin-actions">
+              <a href="/pricing" class="btn btn-outline">View pricing page ↗</a>
+              <button type="submit" class="btn btn-primary">Publish price</button>
+            </div>
+          </div>
+          ${params.saved ? '<div class="admin-note ok">Published. The pricing page now shows this price.</div>' : ""}
+          ${params.error ? `<div class="admin-note err">${escapeHtml(params.error)}</div>` : ""}
+        </form>
+      </div>
+    </section>
+
+    <script>
+      // Keep the selected card highlighted and each pack total in step with its inputs.
+      (function () {
+        var form = document.getElementById("admin-form");
+        if (!form) return;
+        var sym = ${JSON.stringify(sym)};
+        function refresh() {
+          form.querySelectorAll(".admin-card").forEach(function (card) {
+            var radio = card.querySelector('input[type="radio"]');
+            var price = parseFloat(card.querySelector('.admin-price input').value) || 0;
+            var units = parseInt(card.querySelector('.admin-units').value, 10) || 0;
+            var monthly = card.getAttribute("data-slot") === "subscription";
+            card.classList.toggle("is-active", radio.checked);
+            card.querySelector(".admin-total").textContent = sym + (price * units).toFixed(2) + (monthly ? " per month" : " per pack");
+          });
+        }
+        form.addEventListener("input", refresh);
+        form.addEventListener("change", refresh);
+        form.querySelectorAll(".admin-card input:not([type=radio])").forEach(function (el) {
+          el.addEventListener("focus", function () {
+            var radio = el.closest(".admin-card").querySelector('input[type="radio"]');
+            radio.checked = true;
+            refresh();
+          });
+        });
+      })();
+    </script>`;
+
+  return layout(params.brandName, "Pricing admin", "", "/pricing", body).replace(
+    "<head>",
+    '<head>\n  <meta name="robots" content="noindex, nofollow" />',
+  );
 }
