@@ -388,6 +388,85 @@
     .rule .pill { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--white); color: var(--fjord); }
     .rule .pill.dark-pill { background: var(--fjord); color: var(--white); border-color: var(--fjord); }
 
+    /* PRICING AGENT LOOP SLIDE */
+    .loop-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1.05fr 68px 1.15fr 68px 1fr;
+      align-items: center;
+    }
+    .inputs-col { display: flex; flex-direction: column; gap: 14px; }
+    .in-card {
+      background: var(--white);
+      border: 1.5px solid var(--line-strong);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .in-card.keenable { border-color: var(--cobalt); background: var(--cobalt-soft); }
+    .in-card.swarm { border-style: dashed; border-color: var(--fjord); }
+    .in-card b { font-size: clamp(17px, 1.55vw, 21px); letter-spacing: -0.02em; }
+    .in-card p { font-size: 13.5px; color: var(--slate); line-height: 1.4; }
+    .in-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .in-head img { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #bfdbfe; background: #fff; }
+    .brain-card {
+      background: var(--fjord);
+      color: var(--white);
+      border: 2px solid var(--cobalt);
+      border-radius: 18px;
+      padding: 22px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 20px 48px rgba(29, 78, 216, 0.22);
+    }
+    .brain-head { display: flex; align-items: center; gap: 12px; }
+    .brain-head svg { width: 32px; height: auto; color: var(--sky); flex: none; }
+    .brain-head b { font-size: clamp(20px, 1.9vw, 26px); letter-spacing: -0.02em; line-height: 1.1; }
+    .brain-card .box-tag { color: #93c5fd; }
+    .brain-card p { font-size: 14px; color: #cbd5e1; line-height: 1.45; }
+    .brain-tools { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+    .tool-pill {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(147, 197, 253, 0.3);
+      color: #e2e8f0;
+    }
+    .tool-pill em { font-style: normal; color: #34d399; }
+    .hook-card {
+      background: var(--white);
+      border: 2px solid var(--pine);
+      border-radius: 16px;
+      padding: 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 14px 34px rgba(11, 110, 91, 0.12);
+    }
+    .hook-card img { height: 28px; width: auto; align-self: flex-start; }
+    .hook-card b { font-size: clamp(18px, 1.65vw, 22px); letter-spacing: -0.02em; }
+    .hook-card p { font-size: 13.5px; color: var(--slate); line-height: 1.4; }
+    .hook-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: var(--pine-soft);
+      border: 1px solid #a7f3d0;
+      color: var(--pine);
+      width: fit-content;
+    }
+
     /* RESULT */
     .big-nums { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 20px; align-items: center; }
     .bn { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(214, 224, 236, 0.18); border-radius: 16px; padding: 26px; display: flex; flex-direction: column; gap: 8px; }
@@ -722,24 +801,78 @@
           <div class="k-card"><span class="n">MONITORS</span><b>Catch the change</b><p>A webhook fires the moment a rival page changes.</p></div>
         </div>
         <div class="rule">
-          <span class="pill">Keenable</span><span>→</span><span class="pill">Competitor history</span><span>→</span><span class="pill dark-pill">Dashboard only</span>
-          <span style="margin-left:8px;color:var(--shock)">never shown to the agents</span>
+          <span class="pill">Keenable</span><span>→</span><span class="pill">Silent market context</span><span>→</span><span class="pill dark-pill">Pricing agent only</span>
+          <span style="margin-left:8px;color:var(--shock)">never shown to the buyer swarm</span>
         </div>
       </div>
-      <div class="footer"><span>→ Switch to the dashboard · move through time</span><span class="pg"></span></div>
+      <div class="footer"><span>→ Feeds straight into the pricing decision agent</span><span class="pg"></span></div>
     </section>
 
-    <!-- 12 · RESULT -->
-    <section class="slide dark" data-steps="3" data-label="The result" data-note="'So here is the result. We held 70% of agent purchases. A rival sale took us to 40%, and the history showed why. A new experiment found a better pricing model, and we are back to 75%. Your next customers are agents. Test on agents first.'">
+    <!-- 12 · AUTONOMOUS PRICING AGENT -->
+    <section class="slide" data-steps="3" data-label="Pricing agent" data-note="'Now we close the loop. One autonomous pricing agent — running DeepSeek on Verda — takes both inputs: the blind buyer swarm results and the silent Keenable market context. It reads our live price from Creem, computes the best price and billing model above our cost floor, and pushes the new price live on Creem and LumenFrame automatically.'">
+      <div class="topbar"><span class="brand"></span><span class="sec">Close the loop</span></div>
+      <h2>One agent closes <em>the loop.</em></h2>
+      <div class="loop-grid">
+        <div class="inputs-col" data-step="1">
+          <div class="in-card swarm">
+            <div class="in-head">
+              <span class="box-tag">Input 01 · Swarm results</span>
+              <span class="chip">Boat + Verda</span>
+            </div>
+            <b>What buyers chose &amp; why</b>
+            <p>Conversion per variant, verbatim buyer reasons, and verified Creem webhook revenue.</p>
+          </div>
+          <div class="in-card keenable">
+            <div class="in-head">
+              <span class="box-tag" style="color:var(--cobalt)">Input 02 · Keenable context</span>
+              <img src="./assets/keenable-icon.png" alt="Keenable" />
+            </div>
+            <b>Real rival prices &amp; moves</b>
+            <p>Live competitor rates, promos, and newly discovered rivals — injected silently as context.</p>
+          </div>
+        </div>
+
+        <div class="link" data-step="2"><span>feeds</span><div class="line"><i></i></div></div>
+
+        <div class="brain-card" data-step="2">
+          <div class="brain-head">
+            <svg aria-hidden="true" viewBox="0 0 24 40"><use href="#agent" /></svg>
+            <div>
+              <span class="box-tag">DeepSeek 4.1 Flash · Verda</span>
+              <b>Pricing Decision Agent</b>
+            </div>
+          </div>
+          <p>Weighs swarm outcomes against Keenable competitor pricing, unit cost, and Creem fees — then decides the winning offer.</p>
+          <div class="brain-tools">
+            <span class="tool-pill"><em>01 ·</em> get_active_creem_price()</span>
+            <span class="tool-pill"><em>02 ·</em> submit_pricing_decision()</span>
+            <span class="tool-pill"><em>03 ·</em> apply_creem_price()</span>
+          </div>
+        </div>
+
+        <div class="link pine" data-step="3"><span>auto</span><div class="line"><i></i></div></div>
+
+        <div class="hook-card" data-step="3">
+          <img src="./assets/creem-logo.svg" alt="Creem" />
+          <span class="hook-badge">Automatic live hook</span>
+          <b>Updates Creem &amp; LumenFrame</b>
+          <p>Syncs the winning price and billing model directly to Creem and switches the live site — zero manual clicks.</p>
+        </div>
+      </div>
+      <div class="footer"><span>Swarm results + Keenable context → DeepSeek on Verda → Live Creem price</span><span class="pg"></span></div>
+    </section>
+
+    <!-- 13 · RESULT -->
+    <section class="slide dark" data-steps="3" data-label="The result" data-note="'So here is the result. We held 70% of agent purchases. A rival sale took us to 40%, and Keenable caught why. Our DeepSeek pricing agent combined swarm results with Keenable context, pushed the new price live on Creem automatically, and we recovered to 75%. Your next customers are agents. Test on agents first.'">
       <div class="topbar"><span class="brand"></span><span class="sec">The result</span></div>
       <div class="body">
         <h1>Find what your product<br />is worth <em>to agents.</em></h1>
         <div class="big-nums">
           <div class="bn" data-step="1"><span class="l">Before</span><span class="v">70%</span><p>of agent purchases</p></div>
           <span class="arr" data-step="2">→</span>
-          <div class="bn red" data-step="2"><span class="l">Rival sale</span><span class="v">40%</span><p>Keenable shows why</p></div>
+          <div class="bn red" data-step="2"><span class="l">Rival sale</span><span class="v">40%</span><p>Keenable feeds context</p></div>
           <span class="arr" data-step="3">→</span>
-          <div class="bn win" data-step="3"><span class="l">New experiment</span><span class="v">75%</span><p>a better pricing model</p></div>
+          <div class="bn win" data-step="3"><span class="l">Pricing agent</span><span class="v">75%</span><p>auto-updated on Creem</p></div>
         </div>
         <div class="sponsors">
           <img src="./assets/creem-logo.svg" alt="Creem" /><span class="sep">|</span>

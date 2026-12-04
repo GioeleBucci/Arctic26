@@ -592,17 +592,17 @@
       <span class="board-badge">BOARD 02 · THE CLOSED AGENT LOOP</span>
       <div class="sec-head">
         <div>
-          <h2><em>Trigger → Swarm → Keenable → Creem Hook</em></h2>
+          <h2><em>Trigger → Swarm → Keenable Context → DeepSeek Agent &amp; Creem Hook</em></h2>
           <p class="sec-sub">
-            Click any block or press <strong>Play Loop</strong> to trace how data flows across the autonomous pricing loop (keeping Keenable strictly outside the buyer prompt).
+            Click any block or press <strong>Play Loop</strong> to trace how data flows across the autonomous pricing loop (Keenable stays strictly outside the buyer prompt and feeds silently into the DeepSeek pricing agent).
           </p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn cobalt" id="playBtn">▶ Play Loop</button>
           <button type="button" class="btn" data-jump="step1">1 · Trigger</button>
           <button type="button" class="btn" data-jump="step2">2 · Swarm</button>
-          <button type="button" class="btn" data-jump="step3">3 · Keenable</button>
-          <button type="button" class="btn" data-jump="step4">4 · Creem Hook</button>
+          <button type="button" class="btn" data-jump="step3">3 · Keenable Context</button>
+          <button type="button" class="btn" data-jump="step4">4 · DeepSeek + Creem</button>
         </div>
       </div>
 
@@ -612,7 +612,7 @@
             <button type="button" class="node-btn t-amber selected" data-node="step1">
               <div class="node-top">
                 <span class="step-pill">01 · TRIGGER</span>
-                <img class="node-logo" src="./assets/keenable-icon.png" alt="Keenable" />
+                <img class="node-logo" src="./ground/assets/keenable-icon.png" alt="Keenable" />
               </div>
               <h3>Daily Schedule or Keenable Alert</h3>
               <p>Wakes up daily, on a new LLM release, or when a <strong>Keenable Page Monitor</strong> fires a signed webhook on a rival price cut.</p>
@@ -650,32 +650,32 @@
           <div class="loop-row">
             <button type="button" class="node-btn t-creem" data-node="step4">
               <div class="node-top">
-                <span class="step-pill">04 · CREEM HOOK</span>
-                <img class="node-logo" src="./assets/creem-logo.svg" alt="Creem" />
+                <span class="step-pill">04 · DEEPSEEK AGENT + CREEM HOOK</span>
+                <img class="node-logo" src="./ground/assets/creem-logo.svg" alt="Creem" />
               </div>
-              <h3>Change Live Prices on Creem</h3>
-              <p>Pushes the winning price &amp; billing model (<code>credits</code>, <code>usage</code>, <code>one-time</code>, <code>monthly</code>) directly to Creem.</p>
+              <h3>Decide &amp; Change Live Prices Automatically</h3>
+              <p><strong>DeepSeek 4.1 Flash (Verda)</strong> combines Swarm results + Keenable context, reads the active Creem price, and auto-updates Creem &amp; LumenFrame.</p>
               <div class="chips">
-                <span class="chip">POST /v1/products</span>
-                <span class="chip live">HMAC Verified Ledger</span>
+                <span class="chip live">deepseek-4-1-flash-1017</span>
+                <span class="chip live">Creem Active &amp; Apply Hooks</span>
               </div>
             </button>
 
             <div class="edge-h" data-edge="e34">
               <span>⟵</span>
-              <span class="edge-lbl">winning<br />price</span>
+              <span class="edge-lbl">swarm +<br />context</span>
             </div>
 
             <button type="button" class="node-btn t-cobalt" data-node="step3">
               <div class="node-top">
-                <span class="step-pill">03 · KEENABLE</span>
-                <img class="node-logo" src="./assets/keenable-icon.png" alt="Keenable" />
+                <span class="step-pill">03 · KEENABLE CONTEXT</span>
+                <img class="node-logo" src="./ground/assets/keenable-icon.png" alt="Keenable" />
               </div>
-              <h3>Find &amp; Justify Results (Post-Run)</h3>
-              <p>Profiles every rival agents chose via Search, Fetch &amp; Time Machine — auto-discovers new rivals and explains <em>why</em> share moved.</p>
+              <h3>Silent Post-Run Market Context</h3>
+              <p>Profiles every rival agents chose via Search, Fetch &amp; Time Machine — fed silently as structured context into the pricing agent.</p>
               <div class="chips">
                 <span class="chip live">POST /api/enrich-from-runs</span>
-                <span class="chip">36 Live D1 Records</span>
+                <span class="chip">Silent Agent Context</span>
               </div>
             </button>
           </div>
@@ -754,13 +754,13 @@
       <div class="grid-2">
         <div class="card">
           <span class="kicker">WHY KEENABLE IS CORE</span>
-          <h3 class="logo-inline"><img src="./assets/keenable-icon.png" alt="Keenable" />Hyper-Vertical Search = Generalizability</h3>
+          <h3 class="logo-inline"><img src="./ground/assets/keenable-icon.png" alt="Keenable" />Hyper-Vertical Search = Generalizability</h3>
           <p>Keenable turns any product niche into structured competitor intelligence (Search, Fetch, Time Machine <code>as_of</code>, Page Monitors) — kept strictly outside the agent prompt so simulation stays blind while post-run explanations stay grounded in real web facts.</p>
         </div>
 
         <div class="card">
           <span class="kicker">WHY CREEM IS CORE</span>
-          <h3 class="logo-inline"><img src="./assets/creem-logo.svg" alt="Creem" />Agentic Shop = Zero Sim2Real Gap</h3>
+          <h3 class="logo-inline"><img src="./ground/assets/creem-logo.svg" alt="Creem" />Agentic Shop = Zero Sim2Real Gap</h3>
           <p>Every simulated purchase goes through a real Creem checkout verified by HMAC webhook — identical to production. And Creem is our own Merchant of Record for real customer sales today on the train.</p>
         </div>
       </div>
@@ -899,26 +899,26 @@
         ref: "swarm/src/boat/client.ts · swarm/src/agent/runner.ts · AgentRun[]"
       },
       step3: {
-        kicker: "STEP 03 · KEENABLE POST-RUN ENGINE",
-        title: "Find New Rivals & Justify Why Share Moved",
-        desc: "Runs strictly AFTER the simulation so agents never cheat:",
+        kicker: "STEP 03 · KEENABLE POST-RUN CONTEXT",
+        title: "Silent Competitor Intelligence for the Pricing Agent",
+        desc: "Runs strictly AFTER the blind simulation so buyer agents never cheat, feeding structured market context directly into DeepSeek:",
         bullets: [
           "Receives `AgentRun[]` via `POST /api/enrich-from-runs` and tallies `chosen_vendor`, `vendors_seen`, and verbatim `reason` quotes.",
-          "Auto-discovers any brand-new competitor the swarm encountered via Keenable Search + Fetch (integer cents) + Time Machine (`as_of`).",
-          "Returns causal insights explaining why agents picked a rival and stores everything in Cloudflare D1."
+          "Auto-discovers any brand-new rival surfaced by the swarm via Keenable Search + Fetch (integer cents) + Time Machine (`as_of`).",
+          "Passes structured competitor pricing and events silently as context to the DeepSeek pricing decision agent."
         ],
-        ref: "market/worker/enrich.ts · POST /api/enrich-from-runs · GET /api/insights"
+        ref: "market/worker/enrich.ts · POST /api/enrich-from-runs · silent context"
       },
       step4: {
-        kicker: "STEP 04 · CREEM AGENTIC SHOP HOOK",
-        title: "Change Live Prices on Creem (Sim2Real = 0 Gap)",
-        desc: "Turns simulation findings directly into live production pricing:",
+        kicker: "STEP 04 · DEEPSEEK PRICING AGENT + CREEM HOOK",
+        title: "Decide Best Price & Auto-Update Creem + LumenFrame",
+        desc: "Closes the loop autonomously using DeepSeek 4.1 Flash on Verda and live Creem test-mode hooks:",
         bullets: [
-          "Every tested variant is backed by a real Creem product (`credits`, `usage`, `one_time`, `subscription`).",
-          "Every simulated purchase is verified via Creem HMAC-SHA256 webhook (`verified: true` in `mock_purchases`).",
-          "Winning price & billing model is pushed live on Creem between experiments — and Calibre bills founders through Creem."
+          "Takes BOTH the blind Swarm results (`AgentRun[]` + Creem purchases) and Keenable competitor context as inputs.",
+          "Calls `get_active_creem_price` (`GET /api/internal/creem/active-price`) to inspect LumenFrame's live offer and Creem test store catalog.",
+          "Calls `apply_creem_price` (`POST /api/internal/creem/apply-price`) automatically to PATCH/create the Creem product and switch LumenFrame live."
         ],
-        ref: "mock/worker/creem.ts · POST /v1/products · POST /api/webhooks/creem"
+        ref: "dashboard/worker/pricingAgent.ts · mock/worker/creem.ts · deepseek-4-1-flash-1017"
       }
     };
 
