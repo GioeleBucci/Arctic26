@@ -7,7 +7,7 @@ import type { RunEstimate } from "./runEstimate.ts";
 const MIN_LEANING_WEIGHT = 0.1;
 /** Share of planned runs that must be decided before the price is called confirmed. */
 const CONFIRM_SHARE = 0.6;
-const MAX_MAP_PACK = 460;
+const MAX_MAP_PACK = 1200;
 
 export interface LiveAggregate {
   planned: number;

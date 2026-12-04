@@ -101,6 +101,130 @@ export function profitPerSaleCents(variant: Variant, unitCostEur: number): numbe
   return variant.price_cents * (1 - CREEM_FEE_PCT) - CREEM_FEE_FIXED_EUR * 100 - unitCostEur * 100 * units;
 }
 
+export interface CostScaledVariantDraft {
+  id: string;
+  label: string;
+  pricing_model: PricingModel;
+  price_cents: number;
+  currency: "EUR";
+  unit: string;
+  units_included: number;
+  billing_period: "month" | "year" | null;
+  creem_product_id: string | null;
+}
+
+interface BaseVariantSpec {
+  defaultId: string;
+  idPrefix: string;
+  pricingModel: PricingModel;
+  defaultPriceCents: number;
+  unitsIncluded: number;
+  unit: string;
+  billingPeriod: "month" | "year" | null;
+  defaultCreemProductId: string;
+  /** Minimum multiplier over break-even before the default price is bumped. */
+  minBreakEvenFactor: number;
+  /** Target multiplier over break-even when generating a higher price tier. */
+  targetBreakEvenFactor: number;
+}
+
+const BASE_VARIANT_SPECS: readonly BaseVariantSpec[] = [
+  {
+    defaultId: "var_credits390",
+    idPrefix: "credits",
+    pricingModel: "credits",
+    defaultPriceCents: 390,
+    unitsIncluded: 150,
+    unit: "150 images",
+    billingPeriod: null,
+    defaultCreemProductId: "prod_1yvWOoXyZHTyzsAomTuRoj",
+    minBreakEvenFactor: 1.15,
+    targetBreakEvenFactor: 1.35,
+  },
+  {
+    defaultId: "var_once190",
+    idPrefix: "once",
+    pricingModel: "one_time",
+    defaultPriceCents: 190,
+    unitsIncluded: 60,
+    unit: "60 images",
+    billingPeriod: null,
+    defaultCreemProductId: "prod_5m7R9qyIkGN2rbSQHSz4Zy",
+    minBreakEvenFactor: 1.18,
+    targetBreakEvenFactor: 1.45,
+  },
+  {
+    defaultId: "var_sub1200",
+    idPrefix: "sub",
+    pricingModel: "subscription",
+    defaultPriceCents: 1200,
+    unitsIncluded: 600,
+    unit: "month",
+    billingPeriod: "month",
+    defaultCreemProductId: "prod_4evqiHnDVQMnn5l5ymilTA",
+    minBreakEvenFactor: 1.12,
+    targetBreakEvenFactor: 1.2,
+  },
+  {
+    defaultId: "var_usage250",
+    idPrefix: "usage",
+    pricingModel: "usage",
+    defaultPriceCents: 250,
+    unitsIncluded: 100,
+    unit: "100 images",
+    billingPeriod: null,
+    defaultCreemProductId: "prod_5yNzCho8dXnZLFpTvOsCFl",
+    minBreakEvenFactor: 1.15,
+    targetBreakEvenFactor: 1.3,
+  },
+];
+
+function formatEurMajor(cents: number): string {
+  return cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+}
+
+function formatVariantLabel(spec: BaseVariantSpec, priceCents: number): string {
+  const eur = formatEurMajor(priceCents);
+  switch (spec.pricingModel) {
+    case "credits":
+      return `Credits, ${spec.unitsIncluded} images for ${eur} EUR`;
+    case "one_time":
+      return `One time, ${spec.unitsIncluded} images for ${eur} EUR`;
+    case "subscription":
+      return `Monthly, ${eur} EUR, ${spec.unitsIncluded} images`;
+    case "usage":
+      return `Usage, ${eur} EUR per ${spec.unitsIncluded} images`;
+  }
+}
+
+/**
+ * Builds the four swarm variants above the user's break-even cost floor (unit cost + Creem fees).
+ * Keeps the default Creem-linked variants whenever they already have healthy margin.
+ */
+export function buildVariantsForUnitCost(unitCostEur: number): CostScaledVariantDraft[] {
+  const safeCost = Number.isFinite(unitCostEur) && unitCostEur >= 0 ? unitCostEur : 0.01;
+  return BASE_VARIANT_SPECS.map((spec) => {
+    const breakEvenCents = Math.ceil(
+      (safeCost * 100 * spec.unitsIncluded + CREEM_FEE_FIXED_EUR * 100) / (1 - CREEM_FEE_PCT),
+    );
+    const keepDefault = spec.defaultPriceCents >= Math.ceil(breakEvenCents * spec.minBreakEvenFactor);
+    const priceCents = keepDefault
+      ? spec.defaultPriceCents
+      : Math.max(100, Math.ceil((breakEvenCents * spec.targetBreakEvenFactor) / 10) * 10);
+    return {
+      id: keepDefault ? spec.defaultId : `var_${spec.idPrefix}${priceCents}`,
+      label: formatVariantLabel(spec, priceCents),
+      pricing_model: spec.pricingModel,
+      price_cents: priceCents,
+      currency: "EUR",
+      unit: spec.unit,
+      units_included: spec.unitsIncluded,
+      billing_period: spec.billingPeriod,
+      creem_product_id: keepDefault ? spec.defaultCreemProductId : null,
+    };
+  });
+}
+
 function mergeRuns(agents: AgentLiveState[], finished: FinishedRunRow[]): Map<string, RunView> {
   const runs = new Map<string, RunView>();
   for (const a of agents) {
