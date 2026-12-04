@@ -293,6 +293,7 @@ function createMemoryD1(): D1Database {
         updated_by: params[4],
         decision_rationale: params[5],
         updated_at: params[6],
+        dynamic: params[7] ?? 0,
       };
       return [];
     }
@@ -856,6 +857,7 @@ describe("LumenFrame Cloudflare Worker", () => {
             rationale: "Swarm preferred usage pricing after fal.ai cut to €0.03/img.",
             updated_by: "verda:deepseek-4-1-flash-1017",
             creem_strategy: "auto",
+            dynamic: true,
           }),
         }),
         env,
@@ -897,4 +899,64 @@ describe("LumenFrame Cloudflare Worker", () => {
       expect(histJson.history[0]?.new_price_cents).toBe(320);
     },
   );
+});
+
+describe("Pricing admin and dynamic price", () => {
+  const site = "https://generative.derewah.workers.dev";
+
+  it("sets a plain price by hand on /admin, and shows a price set by Calibre as dynamic", async () => {
+    const env = makeEnv();
+    const page = await handleMockRequest(new Request(`${site}/admin`), env);
+    expect(page.status).toBe(200);
+    const adminHtml = await page.text();
+    expect(adminHtml).toContain("Price per image");
+    expect(adminHtml).toContain('content="noindex, nofollow"');
+
+    const form = new FormData();
+    form.set("price_per_image", "0.031");
+    form.set("units_included", "100");
+    form.set("pricing_model", "credits");
+    const saved = await handleMockRequest(new Request(`${site}/admin`, { method: "POST", body: form }), env);
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get("location")).toBe(`${site}/admin?saved=1`);
+
+    const byHand = await (await handleMockRequest(new Request(`${site}/pricing`), env)).text();
+    expect(byHand).toContain('class="plain-rate-value num">€0.031<');
+    expect(byHand).not.toContain("Dynamic price");
+
+    const calibrated = await handleMockRequest(
+      new Request(`${site}/api/internal/creem/apply-price`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          pricing_model: "credits",
+          price_cents: 250,
+          currency: "EUR",
+          units_included: 100,
+          rationale: "Calibrated by a swarm run.",
+          updated_by: "calibre",
+          dynamic: true,
+        }),
+      }),
+      env,
+    );
+    expect(calibrated.status).toBe(200);
+    const dynamicHtml = await (await handleMockRequest(new Request(`${site}/pricing`), env)).text();
+    expect(dynamicHtml).toContain("Dynamic price");
+    expect(dynamicHtml).toContain('class="dyn-value num">€0.025<');
+    expect(await (await handleMockRequest(new Request(`${site}/admin`), env)).text()).toContain(
+      "The live price is dynamic",
+    );
+  });
+
+  it("rejects a pack that would cost less than 1.00", async () => {
+    const env = makeEnv();
+    const form = new FormData();
+    form.set("price_per_image", "0.002");
+    form.set("units_included", "10");
+    form.set("pricing_model", "credits");
+    const res = await handleMockRequest(new Request(`${site}/admin`, { method: "POST", body: form }), env);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toContain("/admin?error=");
+  });
 });

@@ -8,11 +8,13 @@ import {
   Experiment,
   formatUnits,
   Id,
+  PricingModel,
   type Variant,
 } from "@arctic/contracts";
 import { CreemClient, parseCreemWebhookEvent, verifyCreemWebhookSignature } from "./creem.ts";
 import { MockRepository, randomHex, type SessionRow } from "./db.ts";
 import { generateImageAsset } from "./generator.ts";
+import { renderAdminPage } from "./pages.ts";
 import { storefrontFor } from "./storefront.ts";
 import { buildGeneratedExperiment } from "./variants.ts";
 
@@ -260,6 +262,103 @@ export async function handleMockRequest(
   const repo = new MockRepository(env.DB);
   const creem = new CreemClient(env.CREEM_API_URL, env.CREEM_API_KEY, creemFetchImpl);
 
+  /** Makes a price the site's live price, on Creem and in D1. Used by Calibre and by /admin. */
+  const applyActivePrice = async (req: ApplyPriceRequest): Promise<ApplyPriceResponse> => {
+    const previous = await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null);
+    const billingPeriod = req.pricing_model === "subscription" ? (req.billing_period ?? "month") : null;
+    const unit = formatAppliedUnit(req.pricing_model, req.units_included, billingPeriod, req.unit);
+    const label = formatAppliedLabel({
+      pricing_model: req.pricing_model,
+      price_cents: req.price_cents,
+      currency: req.currency,
+      units_included: req.units_included,
+      unit,
+      billing_period: billingPeriod,
+      explicitLabel: req.label,
+    });
+
+    const activeExpId = "exp_liveactive";
+    const shortModel =
+      req.pricing_model === "one_time"
+        ? "once"
+        : req.pricing_model === "subscription"
+          ? "sub"
+          : req.pricing_model === "credits"
+            ? "cred"
+            : "use";
+    const newVariantId = `var_${shortModel}${req.price_cents}${randomHex(3)}`;
+
+    let candidateVariant: Variant = {
+      id: newVariantId,
+      experiment_id: activeExpId,
+      label,
+      pricing_model: req.pricing_model,
+      price_cents: req.price_cents,
+      currency: req.currency,
+      unit,
+      units_included: req.units_included,
+      billing_period: billingPeriod,
+      creem_product_id: null,
+    };
+
+    let creemAction: CreemSyncAction = "offline_fallback";
+    let creemProduct: CreemProductSummary | null = null;
+
+    if (creem.isConfigured) {
+      const synced = await creem.syncActiveProductForVariant({
+        brandName,
+        variant: candidateVariant,
+        existingProductId: previous?.variant.creem_product_id ?? null,
+        strategy: req.creem_strategy,
+      });
+      creemAction = synced.action;
+      creemProduct = synced.product;
+      candidateVariant = { ...candidateVariant, creem_product_id: synced.product.id };
+    }
+
+    const now = new Date().toISOString();
+    await repo.upsertExperiment({
+      id: activeExpId,
+      name: `${brandName} Active Live Pricing`,
+      status: "running",
+      created_at: now,
+      seed: Math.floor(Date.now() % 100000),
+      assignment: "active_live",
+      variants: [candidateVariant],
+      parent_experiment_id: req.experiment_id ?? previous?.experimentId ?? null,
+      notes: req.rationale.slice(0, 400),
+    });
+
+    const historyRecord = await repo.applyActivePricing({
+      previousVariant: previous?.variant ?? null,
+      newVariant: candidateVariant,
+      creemAction,
+      updatedBy: req.updated_by,
+      rationale: req.rationale,
+      appliedAt: now,
+      dynamic: req.dynamic,
+    });
+
+    const responsePayload = ApplyPriceResponse.parse({
+      ok: true,
+      history_id: historyRecord.id,
+      previous_variant: previous?.variant ?? null,
+      active_variant: candidateVariant,
+      creem_mode: "test",
+      creem_action: creemAction,
+      creem_product: creemProduct,
+      site_url: baseUrl,
+      updated_at: now,
+    });
+    return responsePayload;
+  };
+
+  /** True when the variant on screen is the live price and Calibre set it from a swarm run. */
+  const isDynamicPrice = async (variant: Variant): Promise<boolean> => {
+    const active = await repo.getActivePricing();
+    return active?.dynamic === 1 && active.variant_id === variant.id;
+  };
+
   try {
     // --- Health check (contract required by docs/deploy.md) ---
     if (method === "GET" && pathname === "/api/health") {
@@ -291,13 +390,64 @@ export async function handleMockRequest(
       });
     }
 
+    // --- /admin: set the price per image by hand (open on purpose; it simulates the owner pricing the site) ---
+    if (method === "GET" && pathname === "/admin") {
+      const current = await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null);
+      const active = await repo.getActivePricing();
+      return htmlResponse(
+        renderAdminPage({
+          brandName,
+          variant: current?.variant ?? null,
+          dynamic: Boolean(current && active?.dynamic === 1 && active.variant_id === current.variant.id),
+          updatedBy: active?.updated_by ?? null,
+          saved: url.searchParams.get("saved") === "1",
+          error: url.searchParams.get("error"),
+        }),
+      );
+    }
+
+    if (method === "POST" && pathname === "/admin") {
+      const form = await request.formData();
+      const model = String(form.get("pricing_model") ?? "credits");
+      const perImage = Number(String(form.get("price_per_image") ?? "").replace(",", "."));
+      const units = Math.round(Number(form.get("units_included") ?? 0));
+      const pricingModel = PricingModel.safeParse(model);
+      if (!pricingModel.success || !(perImage > 0) || !(units > 0) || units > 100_000) {
+        return Response.redirect(
+          `${baseUrl}/admin?error=${encodeURIComponent("Enter a price above 0 and a pack size.")}`,
+          303,
+        );
+      }
+      const priceCents = Math.round(perImage * units * 100);
+      if (priceCents < 100) {
+        return Response.redirect(
+          `${baseUrl}/admin?error=${encodeURIComponent("The pack must cost at least 1.00 (price per image × images).")}`,
+          303,
+        );
+      }
+      await applyActivePrice(
+        ApplyPriceRequest.parse({
+          pricing_model: pricingModel.data,
+          price_cents: priceCents,
+          currency: ACTIVE_PRODUCT.product.currency,
+          units_included: units,
+          rationale: "Set by hand on /admin.",
+          updated_by: "admin",
+          dynamic: false,
+        }),
+      );
+      return Response.redirect(`${baseUrl}/admin?saved=1`, 303);
+    }
+
     // --- Public buyer-facing pages (plain HTML, single variant, zero hints) ---
     if (method === "GET" && pathname === "/") {
       const ctx = await resolveSessionAndVariant(request, repo, env);
       if (!ctx) {
         return textResponse("Service is initializing.", 503);
       }
-      return htmlResponse(storefront.home(brandName, baseUrl, ctx.variant));
+      return htmlResponse(
+        storefront.home(brandName, baseUrl, ctx.variant, await isDynamicPrice(ctx.variant)),
+      );
     }
 
     if (method === "GET" && pathname === "/pricing") {
@@ -305,7 +455,7 @@ export async function handleMockRequest(
       if (!ctx) {
         return textResponse("Pricing is temporarily unavailable.", 503);
       }
-      return htmlResponse(storefront.pricing(brandName, ctx.variant));
+      return htmlResponse(storefront.pricing(brandName, ctx.variant, await isDynamicPrice(ctx.variant)));
     }
 
     if (method === "GET" && pathname === "/docs") {
@@ -786,93 +936,7 @@ export async function handleMockRequest(
           );
         }
 
-        const req = parsedReq.data;
-        const previous = await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null);
-        const billingPeriod = req.pricing_model === "subscription" ? (req.billing_period ?? "month") : null;
-        const unit = formatAppliedUnit(req.pricing_model, req.units_included, billingPeriod, req.unit);
-        const label = formatAppliedLabel({
-          pricing_model: req.pricing_model,
-          price_cents: req.price_cents,
-          currency: req.currency,
-          units_included: req.units_included,
-          unit,
-          billing_period: billingPeriod,
-          explicitLabel: req.label,
-        });
-
-        const activeExpId = "exp_liveactive";
-        const shortModel =
-          req.pricing_model === "one_time"
-            ? "once"
-            : req.pricing_model === "subscription"
-              ? "sub"
-              : req.pricing_model === "credits"
-                ? "cred"
-                : "use";
-        const newVariantId = `var_${shortModel}${req.price_cents}${randomHex(3)}`;
-
-        let candidateVariant: Variant = {
-          id: newVariantId,
-          experiment_id: activeExpId,
-          label,
-          pricing_model: req.pricing_model,
-          price_cents: req.price_cents,
-          currency: req.currency,
-          unit,
-          units_included: req.units_included,
-          billing_period: billingPeriod,
-          creem_product_id: null,
-        };
-
-        let creemAction: CreemSyncAction = "offline_fallback";
-        let creemProduct: CreemProductSummary | null = null;
-
-        if (creem.isConfigured) {
-          const synced = await creem.syncActiveProductForVariant({
-            brandName,
-            variant: candidateVariant,
-            existingProductId: previous?.variant.creem_product_id ?? null,
-            strategy: req.creem_strategy,
-          });
-          creemAction = synced.action;
-          creemProduct = synced.product;
-          candidateVariant = { ...candidateVariant, creem_product_id: synced.product.id };
-        }
-
-        const now = new Date().toISOString();
-        await repo.upsertExperiment({
-          id: activeExpId,
-          name: `${brandName} Active Live Pricing`,
-          status: "running",
-          created_at: now,
-          seed: Math.floor(Date.now() % 100000),
-          assignment: "active_live",
-          variants: [candidateVariant],
-          parent_experiment_id: req.experiment_id ?? previous?.experimentId ?? null,
-          notes: req.rationale.slice(0, 400),
-        });
-
-        const historyRecord = await repo.applyActivePricing({
-          previousVariant: previous?.variant ?? null,
-          newVariant: candidateVariant,
-          creemAction,
-          updatedBy: req.updated_by,
-          rationale: req.rationale,
-          appliedAt: now,
-        });
-
-        const responsePayload = ApplyPriceResponse.parse({
-          ok: true,
-          history_id: historyRecord.id,
-          previous_variant: previous?.variant ?? null,
-          active_variant: candidateVariant,
-          creem_mode: "test",
-          creem_action: creemAction,
-          creem_product: creemProduct,
-          site_url: baseUrl,
-          updated_at: now,
-        });
-
+        const responsePayload = await applyActivePrice(parsedReq.data);
         return Response.json(responsePayload, { headers: { "Cache-Control": "no-store" } });
       }
 

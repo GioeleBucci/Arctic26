@@ -8,6 +8,8 @@ export interface ActivePricingRow {
   updated_by: string;
   decision_rationale: string;
   updated_at: string;
+  /** 1 when Calibre set this price from a swarm run; 0 when it was set by hand on /admin. */
+  dynamic?: number | null;
 }
 
 interface PricingHistoryDbRow {
@@ -328,6 +330,7 @@ export class MockRepository {
     updatedBy: string;
     rationale: string;
     appliedAt?: string;
+    dynamic?: boolean;
   }): Promise<PricingChangeRecord> {
     const now = input.appliedAt ?? new Date().toISOString();
     const historyRecord = PricingChangeRecord.parse({
@@ -349,15 +352,16 @@ export class MockRepository {
     await this.db
       .prepare(
         `INSERT INTO mock_active_pricing (
-          id, experiment_id, variant_id, creem_product_id, updated_by, decision_rationale, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          id, experiment_id, variant_id, creem_product_id, updated_by, decision_rationale, updated_at, dynamic
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           experiment_id = excluded.experiment_id,
           variant_id = excluded.variant_id,
           creem_product_id = excluded.creem_product_id,
           updated_by = excluded.updated_by,
           decision_rationale = excluded.decision_rationale,
-          updated_at = excluded.updated_at`,
+          updated_at = excluded.updated_at,
+          dynamic = excluded.dynamic`,
       )
       .bind(
         "live",
@@ -367,6 +371,7 @@ export class MockRepository {
         input.updatedBy,
         input.rationale,
         now,
+        input.dynamic ? 1 : 0,
       )
       .run();
 

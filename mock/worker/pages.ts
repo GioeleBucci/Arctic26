@@ -209,11 +209,21 @@ function renderArtCarousel(): string {
   `;
 }
 
-/** The per-image price, highlighted: it is the figure that moves when the price is recalibrated. */
-function renderDynamicPrice(variant: Variant): string {
+/**
+ * The per-image price. A dynamic price (set from a Calibre swarm run) gets the highlighted block;
+ * a price set by hand on /admin is shown plainly.
+ */
+function renderPerImagePrice(variant: Variant, dynamic: boolean): string {
   const units = variant.units_included ?? 0;
   if (units <= 0) return "";
   const perImage = variant.price_cents / 100 / units;
+  if (!dynamic) {
+    return `
+    <div class="plain-rate">
+      <span class="plain-rate-value num">${escapeHtml(currencySymbol(variant.currency))}${perImage.toFixed(3)}</span>
+      <span class="dyn-unit">per image</span>
+    </div>`;
+  }
   return `
     <div class="dyn-price">
       <span class="dyn-tag"><span class="dyn-dot" aria-hidden="true"></span>Dynamic price</span>
@@ -224,7 +234,7 @@ function renderDynamicPrice(variant: Variant): string {
     </div>`;
 }
 
-function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
+function renderPricingCardsGrid(variant: Variant, compact: boolean, dynamic: boolean): string {
   const activeSlot = getActiveTierSlot(variant.pricing_model);
   const priceText = formatMoney(variant.price_cents, variant.currency);
   const sym = currencySymbol(variant.currency);
@@ -295,7 +305,7 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
 
       const priceHtml = isActive
         ? `
-          ${renderDynamicPrice(variant)}
+          ${renderPerImagePrice(variant, dynamic)}
           <div class="tier-price-row">
             <span class="tier-price tier-price-pack num">${escapeHtml(priceText)}</span>
             <span class="tier-cadence">${escapeHtml(plan.cadence)}</span>
@@ -758,6 +768,21 @@ export function layout(
       letter-spacing: -0.03em;
     }
 
+    .plain-rate {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .plain-rate-value {
+      font-size: 2.1rem;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+    }
+
     .tier-price-pack {
       font-size: 1.3rem;
       color: var(--ink-secondary);
@@ -1128,7 +1153,12 @@ export function layout(
 </html>`;
 }
 
-export function renderHomePage(brandName: string, publicUrl: string, variant: Variant): string {
+export function renderHomePage(
+  brandName: string,
+  publicUrl: string,
+  variant: Variant,
+  dynamic = false,
+): string {
   const priceText = formatMoney(variant.price_cents, variant.currency);
   const unitRate = formatUnitRate(variant);
   const plan = describePlan(variant);
@@ -1165,7 +1195,7 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
           </div>
           <a href="/pricing" class="text-link">Full plan details →</a>
         </div>
-        ${renderPricingCardsGrid(variant, true)}
+        ${renderPricingCardsGrid(variant, true, dynamic)}
       </div>
     </section>
 
@@ -1306,7 +1336,7 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
   return layout(brandName, "AI Image Generation, Built for Agents", "home", "#pricing-models", body);
 }
 
-export function renderPricingPage(brandName: string, variant: Variant): string {
+export function renderPricingPage(brandName: string, variant: Variant, dynamic = false): string {
   const priceText = formatMoney(variant.price_cents, variant.currency);
   const plan = describePlan(variant);
   const items = plan.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("");
@@ -1328,7 +1358,7 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
 
     <section class="pricing-band" id="pricing-models" aria-label="Pricing models">
       <div class="container">
-        ${renderPricingCardsGrid(variant, false)}
+        ${renderPricingCardsGrid(variant, false, dynamic)}
       </div>
     </section>
 
@@ -1342,7 +1372,7 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
               <p class="muted" style="margin:0 0 18px;">${escapeHtml(plan.tagline)}</p>
 
               <div class="tier-pricing">
-                ${renderDynamicPrice(variant)}
+                ${renderPerImagePrice(variant, dynamic)}
                 <div class="tier-price-row">
                   <span class="tier-price tier-price-pack num">${escapeHtml(priceText)}</span>
                   <span class="tier-cadence">${escapeHtml(plan.cadence)}</span>
@@ -1602,4 +1632,97 @@ export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Var
     `- GET ${publicUrl}/docs : Complete REST API reference`,
     "",
   ].join("\n");
+}
+
+/**
+ * /admin: the owner sets the price per image by hand. Open on purpose (it simulates the owner deciding
+ * the price) and kept out of search results. A price set here is never shown as a dynamic price.
+ */
+export function renderAdminPage(params: {
+  brandName: string;
+  variant: Variant | null;
+  dynamic: boolean;
+  updatedBy: string | null;
+  saved: boolean;
+  error: string | null;
+}): string {
+  const v = params.variant;
+  const units = v?.units_included ?? 100;
+  const perImage = v && units > 0 ? (v.price_cents / 100 / units).toFixed(3) : "0.030";
+  const sym = currencySymbol(v?.currency ?? "EUR");
+  const models: Array<[Variant["pricing_model"], string]> = [
+    ["credits", "Credit pack"],
+    ["one_time", "One-time pack"],
+    ["usage", "Pay as you go"],
+    ["subscription", "Monthly plan"],
+  ];
+  const brand = escapeHtml(params.brandName);
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${brand} · Pricing admin</title>
+  <style>
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #f7f7f8; color: #0f1115; }
+    main { max-width: 460px; margin: 56px auto; padding: 0 20px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p { color: #5b6170; font-size: 14px; line-height: 1.5; margin: 0 0 22px; }
+    .card { background: #fff; border: 1px solid #e3e5ea; border-radius: 12px; padding: 20px; }
+    .now { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid #eceef2; font-size: 13px; color: #5b6170; }
+    .now strong { font-size: 22px; color: #0f1115; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #3b404c; margin: 0 0 6px; }
+    input, select { width: 100%; box-sizing: border-box; padding: 10px 12px; margin-bottom: 14px; border: 1px solid #d6d9e0; border-radius: 8px; font: inherit; font-size: 15px; background: #fff; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    button { width: 100%; padding: 11px; border: 0; border-radius: 8px; background: #0f1115; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    .note { margin-top: 14px; font-size: 13px; padding: 10px 12px; border-radius: 8px; }
+    .ok { background: #eaf7ef; color: #1d6b3d; }
+    .err { background: #fdecea; color: #a12a1e; }
+    .src { font-size: 12px; color: #8a8f9c; margin-top: 12px; }
+    a { color: #0f1115; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>${brand} pricing</h1>
+    <p>Set the price per image for the live plan. It shows on the <a href="/pricing">pricing page</a> right away.</p>
+    <div class="card">
+      <div class="now">
+        <span>Live now${v ? ` · ${escapeHtml(v.label)}` : ""}</span>
+        <strong>${v ? `${sym}${perImage}` : "—"}<span style="font-size:13px;font-weight:500;color:#5b6170"> / image</span></strong>
+      </div>
+      <form method="POST" action="/admin">
+        <label for="price_per_image">Price per image (${sym})</label>
+        <input id="price_per_image" name="price_per_image" type="number" step="0.001" min="0.001" value="${perImage}" required />
+        <div class="row">
+          <div>
+            <label for="units_included">Images per pack</label>
+            <input id="units_included" name="units_included" type="number" step="1" min="1" value="${units}" required />
+          </div>
+          <div>
+            <label for="pricing_model">Plan type</label>
+            <select id="pricing_model" name="pricing_model">
+              ${models
+                .map(
+                  ([id, label]) =>
+                    `<option value="${id}"${v?.pricing_model === id ? " selected" : ""}>${escapeHtml(label)}</option>`,
+                )
+                .join("")}
+            </select>
+          </div>
+        </div>
+        <button type="submit">Set price</button>
+      </form>
+      ${params.saved ? '<div class="note ok">Price saved. The pricing page now shows it.</div>' : ""}
+      ${params.error ? `<div class="note err">${escapeHtml(params.error)}</div>` : ""}
+      <div class="src">${
+        params.dynamic
+          ? "The live price is dynamic: it was set automatically from the latest pricing run."
+          : `The live price was set by hand${params.updatedBy ? ` (${escapeHtml(params.updatedBy)})` : ""}.`
+      }</div>
+    </div>
+  </main>
+</body>
+</html>`;
 }

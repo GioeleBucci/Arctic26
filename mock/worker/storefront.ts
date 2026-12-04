@@ -21,8 +21,9 @@ export interface SuccessPageParams {
 
 /** The buyer-facing pages. LumenFrame has hand-built pages; any other profile gets the generic set. */
 export interface Storefront {
-  home(brandName: string, publicUrl: string, variant: Variant): string;
-  pricing(brandName: string, variant: Variant): string;
+  /** `dynamic` is true when the price on screen was set from a Calibre run. */
+  home(brandName: string, publicUrl: string, variant: Variant, dynamic?: boolean): string;
+  pricing(brandName: string, variant: Variant, dynamic?: boolean): string;
   docs(brandName: string, publicUrl: string): string;
   llms(brandName: string, publicUrl: string, variant: Variant): string;
   success(params: SuccessPageParams): string;

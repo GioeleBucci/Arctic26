@@ -25,6 +25,10 @@ find, buy through Creem test mode, and use.
   (`POST /api/internal/creem/sync`), and live active-price hooks
   (`GET /api/internal/creem/active-price`, `POST /api/internal/creem/apply-price`,
   `GET /api/internal/creem/history`) backed by `mock_active_pricing` and `mock_pricing_history`.
+- `/admin` (LumenFrame only, open on purpose, `noindex`): the owner sets the live price per image by
+  hand. A hand-set price shows plainly. A price Calibre sets after a swarm run arrives with
+  `dynamic: true` on `ApplyPriceRequest` (stored in `mock_active_pricing.dynamic`) and shows as the
+  highlighted "Dynamic price" on `/` and `/pricing`.
 - Hosting on Cloudflare Workers (`generative`, <https://generative.derewah.workers.dev>).
 
 ## Product profile
