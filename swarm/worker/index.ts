@@ -40,6 +40,11 @@ export interface SwarmWorkerEnv {
   REALTIME_URL?: string;
   /** Signs per-run live tokens. Same secret as on arctic26-realtime. */
   REALTIME_INGEST_KEY?: string;
+  /**
+   * This Worker's public origin, for Boat callbacks when the dashboard that proxies to it runs on
+   * localhost (a fork's setup). Unset, callbacks go back through the calling dashboard.
+   */
+  SWARM_PUBLIC_URL?: string;
 }
 
 /** Most runs one Boat VM works through before it is deleted. */
@@ -1087,7 +1092,8 @@ export async function handleSwarmWorkerRequest(
 
       const origin = url.origin;
       const publicPrefix = sanitizeForwardedPrefix(request.headers.get("x-forwarded-prefix"));
-      const callbackUrl = mode === "boat" ? `${origin}${publicPrefix}/api/boat-callback` : undefined;
+      const callbackBase = env.SWARM_PUBLIC_URL?.trim().replace(/\/+$/, "") || `${origin}${publicPrefix}`;
+      const callbackUrl = mode === "boat" ? `${callbackBase}/api/boat-callback` : undefined;
       const internalToken = await computeInternalToken(verdaApiKey);
       const maxConcurrency =
         typeof body.max_concurrency === "number" &&

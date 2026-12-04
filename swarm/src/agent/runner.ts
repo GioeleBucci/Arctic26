@@ -251,7 +251,7 @@ export async function runBuyerAgent(
       })
       .join("\n");
     const judgeClient = judge;
-    judgeInflight = judgeLeaning(judgeClient, notes, config.seed + 1000 + turn)
+    judgeInflight = judgeLeaning(judgeClient, notes, config.seed + 1000 + turn, config.live?.unit)
       .then((verdict) => {
         if (!verdict || finished) return;
         latestVerdict = verdict;

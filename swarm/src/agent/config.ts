@@ -92,6 +92,8 @@ export interface AgentLiveConfig {
   token: string;
   /** Cheap model that rates the agent's leaning and conviction from its trace. Null turns the judge off. */
   judge?: AgentLlmConfig | null;
+  /** Singular unit the product sells, for the judge's example reasons ("lowest price per image"). */
+  unit?: string;
 }
 
 export interface AgentRunConfig {
@@ -460,7 +462,8 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
         ),
       };
     }
-    live = { url: liveUrl, token: assertNonEmptyString(raw.live.token, "live.token"), judge };
+    const unit = typeof raw.live.unit === "string" && raw.live.unit.trim() ? raw.live.unit.trim() : undefined;
+    live = { url: liveUrl, token: assertNonEmptyString(raw.live.token, "live.token"), judge, unit };
   }
 
   const startDelayMs = raw.start_delay_ms;

@@ -1,8 +1,21 @@
+import { ACTIVE_PRODUCT } from "@arctic/contracts";
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 /**
  * Minimal local browser test workbench served at GET / by swarm/src/server/server.ts.
  * Strictly for testing Boat VMs, Verda models, agent parameters, and inspecting live outputs/traces.
  */
 export function renderWorkbenchHtml(): string {
+  const targetUrl = escapeHtml(new URL(ACTIVE_PRODUCT.product.url).origin);
+  const defaultMission = escapeHtml(ACTIVE_PRODUCT.buyers.missions[0] ?? "");
+  const promptCount = ACTIVE_PRODUCT.buyers.master_prompts.length;
+  const promptOptions = Array.from(
+    { length: promptCount },
+    (_, i) => `              <option value="${i}">${i}</option>`,
+  ).join("\n");
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -256,7 +269,7 @@ export function renderWorkbenchHtml(): string {
         <div class="grid-2" style="margin-top: 12px">
           <label>
             Target Product URL (neutrally spliced into web_search + Creem A/B checkout)
-            <input id="targetOriginInput" value="https://generative.derewah.workers.dev" placeholder="Leave blank for open web only" />
+            <input id="targetOriginInput" value="${targetUrl}" placeholder="Leave blank for open web only" />
           </label>
         </div>
 
@@ -274,12 +287,8 @@ export function renderWorkbenchHtml(): string {
           <label>
             Prompt Paraphrase
             <select id="promptVariantInput">
-              <option value="">Random (0-4)</option>
-              <option value="0">0</option>
-              <option value="1">1</option>
-              <option value="2">2</option>
-              <option value="3">3</option>
-              <option value="4">4</option>
+              <option value="">Random (0-${promptCount - 1})</option>
+${promptOptions}
             </select>
           </label>
         </div>
@@ -297,7 +306,7 @@ export function renderWorkbenchHtml(): string {
         <div style="margin-top: 12px">
           <label>
             Mission
-            <textarea id="missionInput">Generate six custom hero images for a landing page about a hiking app.</textarea>
+            <textarea id="missionInput">${defaultMission}</textarea>
           </label>
         </div>
 

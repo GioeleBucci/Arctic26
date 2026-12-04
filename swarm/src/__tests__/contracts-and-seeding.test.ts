@@ -1,11 +1,14 @@
-import { AgentRun, Experiment, Variant } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, AgentRun, Experiment, Variant } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import { computeCostCents, parseAgentRunConfig } from "../agent/config.ts";
 import { createPrng, makeContractId } from "../orchestrator/prng.ts";
 import { createExperiment, planAgentAssignments } from "../orchestrator/scheduler.ts";
 
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
+
 describe("contracts, IDs, and deterministic seeding", () => {
-  it("creates contract-valid experiments and variants with strict alphanumeric IDs", () => {
+  it.runIf(LUMENFRAME)("creates contract-valid experiments and variants with strict alphanumeric IDs", () => {
     const exp = createExperiment({
       name: "Image gen price grid v1",
       seed: 1337,
@@ -78,7 +81,7 @@ describe("contracts, IDs, and deterministic seeding", () => {
     }
   });
 
-  it("distributes agents uniformly across fixed-price variants", () => {
+  it.runIf(LUMENFRAME)("distributes agents uniformly across fixed-price variants", () => {
     const exp = createExperiment({ name: "Uniform spread", seed: 77 });
     const plans = planAgentAssignments(exp, { agentCount: 400 });
     const counts = new Map<string, number>();

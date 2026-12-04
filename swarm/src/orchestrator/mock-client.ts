@@ -1,25 +1,12 @@
-import type { Experiment } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, type Experiment } from "@arctic/contracts";
 import type { SearchSpliceConfig } from "../agent/config.ts";
 import type { FetchLike } from "../agent/llm.ts";
 
-export const DEFAULT_TARGET_ORIGIN = "https://generative.derewah.workers.dev";
-export const DEFAULT_TARGET_VENDOR_NAME = "LumenFrame";
+export const DEFAULT_TARGET_ORIGIN = new URL(ACTIVE_PRODUCT.product.url).origin;
+export const DEFAULT_TARGET_VENDOR_NAME = ACTIVE_PRODUCT.product.name;
 
-export const DEFAULT_LUMENFRAME_INTENT_KEYWORDS: readonly string[] = [
-  "image",
-  "flux",
-  "hero",
-  "illustration",
-  "banner",
-  "visual",
-  "photo",
-  "picture",
-  "brand asset",
-  "graphic",
-  "render",
-  "art",
-  "design",
-];
+export const DEFAULT_TARGET_INTENT_KEYWORDS: readonly string[] =
+  ACTIVE_PRODUCT.search_listing.intent_keywords;
 
 export interface MockSessionResponse {
   session_token: string;
@@ -47,17 +34,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Builds the neutral organic search splice entry for LumenFrame (per swarm/MOCK_INTEGRATION.md).
- * Never injected into prompts; used only inside web_search when query matches category intent.
+ * Builds the neutral organic search result for the target, from the active profile's `search_listing`
+ * (per swarm/MOCK_INTEGRATION.md). Never injected into prompts; used only inside web_search when the
+ * agent's own query matches category intent.
  */
-export function buildLumenFrameSearchSplice(targetOrigin: string, rankIndex: number): SearchSpliceConfig {
+export function buildTargetSearchSplice(targetOrigin: string, rankIndex: number): SearchSpliceConfig {
   const cleanOrigin = new URL(targetOrigin).origin;
   return {
-    title: "LumenFrame — Fast Image Generation API for Developers",
+    title: ACTIVE_PRODUCT.search_listing.title,
     url: cleanOrigin,
-    snippet:
-      "Generate production hero images and brand assets via REST API. FLUX-class quality, 1.4s median latency, instant Bearer API key after checkout.",
-    intent_keywords: [...DEFAULT_LUMENFRAME_INTENT_KEYWORDS],
+    snippet: ACTIVE_PRODUCT.search_listing.snippet,
+    intent_keywords: [...DEFAULT_TARGET_INTENT_KEYWORDS],
     rank_index: Math.max(1, Math.min(4, Math.floor(rankIndex))),
   };
 }

@@ -288,44 +288,45 @@ export interface JudgeVerdict {
   reasons: string[];
 }
 
-const JUDGE_TOOL: ChatToolDefinition = {
-  type: "function",
-  function: {
-    name: "record_assessment",
-    description: "Record which vendor the buyer leans toward and how convinced the buyer is.",
-    parameters: {
-      type: "object",
-      properties: {
-        leaning_vendor: {
-          type: "string",
-          description:
-            "Vendor name the buyer currently prefers, exactly as the buyer names it. Empty if none yet. Never a payment processor.",
+function judgeTool(unit: string): ChatToolDefinition {
+  return {
+    type: "function",
+    function: {
+      name: "record_assessment",
+      description: "Record which vendor the buyer leans toward and how convinced the buyer is.",
+      parameters: {
+        type: "object",
+        properties: {
+          leaning_vendor: {
+            type: "string",
+            description:
+              "Vendor name the buyer currently prefers, exactly as the buyer names it. Empty if none yet. Never a payment processor.",
+          },
+          conviction: {
+            type: "number",
+            description: "0 = no preference yet, 0.5 = leaning, 0.8 = nearly decided, 1 = decided.",
+          },
+          considering: {
+            type: "array",
+            items: { type: "string" },
+            description: "Vendors the buyer is still weighing (at most 6).",
+          },
+          cites_agent_ready: {
+            type: "boolean",
+            description:
+              "True if the buyer values buying through an API call, an llms.txt file, or a checkout that needs no account.",
+          },
+          reasons: {
+            type: "array",
+            items: { type: "string" },
+            description: `Up to 4 short reasons (2 to 5 words each) behind the leaning, in the buyer's terms, for example 'lowest price per ${unit}', 'pack fits the job', 'subscription lock-in', 'needs signup'.`,
+          },
         },
-        conviction: {
-          type: "number",
-          description: "0 = no preference yet, 0.5 = leaning, 0.8 = nearly decided, 1 = decided.",
-        },
-        considering: {
-          type: "array",
-          items: { type: "string" },
-          description: "Vendors the buyer is still weighing (at most 6).",
-        },
-        cites_agent_ready: {
-          type: "boolean",
-          description:
-            "True if the buyer values buying through an API call, an llms.txt file, or a checkout that needs no account.",
-        },
-        reasons: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Up to 4 short reasons (2 to 5 words each) behind the leaning, in the buyer's terms, for example 'lowest price per image', 'pack fits the job', 'subscription lock-in', 'needs signup'.",
-        },
+        required: ["leaning_vendor", "conviction", "considering", "cites_agent_ready", "reasons"],
       },
-      required: ["leaning_vendor", "conviction", "considering", "cites_agent_ready", "reasons"],
     },
-  },
-};
+  };
+}
 
 const JUDGE_SYSTEM = [
   "You read the working notes of a software buyer who is choosing an online service.",
@@ -340,6 +341,7 @@ export async function judgeLeaning(
   llm: LlmClient,
   notes: string,
   seed: number,
+  unit = "image",
 ): Promise<JudgeVerdict | null> {
   try {
     const res = await llm.complete({
@@ -347,7 +349,7 @@ export async function judgeLeaning(
         { role: "system", content: JUDGE_SYSTEM },
         { role: "user", content: `Buyer notes (most recent last):\n${notes.slice(-3500)}` },
       ],
-      tools: [JUDGE_TOOL],
+      tools: [judgeTool(unit)],
       toolChoice: { type: "function", function: { name: "record_assessment" } },
       seed,
       timeoutMs: 20_000,

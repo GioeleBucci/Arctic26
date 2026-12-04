@@ -1,4 +1,5 @@
 import {
+  ACTIVE_PRODUCT,
   type AgentLiveState,
   type AgentRun,
   type Experiment,
@@ -60,6 +61,7 @@ export async function attachLiveReporting(
         url: roomUrl,
         token: await signLiveToken(options.ingestKey, experiment.id, plan.runId),
         judge,
+        unit: ACTIVE_PRODUCT.product.unit.singular,
       };
     }),
   );

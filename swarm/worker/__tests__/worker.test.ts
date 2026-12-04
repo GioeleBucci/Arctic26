@@ -667,4 +667,44 @@ describe("arctic26-swarm Cloudflare Worker", () => {
     expect(pf.mock.ok).toBe(true);
     expect(pf.mock.health?.brand).toBe("LumenFrame");
   });
+
+  it("sends Boat callbacks to SWARM_PUBLIC_URL when set, else back through the calling dashboard", async () => {
+    const launchCallbackUrl = async (publicUrl?: string): Promise<string | undefined> => {
+      const callbacks: Array<string | undefined> = [];
+      const env: SwarmWorkerEnv = {
+        DB: createFakeD1(),
+        VERDA_API_KEY: "verda_secret_callback_test",
+        BOAT_API_KEY: "boat_secret_callback_test",
+        SWARM_PUBLIC_URL: publicUrl,
+        SELF_SERVICE: {
+          async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+            const req = input instanceof Request && !init ? input : new Request(input as RequestInfo, init);
+            callbacks.push(((await req.json()) as { callback_url?: string }).callback_url);
+            return Response.json({ ok: true, launched: true }, { status: 202 });
+          },
+        } as unknown as Fetcher,
+      };
+      const res = await handleSwarmWorkerRequest(
+        new Request("http://localhost:5173/experiments/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-prefix": "/api/simulation" },
+          body: JSON.stringify({
+            mode: "boat",
+            agent_count: 1,
+            seed: 9,
+            boat_snapshot: "buyer-snapshot",
+            target_origin: "",
+          }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(202);
+      return callbacks[0];
+    };
+
+    expect(await launchCallbackUrl("https://swarm.example.workers.dev/")).toBe(
+      "https://swarm.example.workers.dev/api/boat-callback",
+    );
+    expect(await launchCallbackUrl()).toBe("http://localhost:5173/api/simulation/api/boat-callback");
+  });
 });

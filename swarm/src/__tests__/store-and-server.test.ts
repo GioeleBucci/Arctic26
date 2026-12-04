@@ -2,11 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentRun, Experiment } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, AgentRun, Experiment } from "@arctic/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createExperiment } from "../orchestrator/scheduler.ts";
 import { createSwarmServer } from "../server/server.ts";
 import { SwarmStore } from "../server/store.ts";
+
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
 
 describe("SwarmStore and HTTP server", () => {
   const tempDirs: string[] = [];
@@ -229,135 +232,138 @@ describe("SwarmStore and HTTP server", () => {
     }
   });
 
-  it("serves the minimal workbench HTML, preflight check without leaking secrets, and parameter overrides", async () => {
-    const dir = makeTempDir();
-    const store = new SwarmStore({ dataDir: dir });
-    let capturedMaxSteps: number | undefined;
-    let capturedBudget: number | undefined;
-    let capturedPromptVariant: number | undefined;
-    let capturedPersonaId: string | undefined;
+  it.runIf(LUMENFRAME)(
+    "serves the minimal workbench HTML, preflight check without leaking secrets, and parameter overrides",
+    async () => {
+      const dir = makeTempDir();
+      const store = new SwarmStore({ dataDir: dir });
+      let capturedMaxSteps: number | undefined;
+      let capturedBudget: number | undefined;
+      let capturedPromptVariant: number | undefined;
+      let capturedPersonaId: string | undefined;
 
-    const { server } = createSwarmServer({
-      store,
-      envOverrides: {
-        BOAT_API_KEY: "boat_super_secret_123",
-        VERDA_API_KEY: "verda_super_secret_456",
-        VERDA_BASE_URL: "https://inference.verda.com/v1",
-        BOAT_SNAPSHOT: "shadow-market-buyer-v1",
-      },
-      fetchImpl: async (input) => {
-        const url = String(input);
-        if (url.endsWith("/limits")) {
-          return new Response(
-            JSON.stringify({
-              canStart: true,
-              concurrency: { maxSandboxes: 300, currentSandboxes: 0 },
-              starts: { minute: { perMinute: 30, remaining: 30 } },
-              wallet: { balanceDollars: 100 },
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (url.endsWith("/models")) {
-          return new Response(
-            JSON.stringify({
-              data: [{ id: "kimi-k3-1-pro" }, { id: "deepseek-4-1-flash-1017" }],
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (url.endsWith("/api/health")) {
-          return new Response(
-            JSON.stringify({
-              ok: true,
-              db: true,
-              brand: "LumenFrame",
-              creem_mode: "test",
-              creem_configured: true,
-              creem_webhook_configured: true,
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        return new Response("not found", { status: 404 });
-      },
-      executeExperiment: async (opts) => {
-        capturedMaxSteps = opts.maxSteps;
-        capturedBudget = opts.budgetCentsOverride;
-        capturedPromptVariant = opts.promptVariant;
-        capturedPersonaId = opts.personas?.[0]?.persona_id;
-        return {
-          experiment: Experiment.parse({ ...opts.experiment, status: "done" }),
-          runs: [],
-          traces: [],
-          cleanupErrors: [],
+      const { server } = createSwarmServer({
+        store,
+        envOverrides: {
+          BOAT_API_KEY: "boat_super_secret_123",
+          VERDA_API_KEY: "verda_super_secret_456",
+          VERDA_BASE_URL: "https://inference.verda.com/v1",
+          BOAT_SNAPSHOT: "shadow-market-buyer-v1",
+        },
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith("/limits")) {
+            return new Response(
+              JSON.stringify({
+                canStart: true,
+                concurrency: { maxSandboxes: 300, currentSandboxes: 0 },
+                starts: { minute: { perMinute: 30, remaining: 30 } },
+                wallet: { balanceDollars: 100 },
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (url.endsWith("/models")) {
+            return new Response(
+              JSON.stringify({
+                data: [{ id: "kimi-k3-1-pro" }, { id: "deepseek-4-1-flash-1017" }],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (url.endsWith("/api/health")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                db: true,
+                brand: "LumenFrame",
+                creem_mode: "test",
+                creem_configured: true,
+                creem_webhook_configured: true,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response("not found", { status: 404 });
+        },
+        executeExperiment: async (opts) => {
+          capturedMaxSteps = opts.maxSteps;
+          capturedBudget = opts.budgetCentsOverride;
+          capturedPromptVariant = opts.promptVariant;
+          capturedPersonaId = opts.personas?.[0]?.persona_id;
+          return {
+            experiment: Experiment.parse({ ...opts.experiment, status: "done" }),
+            runs: [],
+            traces: [],
+            cleanupErrors: [],
+          };
+        },
+      });
+
+      await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", () => resolve());
+      });
+
+      try {
+        const address = server.address() as AddressInfo;
+        const base = `http://127.0.0.1:${address.port}`;
+
+        const htmlRes = await fetch(`${base}/`);
+        expect(htmlRes.status).toBe(200);
+        expect(htmlRes.headers.get("content-type")).toContain("text/html");
+        const html = await htmlRes.text();
+        expect(html).toContain("Swarm Test Workbench");
+        expect(html).toContain("Sandbox within Boat VM");
+        expect(html).toContain('<input id="sandboxInBoatInput" type="checkbox" />');
+        const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
+        expect(scriptMatch?.[1]).toBeTruthy();
+        expect(() => new Function(scriptMatch?.[1] ?? "")).not.toThrow();
+
+        const preflightRes = await fetch(`${base}/api/preflight`);
+        expect(preflightRes.status).toBe(200);
+        const preflightText = await preflightRes.text();
+        expect(preflightText).not.toContain("boat_super_secret_123");
+        expect(preflightText).not.toContain("verda_super_secret_456");
+
+        const preflight = JSON.parse(preflightText) as {
+          env: { boat_api_key_set: boolean; verda_api_key_set: boolean; boat_snapshot: string };
+          boat: { ok: boolean; limits: { maxConcurrent: number; startsPerMinute: number } };
+          verda: { ok: boolean; models: string[] };
+          mock: { ok: boolean; health: { brand: string; creem_mode: string; creem_configured: boolean } };
         };
-      },
-    });
+        expect(preflight.env.boat_api_key_set).toBe(true);
+        expect(preflight.env.verda_api_key_set).toBe(true);
+        expect(preflight.env.boat_snapshot).toBe("shadow-market-buyer-v1");
+        expect(preflight.boat.ok).toBe(true);
+        expect(preflight.boat.limits.maxConcurrent).toBe(300);
+        expect(preflight.verda.ok).toBe(true);
+        expect(preflight.verda.models).toEqual(["kimi-k3-1-pro", "deepseek-4-1-flash-1017"]);
+        expect(preflight.mock.ok).toBe(true);
+        expect(preflight.mock.health.brand).toBe("LumenFrame");
+        expect(preflight.mock.health.creem_mode).toBe("test");
 
-    await new Promise<void>((resolve) => {
-      server.listen(0, "127.0.0.1", () => resolve());
-    });
-
-    try {
-      const address = server.address() as AddressInfo;
-      const base = `http://127.0.0.1:${address.port}`;
-
-      const htmlRes = await fetch(`${base}/`);
-      expect(htmlRes.status).toBe(200);
-      expect(htmlRes.headers.get("content-type")).toContain("text/html");
-      const html = await htmlRes.text();
-      expect(html).toContain("Swarm Test Workbench");
-      expect(html).toContain("Sandbox within Boat VM");
-      expect(html).toContain('<input id="sandboxInBoatInput" type="checkbox" />');
-      const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
-      expect(scriptMatch?.[1]).toBeTruthy();
-      expect(() => new Function(scriptMatch?.[1] ?? "")).not.toThrow();
-
-      const preflightRes = await fetch(`${base}/api/preflight`);
-      expect(preflightRes.status).toBe(200);
-      const preflightText = await preflightRes.text();
-      expect(preflightText).not.toContain("boat_super_secret_123");
-      expect(preflightText).not.toContain("verda_super_secret_456");
-
-      const preflight = JSON.parse(preflightText) as {
-        env: { boat_api_key_set: boolean; verda_api_key_set: boolean; boat_snapshot: string };
-        boat: { ok: boolean; limits: { maxConcurrent: number; startsPerMinute: number } };
-        verda: { ok: boolean; models: string[] };
-        mock: { ok: boolean; health: { brand: string; creem_mode: string; creem_configured: boolean } };
-      };
-      expect(preflight.env.boat_api_key_set).toBe(true);
-      expect(preflight.env.verda_api_key_set).toBe(true);
-      expect(preflight.env.boat_snapshot).toBe("shadow-market-buyer-v1");
-      expect(preflight.boat.ok).toBe(true);
-      expect(preflight.boat.limits.maxConcurrent).toBe(300);
-      expect(preflight.verda.ok).toBe(true);
-      expect(preflight.verda.models).toEqual(["kimi-k3-1-pro", "deepseek-4-1-flash-1017"]);
-      expect(preflight.mock.ok).toBe(true);
-      expect(preflight.mock.health.brand).toBe("LumenFrame");
-      expect(preflight.mock.health.creem_mode).toBe("test");
-
-      const runRes = await fetch(`${base}/experiments/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agent_count: 1,
-          persona_id: "startup_founder",
-          budget_cents: 4500,
-          prompt_variant: 3,
-          max_steps: 6,
-          sync: true,
-        }),
-      });
-      expect(runRes.status).toBe(200);
-      expect(capturedPersonaId).toBe("startup_founder");
-      expect(capturedBudget).toBe(4500);
-      expect(capturedPromptVariant).toBe(3);
-      expect(capturedMaxSteps).toBe(6);
-    } finally {
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-    }
-  });
+        const runRes = await fetch(`${base}/experiments/run`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agent_count: 1,
+            persona_id: "startup_founder",
+            budget_cents: 4500,
+            prompt_variant: 3,
+            max_steps: 6,
+            sync: true,
+          }),
+        });
+        expect(runRes.status).toBe(200);
+        expect(capturedPersonaId).toBe("startup_founder");
+        expect(capturedBudget).toBe(4500);
+        expect(capturedPromptVariant).toBe(3);
+        expect(capturedMaxSteps).toBe(6);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          server.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    },
+  );
 });

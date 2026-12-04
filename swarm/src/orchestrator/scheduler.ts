@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { AgentRun, Experiment, PricingModel, Variant } from "@arctic/contracts";
+import {
+  ACTIVE_PRODUCT,
+  type AgentRun,
+  type Experiment,
+  type PricingModel,
+  type Variant,
+} from "@arctic/contracts";
 import {
   type AgentExecutionOutput,
   type AgentRunConfig,
@@ -13,7 +19,7 @@ import { type RunBuyerAgentOptions, runBuyerAgent } from "../agent/runner.ts";
 import type { BoatClient, BoatSandbox, BoatVmType } from "../boat/client.ts";
 import { attachLiveReporting, type LiveReportingOptions } from "./live.ts";
 import {
-  buildLumenFrameSearchSplice,
+  buildTargetSearchSplice,
   createMockSession,
   DEFAULT_TARGET_VENDOR_NAME,
   registerMockExperiment,
@@ -107,52 +113,7 @@ export interface RunExperimentResult {
   cleanupErrors: string[];
 }
 
-export const DEFAULT_VARIANT_DRAFTS: readonly VariantDraft[] = [
-  {
-    id: "var_credits390",
-    label: "Credits, 150 images for 3.90 EUR",
-    pricing_model: "credits",
-    price_cents: 390,
-    currency: "EUR",
-    unit: "150 images",
-    units_included: 150,
-    billing_period: null,
-    creem_product_id: "prod_1yvWOoXyZHTyzsAomTuRoj",
-  },
-  {
-    id: "var_once190",
-    label: "One time, 60 images for 1.90 EUR",
-    pricing_model: "one_time",
-    price_cents: 190,
-    currency: "EUR",
-    unit: "60 images",
-    units_included: 60,
-    billing_period: null,
-    creem_product_id: "prod_5m7R9qyIkGN2rbSQHSz4Zy",
-  },
-  {
-    id: "var_sub1200",
-    label: "Monthly, 12 EUR, 600 images",
-    pricing_model: "subscription",
-    price_cents: 1200,
-    currency: "EUR",
-    unit: "month",
-    units_included: 600,
-    billing_period: "month",
-    creem_product_id: "prod_4evqiHnDVQMnn5l5ymilTA",
-  },
-  {
-    id: "var_usage250",
-    label: "Usage, 2.50 EUR per 100 images",
-    pricing_model: "usage",
-    price_cents: 250,
-    currency: "EUR",
-    unit: "100 images",
-    units_included: 100,
-    billing_period: null,
-    creem_product_id: "prod_5yNzCho8dXnZLFpTvOsCFl",
-  },
-];
+export const DEFAULT_VARIANT_DRAFTS: readonly VariantDraft[] = ACTIVE_PRODUCT.offer.variants;
 
 const AGENT_BUNDLE_FILES = ["config.ts", "llm.ts", "tools.ts", "live.ts", "runner.ts"] as const;
 
@@ -329,7 +290,7 @@ export function planAgentAssignments(
       : undefined;
 
     const searchSplice = normalizedTargetOrigin
-      ? buildLumenFrameSearchSplice(normalizedTargetOrigin, spliceRankIndex)
+      ? buildTargetSearchSplice(normalizedTargetOrigin, spliceRankIndex)
       : undefined;
 
     const config: AgentRunConfig = {

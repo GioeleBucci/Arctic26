@@ -22,6 +22,13 @@ budget and web search. It finds options by itself, compares them, and buys one o
 - The `http_request` tool, so agents can buy through a documented checkout API.
 - The choice of prices for the next experiment, from the results of the last one.
 
+## Product profile
+
+The master prompt paraphrases, personas, missions, default variants, target name and the organic search
+listing come from the active product profile (`ACTIVE_PRODUCT`). Edit `profiles/<slug>/product.json`,
+not `src/orchestrator/prompts.ts`. The swarm never imports the market profile. When the dashboard that
+proxies to the swarm runs on localhost (a fork's setup), set `SWARM_PUBLIC_URL` so Boat VMs can call back.
+
 ## Gives to the others
 
 | What                     | Shape        | To              |

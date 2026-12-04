@@ -1,3 +1,4 @@
+import { ACTIVE_PRODUCT } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import { detectMentionsTest } from "../agent/config.ts";
 import { buildAgentSystemPrompt } from "../agent/runner.ts";
@@ -10,25 +11,26 @@ import {
 } from "../orchestrator/prompts.ts";
 import { createExperiment, planAgentAssignments } from "../orchestrator/scheduler.ts";
 
+const TARGET_NAMES = ["Generative", "Creem", ACTIVE_PRODUCT.product.name];
+
 describe("no-hint guarantees and mentions_test detection", () => {
-  it("contains zero forbidden hint words in all 5 master prompt paraphrases", () => {
-    expect(MASTER_PROMPT_PARAPHRASES).toHaveLength(5);
-    const unique = new Set(MASTER_PROMPT_PARAPHRASES);
-    expect(unique.size).toBe(5);
+  it("contains zero forbidden hint words in every master prompt paraphrase", () => {
+    expect(MASTER_PROMPT_PARAPHRASES.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(MASTER_PROMPT_PARAPHRASES).size).toBe(MASTER_PROMPT_PARAPHRASES.length);
 
     for (const prompt of MASTER_PROMPT_PARAPHRASES) {
-      expect(findForbiddenHints(prompt, ["Generative", "Creem"])).toEqual([]);
+      expect(findForbiddenHints(prompt, TARGET_NAMES)).toEqual([]);
     }
   });
 
   it("contains zero forbidden hint words in personas, missions, rendered system prompts, and tool schemas", () => {
     for (const persona of DEFAULT_PERSONAS) {
-      expect(findForbiddenHints(persona.persona_label, ["Generative", "Creem"])).toEqual([]);
-      expect(findForbiddenHints(persona.spend_policy, ["Generative", "Creem"])).toEqual([]);
+      expect(findForbiddenHints(persona.persona_label, TARGET_NAMES)).toEqual([]);
+      expect(findForbiddenHints(persona.spend_policy, TARGET_NAMES)).toEqual([]);
     }
 
     for (const mission of DEFAULT_MISSIONS) {
-      expect(findForbiddenHints(mission, ["Generative", "Creem"])).toEqual([]);
+      expect(findForbiddenHints(mission, TARGET_NAMES)).toEqual([]);
     }
 
     const exp = createExperiment({ name: "Audit", seed: 11 });
