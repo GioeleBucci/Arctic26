@@ -8,6 +8,11 @@ on:
         description: Folder that holds the Worker's wrangler.jsonc
         required: true
         type: string
+      migrate:
+        description: Apply shared D1 migrations first (off for Workers without a D1 binding)
+        required: false
+        type: boolean
+        default: true
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: true
@@ -31,6 +36,7 @@ jobs:
 
   migrate:
     needs: check
+    if: ${{ inputs.migrate }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Every Worker shares one D1 database, so migrations never run twice at once.
@@ -47,7 +53,9 @@ jobs:
       - run: pnpm exec wrangler d1 migrations apply arctic26 --remote
 
   deploy:
-    needs: migrate
+    needs: [check, migrate]
+    # Runs after migrations, or right after the check when migrations are turned off.
+    if: ${{ always() && needs.check.result == 'success' && (needs.migrate.result == 'success' || needs.migrate.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

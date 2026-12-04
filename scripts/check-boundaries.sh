@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.."
 RG=$(command -v rg || echo /Applications/Cursor.app/Contents/Resources/app/node_modules/@vscode/ripgrep/bin/rg)
-WORKSTREAMS=(mock swarm market dashboard)
+WORKSTREAMS=(mock swarm market dashboard realtime)
 found=0
 for ws in "${WORKSTREAMS[@]}"; do
   [ -d "$ws" ] || continue

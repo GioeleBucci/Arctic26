@@ -1,11 +1,11 @@
 ---
-description: The four workstream boundaries and the shared contracts. Applies to every change.
+description: The five workstream boundaries and the shared contracts. Applies to every change.
 alwaysApply: true
 ---
 
 # Workstreams
 
-The repo has four workstreams. Each has one folder, one owner and one skill.
+The repo has five workstreams. Each has one folder, one owner and one skill.
 
 | Folder       | Workstream                                  | Skill               |
 | ------------ | ------------------------------------------- | ------------------- |
@@ -13,6 +13,7 @@ The repo has four workstreams. Each has one folder, one owner and one skill.
 | `swarm/`     | Buyer agents on Boat, and the experiments   | `swarm-boat`        |
 | `market/`    | Competitor history database (Keenable)      | `market-keenable`   |
 | `dashboard/` | The demo: findings, analytics, correlation  | `dashboard-demo`    |
+| `realtime/`  | Live rooms for agent state (PartyServer)    | `realtime-live`     |
 
 Before you change a folder, read its `AGENTS.md` and its skill.
 

@@ -24,7 +24,7 @@ happens in production.
 Keenable keeps a history of the competitors: prices, launches, new models, viral moments. It is not
 in the pricing loop. It explains the results: why agents left in one month and came back in the next.
 
-## The four workstreams
+## The five workstreams
 
 Each workstream has one folder, one owner (`CONTRIBUTING.md`) and one skill (`.cursor/skills/`). Read
 the folder's `AGENTS.md` before you change anything in it.
@@ -35,6 +35,7 @@ the folder's `AGENTS.md` before you change anything in it.
 | `swarm/`     | Buyer agents in parallel Boat sandboxes, with web search and no hint about the target. Owns the experiments.    | `swarm-boat`      | Boat, Verda |
 | `market/`    | The competitor history database, built with Keenable. Prices and qualitative facts over time.                   | `market-keenable` | Keenable    |
 | `dashboard/` | The demo: findings, analytics per variant, and correlation with the competitor history.                         | `dashboard-demo`  | all         |
+| `realtime/`  | Live rooms that carry each agent's phase, leaning and conviction to the dashboard (`docs/live-protocol.md`).    | `realtime-live`   | Verda       |
 
 `packages/contracts` holds the shared data shapes. Workstreams share data only through it. See
 `docs/contracts.md` for who writes and who reads each shape.
@@ -116,6 +117,7 @@ Read `docs/demo.md` for the script. The rules:
 | `swarm/`             | Workstream 2. See `swarm/AGENTS.md`.                             |
 | `market/`            | Workstream 3. See `market/AGENTS.md`.                            |
 | `dashboard/`         | Workstream 4. See `dashboard/AGENTS.md`.                         |
+| `realtime/`          | Workstream 5. See `realtime/AGENTS.md`.                          |
 | `packages/contracts` | Shared zod schemas and fictional fixtures. The only shared code. |
 | `db/`                | Shared D1 migrations. Each workstream owns its table prefix.     |
 | `.github/workflows/` | CI, and one deploy workflow per Worker (`docs/deploy.md`)        |
@@ -131,6 +133,7 @@ Read `docs/demo.md` for the script. The rules:
 | `mise install`    | Installs Node, pnpm, Python and uv at the pinned versions            |
 | `mise run setup`  | Installs dependencies, turns on the git hooks, creates `.env`        |
 | `mise run dev`    | Starts every workstream that has a `dev` script                      |
+| `mise run local`  | Full local stack with one real agent (skill `local-dev`)             |
 | `mise run check`  | Scan, boundaries, type check, lint and test. Run it before you push. |
 | `mise run format` | Formats with Biome                                                   |
 | `mise tasks`      | Lists every task                                                     |

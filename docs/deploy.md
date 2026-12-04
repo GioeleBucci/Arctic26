@@ -1,6 +1,7 @@
 # Deploy
 
-Four Cloudflare Workers share one D1 database. Three are public and one (`arctic26-swarm`) is internal only.
+Five Cloudflare Workers. Four share one D1 database; `arctic26-realtime` uses its own Durable Objects.
+Four are public and one (`arctic26-swarm`) is internal only.
 
 | Site          | Folder       | Worker               | URL now                                                                                       | Domain later              |
 | ------------- | ------------ | -------------------- | --------------------------------------------------------------------------------------------- | ------------------------- |
@@ -8,6 +9,7 @@ Four Cloudflare Workers share one D1 database. Three are public and one (`arctic
 | Mock site     | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>                                                      | `generative.<our domain>` |
 | Market worker | `market/`    | `arctic26-market`    | <https://arctic26-market.derewah.workers.dev>                                                 | `market.<our domain>`     |
 | Swarm worker  | `swarm/`     | `arctic26-swarm`     | Internal (`workers_dev: false`); served at `/simulation` and `/api/simulation/*` on Dashboard | Internal Service Binding  |
+| Live rooms    | `realtime/`  | `arctic26-realtime`  | <https://arctic26-realtime.derewah.workers.dev> (`/parties/swarm-room/<experiment_id>`)       | `realtime.<our domain>`   |
 
 Public Workers answer `GET /api/health` with `{"ok":true,"db":true}` when the Worker and D1 are up.
 The swarm runner UI lives at <https://arctic26-dashboard.derewah.workers.dev/simulation> and calls
@@ -40,6 +42,11 @@ The mock Worker is named `generative` on purpose. Its URL is public and the buye
 | `deploy-mock.yml`      | Push to `main` that touches `mock/` or a shared file      | check, migrate, deploy        |
 | `deploy-market.yml`    | Push to `main` that touches `market/` or a shared file    | check, migrate, deploy, sync  |
 | `deploy-swarm.yml`     | Push to `main` that touches `swarm/` or a shared file     | check, migrate, deploy, sync  |
+| `deploy-realtime.yml`  | Push to `main` that touches `realtime/` or a shared file  | check, deploy, sync (no D1)   |
+
+`deploy-realtime.yml` and `deploy-swarm.yml` both sync the GitHub secret `REALTIME_INGEST_KEY` to their
+Worker. Both Workers must hold the same value, or agent writes get 401. Rotate it with
+`openssl rand -hex 32 | gh secret set REALTIME_INGEST_KEY -R GioeleBucci/Arctic26`, then run both deploys.
 
 Shared files are `packages/contracts/`, `db/`, `pnpm-lock.yaml`, `mise.toml` and the deploy
 workflows. Both deploy workflows call `_deploy-worker.yml`. Migrations never run twice at once. Run
