@@ -334,6 +334,22 @@ export async function handleMockRequest(
 
       const isJson = pathname === "/api/checkout";
       const refToken = ctx.session?.token ?? `ref_${randomHex(8)}`;
+      // Agent-ready checkout: an optional JSON body pre-fills the buyer's email on Creem.
+      let customerEmail: string | undefined;
+      if (isJson && method === "POST" && request.headers.get("content-type")?.includes("application/json")) {
+        try {
+          const body = (await request.clone().json()) as { customer_email?: unknown };
+          if (
+            typeof body.customer_email === "string" &&
+            body.customer_email.length <= 200 &&
+            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.customer_email)
+          ) {
+            customerEmail = body.customer_email;
+          }
+        } catch {
+          // An empty or invalid body is fine: the checkout page asks for the email.
+        }
+      }
 
       if (creem.isConfigured) {
         let productId = ctx.variant.creem_product_id;
@@ -370,6 +386,7 @@ export async function handleMockRequest(
             requestId: pendingPurchase.id,
             successUrl,
             metadata,
+            customerEmail,
           });
         } catch (checkoutErr) {
           // Self-heal if the stored productId belongs to a previous Creem test store.
@@ -383,6 +400,7 @@ export async function handleMockRequest(
               requestId: pendingPurchase.id,
               successUrl,
               metadata,
+              customerEmail,
             });
           } else {
             throw checkoutErr;
@@ -395,6 +413,7 @@ export async function handleMockRequest(
             checkout_id: checkout.id,
             checkout_url: checkout.checkout_url,
             order_id: pendingPurchase.id,
+            order_status_url: `${baseUrl}/api/orders/${encodeURIComponent(pendingPurchase.id)}`,
           });
         }
         return Response.redirect(checkout.checkout_url, 303);
@@ -426,9 +445,31 @@ export async function handleMockRequest(
           checkout_id: offlineCheckoutId,
           checkout_url: successUrl,
           order_id: pendingPurchase.id,
+          order_status_url: `${baseUrl}/api/orders/${encodeURIComponent(pendingPurchase.id)}`,
         });
       }
       return Response.redirect(successUrl, 303);
+    }
+
+    // --- Agent-ready order status: poll after paying to collect the API key without parsing HTML ---
+    const orderMatch = /^\/api\/orders\/([^/]+)$/.exec(pathname);
+    if (method === "GET" && orderMatch?.[1]) {
+      const orderId = decodeURIComponent(orderMatch[1]);
+      const purchase = await repo.getPurchaseById(orderId);
+      if (!purchase) {
+        return Response.json({ error: "Order not found." }, { status: 404 });
+      }
+      const key = purchase.status === "paid" ? await repo.getApiKeyByPurchaseId(orderId) : null;
+      return Response.json(
+        {
+          order_id: purchase.id,
+          status: purchase.status,
+          api_key: key?.api_key ?? null,
+          images_included: key?.units_total ?? null,
+          next: key ? `Call POST ${baseUrl}/v1/images/generate with Authorization: Bearer <api_key>.` : null,
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
 
     if (method === "GET" && pathname === "/success") {

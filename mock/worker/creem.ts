@@ -352,6 +352,8 @@ export class CreemClient {
     requestId: string;
     successUrl: string;
     metadata: Record<string, string>;
+    /** Pre-fills the email on Creem's checkout page. */
+    customerEmail?: string;
   }): Promise<CreemCheckoutResponse> {
     if (!this.apiKey) {
       throw new Error("CREEM_API_KEY is not configured.");
@@ -369,6 +371,7 @@ export class CreemClient {
         request_id: params.requestId,
         success_url: params.successUrl,
         metadata: params.metadata,
+        ...(params.customerEmail ? { customer: { email: params.customerEmail } } : {}),
       }),
     });
 

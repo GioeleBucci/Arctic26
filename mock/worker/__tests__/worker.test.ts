@@ -632,6 +632,42 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(p.status).toBe("paid");
   });
 
+  it("documents an agent-ready checkout and serves order status with the API key once paid", async () => {
+    const env = makeEnv();
+    const llms = await (
+      await worker.fetch(new Request("https://generative.derewah.workers.dev/llms.txt"), env)
+    ).text();
+    expect(llms).toContain("## Agent-Ready Checkout (Creem)");
+    expect(llms).toContain("/api/orders/{order_id}");
+
+    const checkout = (await (
+      await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/api/checkout", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ customer_email: "buyer@example.com" }),
+        }),
+        env,
+      )
+    ).json()) as { order_id: string; order_status_url: string };
+    expect(checkout.order_status_url).toBe(
+      `https://generative.derewah.workers.dev/api/orders/${encodeURIComponent(checkout.order_id)}`,
+    );
+
+    const order = (await (await worker.fetch(new Request(checkout.order_status_url), env)).json()) as {
+      status: string;
+      api_key: string | null;
+    };
+    expect(order.status).toBe("paid");
+    expect(order.api_key).toBeTruthy();
+
+    const missing = await worker.fetch(
+      new Request("https://generative.derewah.workers.dev/api/orders/pur_nope"),
+      env,
+    );
+    expect(missing.status).toBe(404);
+  });
+
   it("dynamically generates multi-model price-grid experiments for swarms and serves every variant", async () => {
     const env = makeEnv();
     const genRes = await worker.fetch(

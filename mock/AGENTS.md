@@ -14,6 +14,9 @@ find, buy through Creem test mode, and use.
   `GET /v1/assets/:id`).
 - The Creem integration: one Creem test product per variant, checkouts (`POST /checkout`,
   `POST /api/checkout`), signed HMAC webhooks (`POST /api/webhooks/creem`), and unit/credit tracking.
+- The agent-ready checkout: `POST /api/checkout` (JSON, optional `customer_email`) returns a Creem
+  checkout link and an `order_status_url`; `GET /api/orders/:order_id` returns the API key once paid.
+  `/llms.txt` documents the steps.
 - The `Purchase` records (`packages/contracts/src/purchase.ts`), stored in D1 `mock_purchases`
   (`db/migrations/0001_mock_init.sql`) and served at `GET /api/internal/purchases`.
 - Session-based variant isolation (`POST /api/internal/sessions`, `x-lf-session` header or `lf_sid`

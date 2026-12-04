@@ -1371,7 +1371,7 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
               </form>
               <p class="fine-print">
                 Merchant of Record: <strong>Creem</strong> (tax and receipts handled automatically).
-                Programmatic checkout available at <code>POST /api/checkout</code>.
+                Agent-ready checkout: one <code>POST /api/checkout</code> call returns a Creem checkout link, with no account and no CAPTCHA. Steps in <a href="/llms.txt">/llms.txt</a>.
               </p>
             </div>
 
@@ -1591,6 +1591,14 @@ export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Var
     `- Pricing Page: ${publicUrl}/pricing`,
     `- Direct Checkout API: POST ${publicUrl}/api/checkout`,
     "",
+    "## Agent-Ready Checkout (Creem)",
+    "Buy with HTTP calls. No account, no signup form, no CAPTCHA. Creem is the Merchant of Record.",
+    `1. POST ${publicUrl}/api/checkout with JSON {"customer_email": "<your work email>"} (body optional).`,
+    "   Reply: { checkout_id, checkout_url, order_id, order_status_url }",
+    "2. Open checkout_url and pay with your card on Creem's hosted checkout page.",
+    '3. GET order_status_url until status is "paid". The reply includes api_key.',
+    `4. Call POST ${publicUrl}/v1/images/generate with Authorization: Bearer <api_key>.`,
+    "",
     "## Capabilities",
     "- Model: lumen-flux-pro (editorial hero banners, studio packshots, UI assets)",
     "- Resolution: 256x256 up to 2048x2048",
@@ -1601,7 +1609,8 @@ export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Var
     "",
     "## API Endpoints",
     `- GET ${publicUrl}/pricing : Full plan details and Creem checkout button`,
-    `- POST ${publicUrl}/api/checkout : Returns JSON { checkout_id, checkout_url, order_id }`,
+    `- POST ${publicUrl}/api/checkout : Returns JSON { checkout_id, checkout_url, order_id, order_status_url }`,
+    `- GET ${publicUrl}/api/orders/{order_id} : Order status; includes api_key once paid`,
     `- GET ${publicUrl}/v1/account : Check remaining image quota (Authorization: Bearer <API_KEY>)`,
     `- POST ${publicUrl}/v1/images/generate : Generate an image from prompt/width/height/style (Authorization: Bearer <API_KEY>)`,
     `- GET ${publicUrl}/docs : Complete REST API reference`,

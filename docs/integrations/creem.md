@@ -27,6 +27,22 @@ Add `.md` to any docs URL to read it as markdown.
 - The claim token gives the store to whoever holds it. Never print it or paste it.
 - The checkout is a hosted page made for humans. A buyer agent in a Boat sandbox can pay it in a
   browser with the test card from the test-mode page.
+- `POST /v1/checkouts` accepts `customer` to pre-fill the checkout page. LumenFrame passes the agent's
+  `customer_email` through.
+- Creem's own agent feature is the Agentic Marketplace (<https://docs.creem.io/features/agentic-marketplace.md>):
+  invite-only listings that agents search through the Creem API and CLI. Agents that pay on their own can buy
+  one-time products only, and that mode is still rolling out. We do not use it yet.
+
+## Agent-ready checkout on LumenFrame
+
+LumenFrame exposes its Creem checkout as an API so an agent can buy without clicking through pages:
+
+1. `POST /api/checkout` with JSON `{ "customer_email": "..." }` returns `{ checkout_id, checkout_url, order_id, order_status_url }`.
+2. The agent opens `checkout_url` and pays on Creem's hosted page.
+3. `GET /api/orders/:order_id` returns `status` and, once paid, the `api_key`.
+
+`/llms.txt` lists these steps. The swarm records the path each agent took (`checkout_path`) and whether
+its reasoning credits the agent-ready checkout (`cites_agent_ready`), so we can measure whether it wins sales.
 
 ## Status
 
