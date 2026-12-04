@@ -26,6 +26,10 @@
     {
       "binding": "MOCK_SERVICE",
       "service": "generative"
+    },
+    {
+      "binding": "REALTIME_SERVICE",
+      "service": "arctic26-realtime"
     }
   ]
   // When the zone exists, serve on a custom domain (the deploy token then needs zone permissions):

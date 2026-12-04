@@ -1,6 +1,7 @@
 import type { AgentLiveState, AgentRun, LiveRoomInit } from "@arctic/contracts";
 import type { CheckoutPhase, LiveAgentTicket, LiveTelemetry } from "./liveOptimizer.ts";
 import type { CompetitorSpec } from "./marketField.ts";
+import type { RunEstimate } from "./runEstimate.ts";
 
 /** Smallest weight an undecided leaning counts for, so early leanings still show on the map. */
 const MIN_LEANING_WEIGHT = 0.1;
@@ -36,8 +37,16 @@ export interface LiveAggregate {
   agentReadyCites: number;
 }
 
+const PAYMENT_PROVIDER_RE = /\b(creem|stripe|paddle|paypal|lemon ?squeezy|gumroad|fastspring)\b/i;
+
+/** Payment processors are where a buyer pays the merchant, never a vendor of their own. */
+export function isPaymentProvider(vendor: string | null | undefined): boolean {
+  return Boolean(vendor && PAYMENT_PROVIDER_RE.test(vendor));
+}
+
 /** Matches a vendor name or host to a map competitor by the first word of its name. */
 export function matchCompetitorId(vendor: string, competitors: CompetitorSpec[]): string | null {
+  if (isPaymentProvider(vendor)) return null;
   const lower = vendor.toLowerCase();
   for (const c of competitors) {
     const token = c.name.toLowerCase().split(/[\s.]/)[0] ?? "";
@@ -103,7 +112,8 @@ export function aggregateLive(
     else if (done && a.outcome === "bought_target") phaseCounts.confirmed += 1;
     else if (done) rivalDiverted += 1;
 
-    const vendor = done ? a.chosen_vendor : a.inclination.vendor;
+    const named = done ? a.chosen_vendor : a.inclination.vendor;
+    const vendor = isPaymentProvider(named) ? null : named;
     const isTarget = done ? a.outcome === "bought_target" : a.inclination.is_target;
     if (!vendor && !isTarget) continue;
     const weight = done ? 1 : Math.max(MIN_LEANING_WEIGHT, a.inclination.conviction);
@@ -178,24 +188,25 @@ export function telemetryFromLive(
   agents: AgentLiveState[],
   pricePerImg: number,
   iteration: number,
-  creemCheckouts: number,
+  estimate: RunEstimate | null,
 ): LiveTelemetry {
   const tickets: LiveAgentTicket[] = [...agents]
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .slice(0, 8)
     .map((a) => {
-      const lean = a.inclination.vendor
-        ? ` Leaning ${a.inclination.vendor} (${Math.round(a.inclination.conviction * 100)}%).`
+      const leanVendor = isPaymentProvider(a.inclination.vendor) ? null : a.inclination.vendor;
+      const lean = leanVendor
+        ? ` Leaning ${leanVendor} (${Math.round(a.inclination.conviction * 100)}%).`
         : "";
       return {
         id: a.run_id.replace(/^run_/, ""),
         model: a.model.split("/").pop() ?? a.model,
         persona: a.persona_id,
         phase: ticketPhase(a),
-        vendor: a.chosen_vendor ?? a.inclination.vendor ?? "",
+        vendor: a.chosen_vendor ?? leanVendor ?? "",
         pricePerImg,
         creditsBought: 0,
-        tokensUsed: 0,
+        tokensUsed: a.tokens_used ?? 0,
         reason: `${a.last_action ?? "Starting"}.${lean}`.replace(/\.\./g, "."),
         isRealRun: true,
       };
@@ -207,9 +218,9 @@ export function telemetryFromLive(
     activeAgents: agg.total,
     settledAgents: agg.decided + agg.errored,
     decisionRatePerMin: 0,
-    totalCreditsBought: 0,
-    totalTokensUsed: 0,
-    creemCheckouts,
+    totalCreditsBought: estimate?.credits_bought ?? 0,
+    totalTokensUsed: estimate?.tokens_processed ?? agents.reduce((sum, a) => sum + (a.tokens_used ?? 0), 0),
+    creemCheckouts: estimate?.verified_orders ?? 0,
     rebuyCount: 0,
     recentTickets: tickets,
   };

@@ -1,6 +1,7 @@
 import { type PricingModel, Purchase } from "@arctic/contracts";
 import { useCallback, useEffect, useState } from "react";
 import type { TriedPricePoint } from "./liveOptimizer.ts";
+import type { RunEstimate } from "./runEstimate.ts";
 
 export type PersistentRunPhase = "idle" | "optimizing" | "confirmed";
 export type PersistentDataMode = "market" | "mock";
@@ -28,6 +29,7 @@ export interface PersistentRunState {
   boatStatus: BoatRunStatus;
   boatNote: string | null;
   triedHistory: TriedPricePoint[];
+  unitCostEur: number;
   startedAt: string | null;
   updatedAt: string | null;
   stoppedAt: string | null;
@@ -44,6 +46,7 @@ export interface StartPersistentRunPayload {
   boatStatus?: BoatRunStatus;
   boatNote?: string | null;
   triedHistory?: TriedPricePoint[];
+  unitCostEur?: number;
 }
 
 export interface PatchPersistentRunPayload {
@@ -77,19 +80,29 @@ const DEFAULT_IDLE_RUN: PersistentRunState = {
   boatStatus: "idle",
   boatNote: null,
   triedHistory: [],
+  unitCostEur: 0.01,
   startedAt: null,
   updatedAt: null,
   stoppedAt: null,
 };
 
-export async function fetchPersistentRun(): Promise<{ run: PersistentRunState; dbLive: boolean }> {
+export async function fetchPersistentRun(): Promise<{
+  run: PersistentRunState;
+  estimate: RunEstimate | null;
+  dbLive: boolean;
+}> {
   const res = await fetch("/api/run", { headers: { Accept: "application/json" } });
   if (!res.ok) {
     throw new Error(`Failed to fetch run state (HTTP ${res.status})`);
   }
-  const json = (await res.json()) as { run?: PersistentRunState; db_live?: boolean };
+  const json = (await res.json()) as {
+    run?: PersistentRunState;
+    estimate?: RunEstimate | null;
+    db_live?: boolean;
+  };
   return {
     run: json.run ?? DEFAULT_IDLE_RUN,
+    estimate: json.estimate ?? null,
     dbLive: Boolean(json.db_live),
   };
 }
@@ -180,6 +193,8 @@ export function formatRunElapsed(iso: string | null): string {
 
 export interface PersistentRunController {
   run: PersistentRunState;
+  /** The backend's price estimate for a live Market DB run. Every tab reads the same one. */
+  estimate: RunEstimate | null;
   loading: boolean;
   busy: boolean;
   dbLive: boolean;
@@ -193,6 +208,7 @@ export interface PersistentRunController {
 
 export function usePersistentRun(): PersistentRunController {
   const [run, setRun] = useState<PersistentRunState>(DEFAULT_IDLE_RUN);
+  const [estimate, setEstimate] = useState<RunEstimate | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
   const [dbLive, setDbLive] = useState<boolean>(false);
@@ -201,6 +217,7 @@ export function usePersistentRun(): PersistentRunController {
     try {
       const res = await fetchPersistentRun();
       setRun(res.run);
+      setEstimate(res.estimate);
       setDbLive(res.dbLive);
       return res.run;
     } catch {
@@ -213,17 +230,24 @@ export function usePersistentRun(): PersistentRunController {
 
   useEffect(() => {
     void refreshRun();
-    // Lightly sync persistent run active/inactive state across open tabs.
-    const id = window.setInterval(() => {
-      void fetchPersistentRun()
-        .then((res) => {
-          setRun(res.run);
-          setDbLive(res.dbLive);
-        })
-        .catch(() => {});
-    }, 4000);
-    return () => window.clearInterval(id);
   }, [refreshRun]);
+
+  // Every tab polls the same backend state, so they all show one price and one progress.
+  useEffect(() => {
+    const id = window.setInterval(
+      () => {
+        void fetchPersistentRun()
+          .then((res) => {
+            setRun(res.run);
+            setEstimate(res.estimate);
+            setDbLive(res.dbLive);
+          })
+          .catch(() => {});
+      },
+      run.active ? 2000 : 4000,
+    );
+    return () => window.clearInterval(id);
+  }, [run.active]);
 
   const startRun = useCallback(async (payload: StartPersistentRunPayload) => {
     setBusy(true);
@@ -249,6 +273,7 @@ export function usePersistentRun(): PersistentRunController {
     try {
       const stopped = await stopPersistentRun();
       setRun(stopped);
+      setEstimate(null);
       return stopped;
     } finally {
       setBusy(false);
@@ -257,6 +282,7 @@ export function usePersistentRun(): PersistentRunController {
 
   return {
     run,
+    estimate,
     loading,
     busy,
     dbLive,

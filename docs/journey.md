@@ -13,6 +13,7 @@ chose each product. Add to it as you go. One or two sentences per entry.
 | 11:00             | This repository set up: rules, toolchain, hooks, docs. No product code.                                                                                                   |
 | 11:25             | New split into four workstreams: target product, swarm, competitor history, dashboard.                                                                                    |
 | 12:15             | Built `swarm/`: Boat REST client, golden Ubuntu/Playwright snapshot builder, Verda multi-model buyer agent, seeded experiment scheduler, and local HTTP API on port 4002. |
+| Day 2, later      | The price now comes from the backend: one deterministic estimate from Creem-verified sales per variant, so every screen agrees.                                           |
 | Day 2             | Agents report live: each tool call publishes the agent's phase and leaning to a self-hosted PartyServer room; a cheap Verda model judges conviction from the trace.       |
 
 ## Why each product

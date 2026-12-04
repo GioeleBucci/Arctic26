@@ -321,14 +321,10 @@ describe("Billing mode transitions during optimization", () => {
         telemetry={realTelemetryEmpty}
         triedHistory={[]}
         agentTarget={25}
-        youPct={50}
         verifiedOrdersCount={0}
         isRunning={false}
         isConverged={false}
-        swarmOnline={true}
         realOnly={true}
-        boatNote={null}
-        onLaunchBoatBatch={() => {}}
       />,
     );
     expect(html).toContain("REAL BOAT / VERDA RUNS ONLY");
@@ -429,14 +425,10 @@ describe("SwarmVisualizations autonomous DeepSeek pricing agent & Creem hook", (
         telemetry={telemetry}
         triedHistory={[]}
         agentTarget={10}
-        youPct={50}
         verifiedOrdersCount={2}
         isRunning={false}
         isConverged={true}
-        swarmOnline={true}
         realOnly={true}
-        boatNote={null}
-        onLaunchBoatBatch={() => {}}
         keenableContextRivalsCount={3}
         activeSitePrice={activePrice}
         pricingDecision={{

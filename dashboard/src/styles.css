@@ -1529,6 +1529,18 @@ button {
 .walk-step {
   font-size: 9.5px;
   color: var(--muted);
+  text-align: center;
+}
+
+.walk-tag {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.walk-col.is-best .walk-tag {
+  color: var(--cobalt);
+  font-weight: 700;
 }
 
 /* 04 · Calm Live Buyer Feed */

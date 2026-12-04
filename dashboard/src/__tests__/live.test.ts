@@ -154,6 +154,7 @@ describe("live aggregate", () => {
     expect(matchCompetitorId("fal.ai", competitors)).toBe("cmp_fal");
     expect(matchCompetitorId("replicate.com", competitors)).toBe("cmp_replicate");
     expect(matchCompetitorId("Frameport", competitors)).toBeNull();
+    expect(matchCompetitorId("Creem checkout", competitors)).toBeNull();
   });
 
   it("builds pipeline counts, feed tickets and map runs from live states", () => {
@@ -162,11 +163,11 @@ describe("live aggregate", () => {
       agent("run_b", { phase: "searching", updated_at: "2026-12-04T10:02:00+02:00" }),
     ];
     const agg = aggregateLive(agents, init, competitors);
-    const t = telemetryFromLive(agg, agents, 0.03, 2, 1);
+    const t = telemetryFromLive(agg, agents, 0.03, 2, null);
     expect(t.phaseCounts.buying).toBe(1);
     expect(t.phaseCounts.searching).toBe(1);
     expect(t.recentTickets[0]?.id).toBe("b");
-    expect(t.creemCheckouts).toBe(1);
+    expect(t.creemCheckouts).toBe(0);
     const run = liveStateAsRun(
       agent("run_c", {
         inclination: { vendor: "LumenFrame", is_target: true, conviction: 0.5, source: "judge" },

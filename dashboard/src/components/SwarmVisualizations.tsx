@@ -1,21 +1,22 @@
 import type { ActiveSitePrice, ApplyPriceResponse, PricingAgentDecisionResponse } from "@arctic/contracts";
 import type { LiveTelemetry, TriedPricePoint } from "../data/liveOptimizer.ts";
+import type { RunEstimate } from "../data/runEstimate.ts";
 import { Spinner } from "./Spinner.tsx";
 
 interface SwarmVisualizationsProps {
   telemetry: LiveTelemetry;
   triedHistory: TriedPricePoint[];
   agentTarget: number;
-  youPct: number;
   verifiedOrdersCount: number;
   isRunning: boolean;
   isConverged: boolean;
-  swarmOnline: boolean;
   realOnly?: boolean;
   /** True while a live run has no agent state yet. */
   loading?: boolean;
-  boatNote: string | null;
-  onLaunchBoatBatch: () => void;
+  /** The backend's estimate for a live run. Null in simulated runs. */
+  estimate?: RunEstimate | null;
+  /** Shown only when the swarm could not launch. */
+  errorNote?: string | null;
   keenableContextLoading?: boolean;
   keenableContextRivalsCount?: number;
   activeSitePrice?: ActiveSitePrice | null;
@@ -44,15 +45,13 @@ export function SwarmVisualizations({
   telemetry,
   triedHistory,
   agentTarget,
-  youPct,
   verifiedOrdersCount,
   isRunning,
   isConverged,
-  swarmOnline,
   realOnly = false,
   loading = false,
-  boatNote,
-  onLaunchBoatBatch,
+  estimate = null,
+  errorNote = null,
   keenableContextLoading = false,
   keenableContextRivalsCount = 0,
   activeSitePrice = null,
@@ -69,6 +68,17 @@ export function SwarmVisualizations({
 
   const walkSteps = [...triedHistory].reverse().slice(-8);
   const maxCutInWalk = Math.max(25, ...walkSteps.map((s) => s.youPct));
+  const variants = estimate?.variants ?? [];
+  const maxBuyPct = Math.max(25, ...variants.map((v) => v.buy_pct));
+
+  const finished = estimate ? estimate.finished_runs : telemetry.settledAgents;
+  const planned = estimate ? estimate.planned_runs : Math.max(agentTarget, 1);
+  const progressPct = estimate
+    ? estimate.progress_pct
+    : Math.min(100, Math.round((finished / planned) * 100));
+  const creditsBought = estimate ? estimate.credits_bought : telemetry.totalCreditsBought;
+  const tokensProcessed = estimate ? estimate.tokens_processed : telemetry.totalTokensUsed;
+  const verifiedOrders = estimate ? estimate.verified_orders : verifiedOrdersCount;
 
   return (
     <section id="telemetry" className="telemetry-section" aria-label="Live swarm breakdown">
@@ -78,55 +88,54 @@ export function SwarmVisualizations({
             <div className="sec-kicker mono">{isConverged ? "● EQUILIBRIUM CONFIRMED" : "● LIVE SWARM"}</div>
             <h2>Inside the swarm.</h2>
           </div>
-          <div className="sec-head-right mono">
-            <button type="button" className="ghost-btn" onClick={onLaunchBoatBatch}>
-              {swarmOnline ? "Run real Boat/HTTP batch →" : "Connect Boat engine"}
-            </button>
-          </div>
         </div>
 
-        {boatNote ? <div className="boat-note mono">{boatNote}</div> : null}
+        {errorNote ? <div className="boat-note mono">{errorNote}</div> : null}
 
         {/* 01 · SIMPLE 4-COLUMN LIVE LEDGER */}
         <div className="kpi-ledger mono">
           <div className="kl-cell">
-            <span className="kl-k">MARKET CUT</span>
+            <span className="kl-k">PROGRESS</span>
             <strong className="kl-v" style={{ color: accent }}>
-              {youPct}%
+              {fmtCompact(finished)}
+              <span className="kl-dim"> / {fmtCompact(planned)}</span>
             </strong>
             <div className="kl-bar">
-              <div className="kl-bar-fill" style={{ width: `${youPct}%`, background: accent }} />
+              <div className="kl-bar-fill" style={{ width: `${progressPct}%`, background: accent }} />
             </div>
+            <span className="kl-sub">
+              {isConverged
+                ? "Run complete"
+                : estimate
+                  ? `${estimate.active_runs} ${estimate.active_runs === 1 ? "agent" : "agents"} working`
+                  : `${telemetry.decisionRatePerMin} decisions / min`}
+            </span>
           </div>
 
           <div className="kl-cell">
-            <span className="kl-k">AGENTS SETTLED</span>
-            <strong className="kl-v">
-              {fmtCompact(telemetry.settledAgents)}
-              <span className="kl-dim">
-                {" "}
-                / {fmtCompact(realOnly ? Math.max(telemetry.activeAgents, agentTarget) : agentTarget)}
-              </span>
-            </strong>
+            <span className="kl-k">CREEM ORDERS</span>
+            <strong className="kl-v">{fmtCompact(verifiedOrders)}</strong>
             <span className="kl-sub">
-              {realOnly
-                ? `${telemetry.activeAgents} real runs recorded`
-                : isRunning
-                  ? `${telemetry.decisionRatePerMin} decisions / min`
-                  : "Run complete"}
+              {estimate
+                ? `${formatCentsPrice(estimate.verified_revenue_cents, "EUR")} · webhook verified`
+                : "webhook verified"}
             </span>
           </div>
 
           <div className="kl-cell">
             <span className="kl-k">CREDITS BOUGHT</span>
-            <strong className="kl-v">{fmtCompact(telemetry.totalCreditsBought)}</strong>
-            <span className="kl-sub">images · {telemetry.rebuyCount} re-buys</span>
+            <strong className="kl-v">{fmtCompact(creditsBought)}</strong>
+            <span className="kl-sub">
+              {estimate
+                ? `images · ${fmtCompact(estimate.images_generated)} generated`
+                : `images · ${telemetry.rebuyCount} re-buys`}
+            </span>
           </div>
 
           <div className="kl-cell">
             <span className="kl-k">TOKENS PROCESSED</span>
-            <strong className="kl-v">{fmtCompact(telemetry.totalTokensUsed)}</strong>
-            <span className="kl-sub">{verifiedOrdersCount} Creem webhooks verified</span>
+            <strong className="kl-v">{fmtCompact(tokensProcessed)}</strong>
+            <span className="kl-sub">buyer agent LLM tokens</span>
           </div>
         </div>
 
@@ -135,34 +144,67 @@ export function SwarmVisualizations({
           <div className="viz-card">
             <div className="viz-head mono">
               <strong>PRICE WALK</strong>
-              <span>EACH STEP TRIED · BAR HEIGHT = MARKET CUT</span>
+              <span>
+                {variants.length > 0
+                  ? "EACH PRICE TESTED · BAR = CHANCE AN AGENT BUYS"
+                  : "EACH STEP TRIED · BAR HEIGHT = MARKET CUT"}
+              </span>
             </div>
 
             <div className="walk-body">
-              <div className="walk-bars">
-                {walkSteps.map((step, i) => {
-                  const isLatest = i === walkSteps.length - 1;
-                  const hPct = Math.max(8, Math.round((step.youPct / maxCutInWalk) * 100));
-                  return (
-                    <div key={step.step} className="walk-col mono">
-                      <span className="walk-cut" style={isLatest ? { color: accent } : undefined}>
-                        {step.youPct}%
-                      </span>
-                      <div className="walk-track">
-                        <div
-                          className={`walk-bar ${isLatest ? "is-latest" : ""}`}
-                          style={{
-                            height: `${hPct}%`,
-                            background: isLatest ? accent : undefined,
-                          }}
-                        />
+              {variants.length > 0 ? (
+                <div className="walk-bars">
+                  {variants.map((v) => {
+                    const hPct = Math.max(8, Math.round((v.buy_pct / maxBuyPct) * 100));
+                    return (
+                      <div key={v.variant_id} className={`walk-col mono ${v.is_best ? "is-best" : ""}`}>
+                        <span className="walk-cut" style={v.is_best ? { color: accent } : undefined}>
+                          {v.agents > 0 ? `${v.buy_pct}%` : "–"}
+                        </span>
+                        <div className="walk-track">
+                          <div
+                            className={`walk-bar ${v.is_best ? "is-latest" : ""}`}
+                            style={{
+                              height: `${v.agents > 0 ? hPct : 0}%`,
+                              background: v.is_best ? accent : undefined,
+                            }}
+                          />
+                        </div>
+                        <strong className="walk-price">€{v.price_per_img.toFixed(3)}</strong>
+                        <span className="walk-step">
+                          {v.units_included} img · {v.agents} {v.agents === 1 ? "agent" : "agents"}
+                        </span>
+                        <span className="walk-tag">{v.is_best ? "BEST" : `${v.verified_buys} paid`}</span>
                       </div>
-                      <strong className="walk-price">€{step.pricePerImg.toFixed(3)}</strong>
-                      <span className="walk-step">#{step.step}</span>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="walk-bars">
+                  {walkSteps.map((step, i) => {
+                    const isLatest = i === walkSteps.length - 1;
+                    const hPct = Math.max(8, Math.round((step.youPct / maxCutInWalk) * 100));
+                    return (
+                      <div key={step.step} className="walk-col mono">
+                        <span className="walk-cut" style={isLatest ? { color: accent } : undefined}>
+                          {step.youPct}%
+                        </span>
+                        <div className="walk-track">
+                          <div
+                            className={`walk-bar ${isLatest ? "is-latest" : ""}`}
+                            style={{
+                              height: `${hPct}%`,
+                              background: isLatest ? accent : undefined,
+                            }}
+                          />
+                        </div>
+                        <strong className="walk-price">€{step.pricePerImg.toFixed(3)}</strong>
+                        <span className="walk-step">#{step.step}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

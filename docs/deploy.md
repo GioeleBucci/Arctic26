@@ -24,12 +24,14 @@ same-origin `/api/simulation/*` routes.
 
 Workers talk to same-account Workers over Cloudflare Service Bindings instead of public `*.workers.dev` URLs. This avoids Cloudflare Error 1042 and keeps `arctic26-swarm` private.
 
-| Caller Worker        | Binding         | Target Worker    | Purpose                                                                                   |
-| -------------------- | --------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| `arctic26-dashboard` | `SWARM_SERVICE` | `arctic26-swarm` | Proxies allowlisted `/api/simulation/*` routes with `x-forwarded-prefix: /api/simulation` |
-| `arctic26-dashboard` | `MOCK_SERVICE`  | `generative`     | Checks mock product health from `GET /api/mock/health`                                    |
-| `arctic26-swarm`     | `MOCK_SERVICE`  | `generative`     | Registers experiments, creates sessions, and runs agent HTTP calls against LumenFrame     |
-| `arctic26-swarm`     | `SELF_SERVICE`  | `arctic26-swarm` | Fans out each buyer agent to `/api/internal/run-agent` in a fresh Worker invocation       |
+| Caller Worker        | Binding            | Target Worker       | Purpose                                                                                   |
+| -------------------- | ------------------ | ------------------- | ----------------------------------------------------------------------------------------- |
+| `arctic26-dashboard` | `SWARM_SERVICE`    | `arctic26-swarm`    | Proxies allowlisted `/api/simulation/*` routes with `x-forwarded-prefix: /api/simulation` |
+| `arctic26-dashboard` | `MOCK_SERVICE`     | `generative`        | Checks mock product health from `GET /api/mock/health`                                    |
+| `arctic26-dashboard` | `REALTIME_SERVICE` | `arctic26-realtime` | Reads the live room snapshot for the run estimate in `GET /api/run`                       |
+| `arctic26-swarm`     | `MOCK_SERVICE`     | `generative`        | Registers experiments, creates sessions, and runs agent HTTP calls against LumenFrame     |
+| `arctic26-swarm`     | `SELF_SERVICE`     | `arctic26-swarm`    | Fans out each buyer agent to `/api/internal/run-agent` in a fresh Worker invocation       |
+| `arctic26-swarm`     | `REALTIME_SERVICE` | `arctic26-realtime` | Posts `room.init` and the final state of runs that ended without one                      |
 
 The mock Worker is named `generative` on purpose. Its URL is public and the buyer agents read it.
 

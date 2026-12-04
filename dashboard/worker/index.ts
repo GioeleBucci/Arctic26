@@ -11,6 +11,8 @@ export interface Env {
   DB: D1Database;
   SWARM_SERVICE?: Fetcher;
   MOCK_SERVICE?: Fetcher;
+  REALTIME_SERVICE?: Fetcher;
+  REALTIME_URL?: string;
   SWARM_DEV_URL?: string;
   VERDA_API_KEY?: string;
   VERDA_BASE_URL?: string;
@@ -246,7 +248,7 @@ export async function handleDashboardRequest(
   const method = request.method.toUpperCase();
 
   if (url.pathname === "/api/run" || url.pathname.startsWith("/api/run/")) {
-    const runRes = await handlePersistentRunRequest(request, url, method, env.DB);
+    const runRes = await handlePersistentRunRequest(request, url, method, env, fetchImpl);
     if (runRes) return runRes;
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }

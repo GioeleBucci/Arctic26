@@ -18,7 +18,9 @@ TypeScript.
   - **`/simulation` (Swarm Runner):** Dedicated control surface that launches the real Boat buyer
     swarm against the mock product (`LumenFrame` + Creem test mode) and inspects `AgentRun` traces
     and verified `Purchase` webhooks.
-- The live view: in Market DB mode the marker, arrows, market cut, herd and pipeline follow the live room
+- The run estimate: `GET /api/run` returns the backend's price, progress, credits and tokens for a live run
+  (`worker/estimate.ts`, `src/data/runEstimate.ts`). The client never computes the live price itself.
+- The live view: in Market DB mode the herd and pipeline follow the live room
   (`src/data/liveRoom.ts`, `src/data/liveAggregate.ts`, `docs/live-protocol.md`). Loading shows spinners,
   never placeholder numbers. `VITE_REALTIME_URL` overrides the room server (local: port 1999).
 - The analytics shown on screen: conversion, revenue and margin per variant, intervals, the best variant.

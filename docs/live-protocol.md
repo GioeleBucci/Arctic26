@@ -15,12 +15,16 @@ how the parts connect.
 ```
 
 1. The swarm plans the runs and calls `attachLiveReporting` (`swarm/src/orchestrator/live.ts`). Each run gets
-   the room URL and a token. The swarm announces the room with `room.init`.
+   the room URL and a token. The swarm announces the room with `room.init`. The swarm Worker reaches the
+   room through the `REALTIME_SERVICE` binding: a fetch to the same account's `workers.dev` URL fails with
+   Cloudflare error 1042.
 2. The agent loop (`swarm/src/agent/runner.ts`) publishes an `agent.state` on every tool call and on its
    final decision. `LiveReporter` keeps at most one POST in flight and always sends the newest state.
 3. The room stores the newest state per run and broadcasts it. A viewer that connects gets a
    `room.snapshot` first.
-4. The dashboard folds the messages into one map per room (`dashboard/src/data/liveRoom.ts`) and derives
+4. When the swarm saves a finished run, `settleLiveRun` checks the room. A run that timed out or crashed
+   never sent its last state, so the swarm writes it from the saved `AgentRun`, keeping the agent's fields.
+5. The dashboard folds the messages into one map per room (`dashboard/src/data/liveRoom.ts`) and derives
    everything on screen from it (`dashboard/src/data/liveAggregate.ts`).
 
 ## `AgentLiveState`
@@ -39,13 +43,15 @@ how the parts connect.
 | `checkout_path`            | `agent_api` when the agent bought through a documented checkout API, `browser` when it clicked through.          |
 | `cites_agent_ready`        | True when the agent's reasoning credits an agent-ready checkout.                                                 |
 | `outcome`, `chosen_vendor` | Set when the run ends. Same values as `AgentRun`.                                                                |
+| `tokens_used`              | LLM tokens (in + out) the agent has used so far. Optional; older agents omit it.                                 |
 
 ## The judge
 
 A second, cheap model rates the leaning: `deepseek-4-1-flash-1017` on Verda, no reasoning, 256 tokens.
 It runs on every second turn, and on every checkout turn, without blocking the buyer. It reads the last
 12 trace steps and calls one tool, `record_assessment`. It never talks to the buyer, so the buyer still
-gets no hint. If the judge fails or hits a rate limit, the heuristic leaning stays. Set
+gets no hint. Payment processors (Creem, Stripe, Paddle, PayPal) are never a vendor: the judge is told so,
+and its answer is filtered. On a checkout page the agent keeps leaning toward the merchant it is paying. If the judge fails or hits a rate limit, the heuristic leaning stays. Set
 `live.judge: null` in the run config to turn it off.
 
 ## Tokens
@@ -57,14 +63,25 @@ their own run token only, never the key. Viewers connect without a token and can
 
 ## How the dashboard uses it
 
-In Market DB mode, when the swarm engine is reachable, the live room drives the screen:
+In Market DB mode the backend owns the price, so every open tab shows the same one. `GET /api/run`
+computes a run estimate (`dashboard/src/data/runEstimate.ts`, loaded by `dashboard/worker/estimate.ts`)
+from the live room, the saved runs, the Creem-verified purchases and your unit cost. It writes a new best
+price into the run row, and every tab polls that row every 2 s.
 
+- **Price**: the tested variant with the most expected profit per agent. The buy rate per variant is
+  Creem-verified buys plus conviction-weighted leanings, shrunk toward the pooled rate (2 pseudo-agents).
+  Once any variant has a verified sale, only variants with a sale qualify. Variants below the cost floor
+  never do. Ties go to the lower price per image.
+- **Progress**: finished runs over planned runs. Each run counts, so a VM that runs 2 buyers adds 2.
+- **Confirmed**: when every planned run has ended, or the swarm marks the experiment done.
 - **Market cut**: the conviction-weighted share of agents that lean toward or bought the target.
   A decision counts 1. A leaning counts its conviction, at least 0.1.
-- **Herd**: the same weighting per rival. Vendors the map does not know count as "other vendors".
-- **Marker and arrows**: the marker steps toward the weighted centre of the variants where target demand
-  sits. Each new step draws an arrow. Updates are debounced by 1.2 s.
-- **Confirmed**: when every planned run has ended, or 60% of them (at least 3) have decided.
+- **Credits, orders, tokens**: from Creem-verified purchases and the agents' token counts.
+- **Price walk**: one bar per tested variant: its price per image, its agents and its buy rate.
+
+The live room still drives what moves: the herd (the same weighting per rival; unknown vendors count as
+"other vendors"), the checkout pipeline, the buyer feed and the agent particles on the map.
+
 - **Agent-ready insight**: of the agents that bought the target, how many used the agent-ready checkout
   and how many credit it.
 

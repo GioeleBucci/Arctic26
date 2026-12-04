@@ -1,4 +1,6 @@
 import { type PricingModel, Purchase } from "@arctic/contracts";
+import type { RunEstimate } from "../src/data/runEstimate.ts";
+import { type EstimateEnv, loadRunEstimate } from "./estimate.ts";
 
 export type PersistentRunPhase = "idle" | "optimizing" | "confirmed";
 export type PersistentDataMode = "market" | "mock";
@@ -36,6 +38,8 @@ export interface PersistentRunState {
   boatStatus: BoatRunStatus;
   boatNote: string | null;
   triedHistory: StoredTriedPricePoint[];
+  /** Your cost to generate one image, in EUR. Set before the run. */
+  unitCostEur: number;
   startedAt: string | null;
   updatedAt: string | null;
   stoppedAt: string | null;
@@ -60,6 +64,7 @@ interface DashboardRunDbRow {
   boat_status: string;
   boat_note: string | null;
   tried_history_json: string;
+  unit_cost_micro_eur?: number | null;
   started_at: string | null;
   updated_at: string;
   stopped_at: string | null;
@@ -83,6 +88,7 @@ interface PurchaseDbRow {
 }
 
 const PRIMARY_RUN_ID = "primary";
+const DEFAULT_UNIT_COST_EUR = 0.01;
 const EXP_ID_RE = /^exp_[A-Za-z0-9]+$/;
 
 const VALID_PHASES = new Set<PersistentRunPhase>(["idle", "optimizing", "confirmed"]);
@@ -122,6 +128,7 @@ export function createIdleRunState(): PersistentRunState {
     boatStatus: "idle",
     boatNote: null,
     triedHistory: [],
+    unitCostEur: DEFAULT_UNIT_COST_EUR,
     startedAt: null,
     updatedAt: null,
     stoppedAt: null,
@@ -230,10 +237,98 @@ function rowToRunState(row: DashboardRunDbRow): PersistentRunState {
     boatStatus,
     boatNote: row.boat_note,
     triedHistory,
+    unitCostEur: unitCostOf(row),
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     stoppedAt: row.stopped_at,
   };
+}
+
+function unitCostOf(row: DashboardRunDbRow): number {
+  const micro = row.unit_cost_micro_eur;
+  return typeof micro === "number" && micro >= 0 ? micro / 1_000_000 : DEFAULT_UNIT_COST_EUR;
+}
+
+function clockStamp(iso: string): string {
+  return iso.slice(11, 19);
+}
+
+/**
+ * Writes the backend's price into the run row when it changes, so every tab and the landing card
+ * show the same offer. The WHERE on the old price stops two tabs from recording the same step twice.
+ */
+async function syncRunFromEstimate(
+  db: D1Database,
+  row: DashboardRunDbRow,
+  estimate: RunEstimate,
+): Promise<DashboardRunDbRow> {
+  const offer = estimate.offer;
+  const priceMilli = offer ? Math.max(1, Math.round(offer.pricePerImg * 1000)) : row.price_per_img_milli_eur;
+  const packImages = offer?.packImages ?? row.pack_images;
+  const billingMode = offer?.billingMode ?? row.billing_mode;
+  const offerChanged =
+    priceMilli !== row.price_per_img_milli_eur ||
+    packImages !== row.pack_images ||
+    billingMode !== row.billing_mode;
+  const phase = row.phase === "confirmed" || estimate.confirmed ? "confirmed" : "optimizing";
+  if (!offerChanged && phase === row.phase && estimate.market_cut_pct === row.you_pct) return row;
+
+  const now = new Date().toISOString();
+  let triedJson = row.tried_history_json;
+  if (offerChanged && offer) {
+    let history: StoredTriedPricePoint[] = [];
+    try {
+      history = sanitizeTriedHistory(JSON.parse(row.tried_history_json));
+    } catch {
+      history = [];
+    }
+    triedJson = JSON.stringify(
+      [
+        {
+          step: row.iteration + 1,
+          pricePerImg: offer.pricePerImg,
+          packImages,
+          youPct: estimate.market_cut_pct,
+          profitPerAgentEur: estimate.expected_profit_per_agent_cents / 100,
+          noiseDelta: 0,
+          timestamp: clockStamp(now),
+        },
+        ...history,
+      ].slice(0, 12),
+    );
+  }
+
+  await db
+    .prepare(
+      `UPDATE dashboard_run
+       SET price_per_img_milli_eur = ?, pack_images = ?, pack_price_cents = ?, billing_mode = ?,
+           you_pct = ?, margin_pct = ?, profit_per_agent_cents = ?, iteration = ?, phase = ?,
+           boat_status = CASE WHEN ? = 'confirmed' THEN 'done' ELSE boat_status END,
+           tried_history_json = ?, updated_at = ?
+       WHERE id = ? AND active = 1 AND swarm_experiment_id = ?
+         AND price_per_img_milli_eur = ? AND pack_images = ? AND billing_mode = ?`,
+    )
+    .bind(
+      priceMilli,
+      packImages,
+      offer?.packImages ? Math.round(offer.pricePerImg * offer.packImages * 100) : row.pack_price_cents,
+      billingMode,
+      estimate.market_cut_pct,
+      Math.max(-100, Math.min(100, estimate.margin_pct)),
+      estimate.expected_profit_per_agent_cents,
+      offerChanged ? row.iteration + 1 : row.iteration,
+      phase,
+      phase,
+      triedJson,
+      now,
+      PRIMARY_RUN_ID,
+      row.swarm_experiment_id,
+      row.price_per_img_milli_eur,
+      row.pack_images,
+      row.billing_mode,
+    )
+    .run();
+  return (await readPrimaryRow(db)) ?? row;
 }
 
 function rowToPurchase(row: PurchaseDbRow): Purchase {
@@ -266,19 +361,42 @@ export async function handlePersistentRunRequest(
   request: Request,
   url: URL,
   method: string,
-  db: D1Database,
+  env: EstimateEnv,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<Response | null> {
+  const db = env.DB;
   if (url.pathname !== "/api/run" && !url.pathname.startsWith("/api/run/")) {
     return null;
   }
 
   if (method === "GET" && url.pathname === "/api/run") {
+    let row: DashboardRunDbRow | null;
     try {
-      const row = await readPrimaryRow(db);
-      return jsonNoStore({ run: row ? rowToRunState(row) : createIdleRunState(), db_live: true });
+      row = await readPrimaryRow(db);
     } catch {
-      return jsonNoStore({ run: createIdleRunState(), db_live: false });
+      return jsonNoStore({ run: createIdleRunState(), estimate: null, db_live: false });
     }
+    let estimate: RunEstimate | null = null;
+    if (row?.active === 1 && row.data_mode === "market" && row.swarm_experiment_id) {
+      try {
+        estimate = await loadRunEstimate(env, row.swarm_experiment_id, unitCostOf(row), fetchImpl);
+        if (estimate) row = await syncRunFromEstimate(db, row, estimate);
+      } catch {
+        estimate = null;
+      }
+    }
+    return jsonNoStore({ run: row ? rowToRunState(row) : createIdleRunState(), estimate, db_live: true });
+  }
+
+  // Read-only estimate for any experiment, for checking a past run. Never writes.
+  if (method === "GET" && url.pathname === "/api/run/estimate") {
+    const experimentId = url.searchParams.get("experiment_id") ?? "";
+    if (!EXP_ID_RE.test(experimentId)) return jsonNoStore({ error: "experiment_id must be exp_..." }, 400);
+    const rawCost = Number(url.searchParams.get("unit_cost_eur"));
+    const unitCost =
+      Number.isFinite(rawCost) && rawCost >= 0 && rawCost < 1 ? rawCost : DEFAULT_UNIT_COST_EUR;
+    const estimate = await loadRunEstimate(env, experimentId, unitCost, fetchImpl);
+    return jsonNoStore({ experiment_id: experimentId, estimate });
   }
 
   if (method === "POST" && url.pathname === "/api/run/start") {
@@ -325,6 +443,10 @@ export async function handlePersistentRunRequest(
       : "idle";
     const boatNote = typeof body.boatNote === "string" ? body.boatNote.slice(0, 400) : null;
     const triedHistory = sanitizeTriedHistory(body.triedHistory);
+    const unitCostMicro =
+      typeof body.unitCostEur === "number" && Number.isFinite(body.unitCostEur) && body.unitCostEur >= 0
+        ? Math.min(1_000_000, Math.round(body.unitCostEur * 1_000_000))
+        : Math.round(DEFAULT_UNIT_COST_EUR * 1_000_000);
 
     const now = new Date().toISOString();
     const priceMilli = Math.max(1, Math.round(offer.pricePerImg * 1000));
@@ -337,8 +459,8 @@ export async function handlePersistentRunRequest(
           price_per_img_milli_eur, pack_images, pack_price_cents,
           you_pct, margin_pct, profit_per_agent_cents, iteration,
           swarm_experiment_id, boat_status, boat_note, tried_history_json,
-          started_at, updated_at, stopped_at
-        ) VALUES (?, 1, 'optimizing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, NULL)
+          unit_cost_micro_eur, started_at, updated_at, stopped_at
+        ) VALUES (?, 1, 'optimizing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(id) DO UPDATE SET
           active = 1,
           phase = 'optimizing',
@@ -357,6 +479,7 @@ export async function handlePersistentRunRequest(
           boat_status = excluded.boat_status,
           boat_note = excluded.boat_note,
           tried_history_json = excluded.tried_history_json,
+          unit_cost_micro_eur = excluded.unit_cost_micro_eur,
           started_at = excluded.started_at,
           updated_at = excluded.updated_at,
           stopped_at = NULL`,
@@ -376,6 +499,7 @@ export async function handlePersistentRunRequest(
         boatStatus,
         boatNote,
         JSON.stringify(triedHistory),
+        unitCostMicro,
         now,
         now,
       )

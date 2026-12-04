@@ -21,8 +21,6 @@ import { useLiveRoom } from "./data/liveRoom.ts";
 import {
   BILLING_MODES,
   type CompetitorSpec,
-  CREEM_FEE_FIXED_EUR,
-  CREEM_FEE_PCT,
   clampAboveCostFloor,
   computeMarketCut,
   formatDateFromStart,
@@ -142,6 +140,8 @@ export function App() {
   const [stepVector, setStepVector] = useState<{ from: OfferPosition; to: OfferPosition } | null>(null);
   const [triedHistory, setTriedHistory] = useState<TriedPricePoint[]>([]);
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState<string | null>(null);
+  /** Only the tab that started a simulated run drives it; every other tab follows the stored run. */
+  const [ownsRun, setOwnsRun] = useState<boolean>(false);
   const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [keenableEnrich, setKeenableEnrich] = useState<KeenableEnrichResponse | null>(null);
@@ -173,8 +173,16 @@ export function App() {
   const scale = isMarket ? LIVE_SCALE : MOCK_SCALE;
   const competitors = isMarket ? liveCompetitors : MOCK_COMPETITORS;
   const clampedDay = Math.min(day, totalDays);
-  /** Market DB runs follow the live swarm: the marker, cut and herd come from real agent states. */
-  const liveMode = isMarket && phase === "running" && swarm.swarmOnline;
+  /**
+   * Market DB runs follow the live swarm. The backend owns the price and progress (persistent.estimate);
+   * the live room drives the herd, pipeline and particles.
+   */
+  const liveMode =
+    isMarket &&
+    phase === "running" &&
+    persistent.run.boatStatus !== "offline" &&
+    persistent.run.boatStatus !== "error";
+  const estimate = liveMode ? persistent.estimate : null;
   const liveModeRef = useRef<boolean>(liveMode);
   liveModeRef.current = liveMode;
   const liveAgg = useMemo(
@@ -259,6 +267,8 @@ export function App() {
   const hydrateActiveRun = useCallback(
     (runState: PersistentRunState) => {
       cancelActiveMotion();
+      setOwnsRun(false);
+      setUnitCostEur(runState.unitCostEur);
       setDataMode(runState.dataMode);
       setAgentTarget(runState.agentTarget);
       setDay(runState.day);
@@ -345,7 +355,7 @@ export function App() {
   // Mock mode (and Market DB without a reachable swarm) only; live runs step from agent states below.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runEpoch intentionally resets the interval phase
   useEffect(() => {
-    if (!started || !isOptimizing || liveMode) return;
+    if (!started || !isOptimizing || liveMode || !ownsRun) return;
 
     const timer = window.setInterval(() => {
       const cur = offerRef.current;
@@ -424,6 +434,7 @@ export function App() {
     started,
     isOptimizing,
     liveMode,
+    ownsRun,
     runEpoch,
     dataMode,
     clampedDay,
@@ -435,68 +446,37 @@ export function App() {
     persistent.patchRun,
   ]);
 
-  // Live runs: when the agents' conviction-weighted demand for LumenFrame shifts across the variants,
-  // the marker steps there with an arrow. Debounced so a burst of updates becomes one step.
-  const liveTarget = liveAgg.markerTarget;
-  const liveTargetKey = liveTarget ? `${liveTarget.pricePerImg.toFixed(4)}:${liveTarget.packImages}` : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the rounded target so equal targets do not re-step
+  // Live runs and joined runs follow the stored run: the backend picks the price, so every tab shows
+  // the same one. Each new price glides in with an arrow.
+  const followBackend = started && persistent.run.active && (liveMode || !ownsRun);
+  const serverOffer = persistent.run.offer;
+  const serverOfferKey = `${serverOffer.pricePerImg}:${serverOffer.packImages}:${serverOffer.billingMode}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the stored offer so equal offers do not re-glide
   useEffect(() => {
-    if (!liveMode || !started || !isOptimizing || !liveTarget) return;
-    const timer = window.setTimeout(() => {
-      const cur = offerRef.current;
-      const target = clampAboveCostFloor(
-        {
-          pricePerImg: liveTarget.pricePerImg,
-          packImages: liveTarget.packImages,
-          billingMode: cur.billingMode,
-        },
-        unitCostEur,
-      );
-      const moved = Math.hypot(
-        (target.pricePerImg - cur.pricePerImg) / scale.defaultSpanPrice,
-        (target.packImages - cur.packImages) / 465,
-      );
-      if (moved < 0.01) return;
-      const nextIter = iterationRef.current + 1;
-      iterationRef.current = nextIter;
-      setIteration(nextIter);
-      setStepVector({ from: cur, to: target });
-      const nextHistory: TriedPricePoint[] = [
-        {
-          step: nextIter,
-          pricePerImg: target.pricePerImg,
-          packImages: target.packImages,
-          youPct: liveAgg.targetPct,
-          profitPerAgentEur: 0,
-          noiseDelta: 0,
-          timestamp: nowClock(),
-        },
-        ...triedHistoryRef.current.filter((h) => h.step !== nextIter),
-      ].slice(0, 12);
-      triedHistoryRef.current = nextHistory;
-      setTriedHistory(nextHistory);
-      glideToOffer(cur, target);
-      void persistent.patchRun({
-        phase: "optimizing",
-        offer: target,
-        youPct: liveAgg.targetPct,
-        iteration: nextIter,
-        triedHistory: nextHistory,
-      });
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [liveMode, started, isOptimizing, liveTargetKey]);
+    if (!followBackend) return;
+    triedHistoryRef.current = persistent.run.triedHistory;
+    setTriedHistory(persistent.run.triedHistory);
+    iterationRef.current = Math.max(1, persistent.run.iteration);
+    setIteration(iterationRef.current);
+    const cur = offerRef.current;
+    if (
+      cur.pricePerImg === serverOffer.pricePerImg &&
+      cur.packImages === serverOffer.packImages &&
+      cur.billingMode === serverOffer.billingMode
+    ) {
+      return;
+    }
+    setStepVector({ from: cur, to: serverOffer });
+    glideToOffer(cur, serverOffer);
+  }, [followBackend, serverOfferKey, persistent.run.iteration]);
 
-  // Live runs are confirmed once enough agents have decided (see aggregateLive).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fires on the convergence edge only
   useEffect(() => {
-    if (!liveMode || !started || !isOptimizing || !liveAgg.converged) return;
+    if (!followBackend || !isOptimizing || persistent.run.phase !== "confirmed") return;
     setIsOptimizing(false);
     setIsConfirmed(true);
     setPopupDismissed(false);
     setStepVector(null);
-    void persistent.patchRun({ phase: "confirmed", offer: offerRef.current, youPct: liveAgg.targetPct });
-  }, [liveMode, started, isOptimizing, liveAgg.converged]);
+  }, [followBackend, isOptimizing, persistent.run.phase]);
 
   function beginOptimization(
     requestedStart: OfferPosition,
@@ -504,6 +484,8 @@ export function App() {
       dayOverride?: number;
       competitorsOverride?: CompetitorSpec[];
       scaleOverride?: typeof scale;
+      /** False when the backend drives the price (live runs). */
+      simulate?: boolean;
     },
   ): { firstEval: ReturnType<typeof computeMarketCut>; initialHistory: TriedPricePoint[] } {
     cancelActiveMotion();
@@ -526,7 +508,7 @@ export function App() {
     setRunEpoch((prev) => prev + 1);
 
     const firstEval = computeMarketCut(startPt, evalDay, evalComps, evalScale, empiricalBias, unitCostEur);
-    const liveDriven = liveModeRef.current;
+    const liveDriven = overrides?.simulate === undefined ? liveModeRef.current : !overrides.simulate;
     const firstNext = liveDriven
       ? null
       : computeNextOptimizationStep(startPt, 1, evalDay, evalComps, evalScale, empiricalBias, unitCostEur);
@@ -596,7 +578,7 @@ export function App() {
         runs_per_vm: boatCount > 1 ? 2 : 1,
         max_concurrency: Math.min(10, boatCount),
         seed: freshSeed,
-        max_steps: 24,
+        max_steps: 30,
         models: modelsToUse,
         target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
       });
@@ -659,6 +641,7 @@ export function App() {
         boatStatus: initialBoatStatus,
         boatNote: initialBoatNote,
         triedHistory: initialHistory,
+        unitCostEur,
       });
 
       if (res.status === "already_active") {
@@ -668,8 +651,9 @@ export function App() {
       }
 
       wasActiveRef.current = true;
+      setOwnsRun(true);
       setBoatLaunchNote(initialBoatNote);
-      beginOptimization(startPt);
+      beginOptimization(startPt, { simulate: !(isMarket && launchBoat && swarm.swarmOnline) });
       if (launchBoat) {
         void handleLaunchRealBoatBatch(computeBoatBatchSize(), true);
       }
@@ -686,6 +670,7 @@ export function App() {
     clearPhaseTimer();
     cancelActiveMotion();
     wasActiveRef.current = false;
+    setOwnsRun(false);
     setStarted(false);
     setPhase("landing");
     setIsOptimizing(false);
@@ -795,6 +780,8 @@ export function App() {
   }
 
   function handleSelectBillingMode(mode: PricingModel) {
+    // In a live run the pricing model comes from the best tested variant.
+    if (liveMode) return;
     const cur = offerRef.current;
     if (cur.billingMode === mode && isOptimizing) return;
     const preset = BILLING_MODES.find((b) => b.id === mode);
@@ -840,17 +827,14 @@ export function App() {
   );
   const stats = useMemo(() => {
     if (!liveMode) return simStats;
-    const saleProfit =
-      offer.pricePerImg * offer.packImages * (1 - CREEM_FEE_PCT) -
-      CREEM_FEE_FIXED_EUR -
-      unitCostEur * offer.packImages;
     return {
       ...simStats,
-      youPct: liveAgg.targetPct,
+      youPct: estimate?.market_cut_pct ?? liveAgg.targetPct,
+      marginPct: estimate?.margin_pct ?? simStats.marginPct,
       rivalCounts: liveAgg.rivalPct,
-      expectedProfitPerAgentEur: (liveAgg.targetPct / 100) * saleProfit,
+      expectedProfitPerAgentEur: estimate ? estimate.expected_profit_per_agent_cents / 100 : 0,
     };
-  }, [liveMode, simStats, liveAgg.targetPct, liveAgg.rivalPct, offer, unitCostEur]);
+  }, [liveMode, simStats, estimate, liveAgg.targetPct, liveAgg.rivalPct]);
 
   const activeCompetitors = useMemo(
     () => competitors.map((c) => getCompetitorAtDay(c, clampedDay)).filter((c) => c.presence > 0.1),
@@ -937,23 +921,9 @@ export function App() {
   const telemetry = useMemo(
     () =>
       liveMode
-        ? telemetryFromLive(
-            liveAgg,
-            liveRoom.agents,
-            offer.pricePerImg,
-            iteration,
-            swarm.verifiedOrders.length,
-          )
+        ? telemetryFromLive(liveAgg, liveRoom.agents, offer.pricePerImg, iteration, estimate)
         : simTelemetry,
-    [
-      liveMode,
-      liveAgg,
-      liveRoom.agents,
-      offer.pricePerImg,
-      iteration,
-      swarm.verifiedOrders.length,
-      simTelemetry,
-    ],
+    [liveMode, estimate, liveAgg, liveRoom.agents, offer.pricePerImg, iteration, simTelemetry],
   );
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
@@ -1205,11 +1175,14 @@ export function App() {
           </button>
 
           {phase === "running" ? (
-            <div className="run-meter mono" role="status" aria-label="Optimization progress">
+            <div className="run-meter mono" role="status" aria-label="Run progress">
               <div className="meter-segs" aria-hidden="true">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((stepNum) => {
-                  const done = isConfirmed || stepNum < iteration;
-                  const current = !isConfirmed && isOptimizing && stepNum === iteration;
+                  const filled = liveMode
+                    ? Math.floor(((estimate?.progress_pct ?? 0) / 100) * 8)
+                    : iteration - 1;
+                  const done = isConfirmed || stepNum <= filled;
+                  const current = !isConfirmed && isOptimizing && stepNum === filled + 1;
                   return (
                     <span
                       key={stepNum}
@@ -1221,7 +1194,11 @@ export function App() {
               <span className={`meter-label ${isConfirmed ? "is-high" : ""}`}>
                 {isConfirmed
                   ? `Confirmed · €${offer.pricePerImg.toFixed(3)}/img`
-                  : `Searching · €${offer.pricePerImg.toFixed(3)}/img`}
+                  : liveMode
+                    ? estimate
+                      ? `${estimate.finished_runs}/${estimate.planned_runs} runs · €${offer.pricePerImg.toFixed(3)}/img`
+                      : "Starting agents…"
+                    : `Searching · €${offer.pricePerImg.toFixed(3)}/img`}
               </span>
             </div>
           ) : null}
@@ -1284,30 +1261,12 @@ export function App() {
         <div className="topbar-progress" aria-hidden="true">
           <div
             className={`topbar-progress-fill ${isConfirmed ? "confirmed" : ""}`}
-            style={{ width: `${isConfirmed ? 100 : Math.min(95, (iteration / 8) * 100)}%` }}
+            style={{
+              width: `${isConfirmed ? 100 : liveMode ? (estimate?.progress_pct ?? 0) : Math.min(95, (iteration / 8) * 100)}%`,
+            }}
           />
         </div>
       </header>
-
-      {phase === "running" ? (
-        <div className="run-context-bar mono">
-          <div className="rcb-left">
-            <span className={`rcb-badge ${isConfirmed ? "is-done" : "is-live"}`}>
-              <span className={isConfirmed ? "dot-confirmed" : "dot-live pulse-dot"} />
-              {isConfirmed ? "RUN ACTIVE · CONFIRMED" : "RUN ACTIVE · OPTIMIZING"}
-            </span>
-            <span className="rcb-item">
-              <strong>
-                {agentTarget} {agentTarget === 1 ? "agent" : "agents"}
-              </strong>{" "}
-              · {isMarket ? "Market DB" : "Mock"}
-              {persistent.run.startedAt ? ` · started ${formatRunElapsed(persistent.run.startedAt)}` : ""}
-            </span>
-            <span className="rcb-sep">·</span>
-            <span className="rcb-item rcb-boat">{boatStatusSummary}</span>
-          </div>
-        </div>
-      ) : null}
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section
@@ -1526,15 +1485,17 @@ export function App() {
           telemetry={telemetry}
           triedHistory={triedHistory}
           agentTarget={agentTarget}
-          youPct={stats.youPct}
           verifiedOrdersCount={swarm.verifiedOrders.length}
           isRunning={isOptimizing}
           isConverged={isConfirmed}
-          swarmOnline={swarm.swarmOnline}
           realOnly={isMarket}
           loading={liveMode && liveRoom.agents.length === 0}
-          boatNote={boatLaunchNote}
-          onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
+          estimate={estimate}
+          errorNote={
+            persistent.run.boatStatus === "error" || persistent.run.boatStatus === "offline"
+              ? boatLaunchNote
+              : null
+          }
           keenableContextLoading={keenableEnrichLoading}
           keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
           activeSitePrice={activeSitePrice}

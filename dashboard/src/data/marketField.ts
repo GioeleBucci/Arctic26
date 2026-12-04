@@ -11,6 +11,7 @@ import rawCompetitors from "@arctic/contracts/fixtures/competitors";
 import rawExperiments from "@arctic/contracts/fixtures/experiments";
 import rawMarketRecords from "@arctic/contracts/fixtures/market-records";
 import rawPurchases from "@arctic/contracts/fixtures/purchases";
+import { CREEM_FEE_FIXED_EUR, CREEM_FEE_PCT } from "./runEstimate.ts";
 
 export const fixtureExperiments = Experiment.array().parse(rawExperiments);
 export const fixtureAgentRuns = AgentRun.array().parse(rawAgentRuns);
@@ -25,8 +26,8 @@ export const TOTAL_DAYS = 90;
 export const UNIT_COST_EUR = 0.008;
 
 /** Creem takes 3.9% plus a fixed 40 cents on every successful checkout (https://www.creem.io/pricing). */
-export const CREEM_FEE_PCT = 0.039;
-export const CREEM_FEE_FIXED_EUR = 0.4;
+export { CREEM_FEE_FIXED_EUR, CREEM_FEE_PCT };
+
 const COST_FLOOR_HEADROOM_EUR = 0.001;
 
 /** Lowest price per image that still covers the unit cost and the Creem fee on one pack checkout. */
