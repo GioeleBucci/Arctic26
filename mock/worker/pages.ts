@@ -137,6 +137,203 @@ function describePlan(variant: Variant): {
   }
 }
 
+function renderArtCarousel(): string {
+  const slides: Array<{
+    id: string;
+    prompt: string;
+    dims: string;
+    svg: (uid: string) => string;
+  }> = [
+    {
+      id: "ribbons",
+      prompt: "Pleated iridescent silk waves in vermilion, magenta, and amber on warm cream",
+      dims: "1536×1024",
+      svg: (
+        u,
+      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Pleated iridescent silk waves">
+        <defs>
+          <linearGradient id="${u}bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#fde8dc"/>
+            <stop offset="100%" stop-color="#f6d4c4"/>
+          </linearGradient>
+          <linearGradient id="${u}r1" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ff3d68"/>
+            <stop offset="50%" stop-color="#ff7a18"/>
+            <stop offset="100%" stop-color="#ffd000"/>
+          </linearGradient>
+          <linearGradient id="${u}r2" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stop-color="#4c0080"/>
+            <stop offset="50%" stop-color="#d90479"/>
+            <stop offset="100%" stop-color="#ff6b35"/>
+          </linearGradient>
+          <linearGradient id="${u}r3" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#2a0845"/>
+            <stop offset="48%" stop-color="#b5179e"/>
+            <stop offset="100%" stop-color="#ffb703"/>
+          </linearGradient>
+        </defs>
+        <rect width="420" height="280" fill="url(#${u}bg)"/>
+        <path d="M-20 130 C 70 40, 170 45, 255 125 C 325 190, 380 215, 445 160 L 445 295 L -20 295 Z" fill="url(#${u}r1)"/>
+        <path d="M-20 158 C 75 74, 175 78, 258 155 C 325 215, 380 236, 445 186 L 445 295 L -20 295 Z" fill="url(#${u}r2)"/>
+        <path d="M-20 186 C 80 108, 178 112, 260 184 C 322 238, 378 256, 445 212 L 445 295 L -20 295 Z" fill="url(#${u}r3)"/>
+        <path d="M-20 214 C 85 142, 182 146, 262 212 C 320 260, 376 274, 445 236 L 445 295 L -20 295 Z" fill="url(#${u}r1)" opacity="0.92"/>
+        <path d="M-20 242 C 90 176, 186 180, 264 240 C 318 280, 374 290, 445 260 L 445 295 L -20 295 Z" fill="url(#${u}r2)"/>
+      </svg>`,
+    },
+    {
+      id: "horizon",
+      prompt: "Psychedelic liquid desert sunset with melted cobalt, coral, and tangerine strata",
+      dims: "1024×1024",
+      svg: (
+        u,
+      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Psychedelic liquid desert sunset">
+        <defs>
+          <linearGradient id="${u}sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#3a0ca3"/>
+            <stop offset="45%" stop-color="#f72585"/>
+            <stop offset="100%" stop-color="#ffbe0b"/>
+          </linearGradient>
+          <radialGradient id="${u}orb" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#fff8d6"/>
+            <stop offset="70%" stop-color="#ffd166"/>
+            <stop offset="100%" stop-color="#ff6b35"/>
+          </radialGradient>
+        </defs>
+        <rect width="420" height="280" fill="url(#${u}sky)"/>
+        <circle cx="210" cy="112" r="54" fill="url(#${u}orb)"/>
+        <path d="M0 162 Q 105 128, 210 162 T 420 158 L 420 280 L 0 280 Z" fill="#ff595e"/>
+        <path d="M0 190 Q 105 154, 210 190 T 420 186 L 420 280 L 0 280 Z" fill="#7209b7"/>
+        <path d="M0 218 Q 105 186, 210 218 T 420 214 L 420 280 L 0 280 Z" fill="#1d3557"/>
+        <path d="M0 246 Q 105 220, 210 246 T 420 242 L 420 280 L 0 280 Z" fill="#06d6a0"/>
+      </svg>`,
+    },
+    {
+      id: "optics",
+      prompt: "Kinetic op-art concentric rings bending into electric cobalt, rose, and saffron",
+      dims: "1024×1024",
+      svg: (
+        u,
+      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kinetic op-art concentric rings">
+        <defs>
+          <linearGradient id="${u}op" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#fff1e6"/>
+            <stop offset="100%" stop-color="#fde2e4"/>
+          </linearGradient>
+        </defs>
+        <rect width="420" height="280" fill="url(#${u}op)"/>
+        <circle cx="210" cy="140" r="168" fill="#1d4ed8"/>
+        <circle cx="222" cy="140" r="140" fill="#ec4899"/>
+        <circle cx="234" cy="140" r="114" fill="#f97316"/>
+        <circle cx="244" cy="140" r="88" fill="#facc15"/>
+        <circle cx="252" cy="140" r="64" fill="#06b6d4"/>
+        <circle cx="258" cy="140" r="40" fill="#4338ca"/>
+        <circle cx="262" cy="140" r="18" fill="#fffbeb"/>
+      </svg>`,
+    },
+    {
+      id: "portal",
+      prompt: "Nested refractive glass arches casting prismatic coral and turquoise shadows",
+      dims: "1536×1024",
+      svg: (
+        u,
+      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nested refractive glass arches">
+        <defs>
+          <linearGradient id="${u}a1" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#fdf0d5"/>
+            <stop offset="100%" stop-color="#ffcdb2"/>
+          </linearGradient>
+          <linearGradient id="${u}a2" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#00bbf9"/>
+            <stop offset="100%" stop-color="#9b5de5"/>
+          </linearGradient>
+          <linearGradient id="${u}a3" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stop-color="#f15bb5"/>
+            <stop offset="100%" stop-color="#fee440"/>
+          </linearGradient>
+        </defs>
+        <rect width="420" height="280" fill="url(#${u}a1)"/>
+        <path d="M55 280 L55 125 A155 155 0 0 1 365 125 L365 280 Z" fill="url(#${u}a2)"/>
+        <path d="M105 280 L105 142 A105 105 0 0 1 315 142 L315 280 Z" fill="url(#${u}a3)"/>
+        <path d="M152 280 L152 162 A58 58 0 0 1 268 162 L268 280 Z" fill="#191923"/>
+        <circle cx="210" cy="158" r="24" fill="#00f5d4"/>
+      </svg>`,
+    },
+    {
+      id: "contours",
+      prompt: "Flowing psychedelic topographic contours in ultraviolet, acid lime, and coral",
+      dims: "1280×960",
+      svg: (
+        u,
+      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Flowing psychedelic topographic contours">
+        <defs>
+          <linearGradient id="${u}c1" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#240046"/>
+            <stop offset="100%" stop-color="#5a189a"/>
+          </linearGradient>
+        </defs>
+        <rect width="420" height="280" fill="url(#${u}c1)"/>
+        <path d="M-20 40 C 90 120, 180 -20, 290 60 C 360 110, 400 70, 440 40 L 440 120 C 360 175, 290 95, 210 140 C 120 190, 50 110, -20 150 Z" fill="#ff006e"/>
+        <path d="M-20 105 C 95 185, 195 45, 305 125 C 370 170, 405 135, 440 105 L 440 185 C 365 235, 285 160, 200 205 C 115 250, 45 170, -20 210 Z" fill="#fb5607"/>
+        <path d="M-20 170 C 100 245, 200 115, 315 190 C 375 230, 408 200, 440 175 L 440 250 C 365 290, 285 225, 195 265 C 110 295, 40 235, -20 265 Z" fill="#ccff00"/>
+        <circle cx="96" cy="76" r="28" fill="#00f5d4"/>
+      </svg>`,
+    },
+    {
+      id: "chrome",
+      prompt: "Floating iridescent orb above sunlit pastel monoliths, editorial art direction",
+      dims: "1024×1024",
+      svg: (
+        u,
+      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Floating iridescent orb above pastel monoliths">
+        <defs>
+          <linearGradient id="${u}mbg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#e0f2fe"/>
+            <stop offset="55%" stop-color="#fce7f3"/>
+            <stop offset="100%" stop-color="#fef3c7"/>
+          </linearGradient>
+          <radialGradient id="${u}sph" cx="35%" cy="30%" r="65%">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="30%" stop-color="#38bdf8"/>
+            <stop offset="68%" stop-color="#ec4899"/>
+            <stop offset="100%" stop-color="#4f46e5"/>
+          </radialGradient>
+        </defs>
+        <rect width="420" height="280" fill="url(#${u}mbg)"/>
+        <rect x="48" y="168" width="96" height="112" rx="8" fill="#1e1b4b"/>
+        <rect x="162" y="192" width="96" height="88" rx="8" fill="#be185d"/>
+        <rect x="276" y="152" width="96" height="128" rx="8" fill="#ea580c"/>
+        <circle cx="210" cy="106" r="56" fill="url(#${u}sph)"/>
+      </svg>`,
+    },
+  ];
+
+  const renderSet = (prefix: string, ariaHidden: boolean) =>
+    slides
+      .map(
+        (s) => `
+          <figure class="carousel-card"${ariaHidden ? ' aria-hidden="true"' : ""}>
+            <div class="carousel-art">${s.svg(`${prefix}_${s.id}_`)}</div>
+            <figcaption class="carousel-caption">
+              <span class="carousel-prompt">“${escapeHtml(s.prompt)}”</span>
+              <span class="carousel-dims mono">${escapeHtml(s.dims)}</span>
+            </figcaption>
+          </figure>
+        `,
+      )
+      .join("");
+
+  return `
+    <section class="carousel-section" aria-label="Generated image gallery">
+      <div class="carousel-viewport">
+        <div class="carousel-track">
+          ${renderSet("a", false)}
+          ${renderSet("b", true)}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
   const activeSlot = getActiveTierSlot(variant.pricing_model);
   const priceText = formatMoney(variant.price_cents, variant.currency);
@@ -247,10 +444,10 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
     })
     .join("");
 
-  return `<div class="pricing-grid" id="pricing-models">${html}</div>`;
+  return `<div class="pricing-grid">${html}</div>`;
 }
 
-function layout(brandName: string, title: string, activeNav: string, ctaLabel: string, body: string): string {
+function layout(brandName: string, title: string, activeNav: string, ctaHref: string, body: string): string {
   const safeBrand = escapeHtml(brandName);
   const safeTitle = escapeHtml(title);
   const navItem = (href: string, label: string, key: string) =>
@@ -269,19 +466,20 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
   <style>
     :root {
       --bg: #ffffff;
-      --bg-warm: #f7f6f2;
-      --bg-code: #f5f5f4;
+      --bg-warm: #faf3ec;
+      --bg-code: #f6f4f0;
       --ink: #111111;
-      --ink-secondary: #52525b;
-      --ink-muted: #71717a;
-      --border: #e4e4e7;
+      --ink-secondary: #4a4a52;
+      --ink-muted: #767680;
+      --border: #e7e2dc;
       --border-strong: #111111;
-      --accent: #2563eb;
+      --accent: #d90479;
+      --accent-warm: #ea580c;
 
       --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-      --radius: 12px;
+      --radius: 14px;
       --radius-pill: 999px;
     }
 
@@ -310,10 +508,15 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
     .num { font-feature-settings: "tnum" 1; }
     .muted { color: var(--ink-secondary); }
 
-    /* Header — simple, light, zero chrome */
+    /* Header — clean, minimal, single solid pill CTA */
     .site-header {
-      background: var(--bg);
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 30;
     }
 
     .nav-bar {
@@ -333,15 +536,12 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       letter-spacing: -0.025em;
     }
 
-    .brand-square {
-      width: 22px;
-      height: 22px;
-      border-radius: 5px;
-      background: var(--ink);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      color: #ffffff;
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #ff3d68 0%, #ff7a18 52%, #7209b7 100%);
+      display: inline-block;
     }
 
     .nav-links {
@@ -362,12 +562,12 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       color: var(--ink);
     }
 
-    /* Buttons — crisp solid pill & simple outline */
+    /* Buttons */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 10px 20px;
+      padding: 10px 22px;
       border-radius: var(--radius-pill);
       font-family: var(--font-sans);
       font-size: 14px;
@@ -402,7 +602,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
     }
 
     .btn-sm {
-      padding: 8px 16px;
+      padding: 8px 18px;
       font-size: 13.5px;
     }
 
@@ -414,7 +614,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       font-size: 14px;
       font-weight: 600;
       color: var(--ink);
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid rgba(17, 17, 17, 0.25);
       padding-bottom: 2px;
     }
 
@@ -422,11 +622,11 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       border-bottom-color: var(--ink);
     }
 
-    /* Hero — clean warm band, big clear typography, above-the-fold pricing */
-    .hero-band {
-      background: var(--bg-warm);
+    /* Artistic warm-chromatic hero wash (clean, airy, zero clutter) */
+    .hero-canvas {
+      background: linear-gradient(155deg, #fdf3ea 0%, #fae4d7 48%, #f3e8fa 100%);
       border-bottom: 1px solid var(--border);
-      padding: 36px 0 40px;
+      padding: 40px 0 36px;
     }
 
     .hero-top {
@@ -435,26 +635,25 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       justify-content: space-between;
       gap: 32px;
       flex-wrap: wrap;
-      margin-bottom: 28px;
     }
 
     .hero-copy {
-      max-width: 640px;
+      max-width: 650px;
     }
 
     .eyebrow {
       font-size: 12px;
       font-weight: 600;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.09em;
       text-transform: uppercase;
       color: var(--accent);
       margin: 0 0 10px;
     }
 
     h1 {
-      font-size: clamp(2.2rem, 4.4vw, 3.35rem);
+      font-size: clamp(2.25rem, 4.6vw, 3.45rem);
       font-weight: 700;
-      line-height: 1.08;
+      line-height: 1.06;
       letter-spacing: -0.035em;
       margin: 0 0 12px;
       color: var(--ink);
@@ -471,11 +670,101 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
     .hero-actions {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 16px;
       flex-wrap: wrap;
     }
 
-    /* Three Pricing Models — clean, flat, calm, above the fold */
+    /* Rolling artistic image + prompt carousel right before pricing */
+    .carousel-section {
+      padding: 28px 0 0;
+      overflow: hidden;
+    }
+
+    .carousel-viewport {
+      width: 100%;
+      overflow: hidden;
+      mask-image: linear-gradient(to right, transparent 0%, #000 5%, #000 95%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 5%, #000 95%, transparent 100%);
+    }
+
+    .carousel-track {
+      display: flex;
+      gap: 18px;
+      width: max-content;
+      animation: lumen-roll 44s linear infinite;
+    }
+
+    .carousel-track:hover {
+      animation-play-state: paused;
+    }
+
+    @keyframes lumen-roll {
+      from { transform: translateX(0); }
+      to { transform: translateX(calc(-50% - 9px)); }
+    }
+
+    .carousel-card {
+      margin: 0;
+      width: 310px;
+      flex-shrink: 0;
+    }
+
+    .carousel-art {
+      width: 310px;
+      height: 206px;
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: #ffffff;
+    }
+
+    .carousel-art svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .carousel-caption {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 9px;
+      padding: 0 2px;
+    }
+
+    .carousel-prompt {
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: var(--ink-secondary);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .carousel-dims {
+      font-size: 11px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      padding-top: 2px;
+    }
+
+    /* Pricing band — clean & immediately readable */
+    .pricing-band {
+      padding: 40px 0 56px;
+      background: var(--bg);
+      scroll-margin-top: 72px;
+    }
+
+    .pricing-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
     .pricing-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -494,6 +783,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
 
     .tier-card.is-active {
       border: 1.5px solid var(--border-strong);
+      background: #fffdfb;
     }
 
     .tier-head {
@@ -598,19 +888,27 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       margin-top: auto;
     }
 
-    /* Main Content — open whitespace, no unnecessary boxes */
+    /* Main Content — open whitespace, zero card clutter */
     .page-body {
-      padding: 64px 0 88px;
+      padding: 48px 0 88px;
     }
 
-    .section + .section {
-      margin-top: 64px;
-      padding-top: 56px;
+    .section {
+      padding-top: 52px;
       border-top: 1px solid var(--border);
     }
 
+    .section + .section {
+      margin-top: 56px;
+    }
+
+    .section-first {
+      padding-top: 0;
+      border-top: none;
+    }
+
     h2 {
-      font-size: clamp(1.6rem, 2.6vw, 2.1rem);
+      font-size: clamp(1.55rem, 2.5vw, 2.05rem);
       font-weight: 700;
       line-height: 1.15;
       letter-spacing: -0.03em;
@@ -626,12 +924,12 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
 
     .section-intro {
       max-width: 56ch;
-      margin: 0 0 32px;
+      margin: 0 0 30px;
       color: var(--ink-secondary);
       font-size: 15px;
     }
 
-    /* Workflow — simple 4-column typographic strip, zero boxes */
+    /* Workflow — simple 4-column typographic strip */
     .workflow-row {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -641,7 +939,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
     .workflow-num {
       font-family: var(--font-mono);
       font-size: 12px;
-      color: var(--ink-muted);
+      color: var(--accent-warm);
       margin-bottom: 10px;
     }
 
@@ -657,57 +955,11 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       color: var(--ink);
     }
 
-    /* Visual Gallery + Code — simple rounded frames & flat light code block */
     .two-col {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 44px;
       align-items: start;
-    }
-
-    .gallery-row {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-      margin-bottom: 36px;
-    }
-
-    .gallery-item {
-      margin: 0;
-    }
-
-    .gallery-frame {
-      border-radius: var(--radius);
-      overflow: hidden;
-      background: var(--bg-warm);
-      aspect-ratio: 4 / 3;
-    }
-
-    .gallery-frame svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-
-    .gallery-caption {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-      margin-top: 10px;
-      font-size: 13px;
-    }
-
-    .gallery-caption span:first-child {
-      font-weight: 500;
-      color: var(--ink);
-    }
-
-    .gallery-caption span:last-child {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      white-space: nowrap;
     }
 
     /* Clean flat code block */
@@ -749,7 +1001,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       border-radius: 4px;
     }
 
-    /* Simple open tables */
+    /* Open tables */
     table {
       width: 100%;
       border-collapse: collapse;
@@ -776,7 +1028,6 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       padding-right: 0;
     }
 
-    /* Open FAQ / Detail rows */
     .plain-list {
       border-top: 1px solid var(--border);
     }
@@ -800,7 +1051,6 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
       margin-right: 8px;
     }
 
-    /* Active plan detail column on /pricing */
     .plan-detail-box {
       background: var(--bg-warm);
       border: 1px solid var(--border);
@@ -844,13 +1094,19 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
     @media (max-width: 920px) {
       .pricing-grid { grid-template-columns: 1fr; }
       .workflow-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .gallery-row { grid-template-columns: 1fr; }
       .two-col { grid-template-columns: 1fr; gap: 32px; }
     }
 
     @media (max-width: 600px) {
       .workflow-row { grid-template-columns: 1fr; }
       .nav-cta { display: none; }
+      .carousel-card { width: 260px; }
+      .carousel-art { width: 260px; height: 174px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .carousel-track { animation: none; }
+      .carousel-viewport { overflow-x: auto; }
     }
   </style>
 </head>
@@ -858,9 +1114,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
   <header class="site-header">
     <div class="container nav-bar">
       <a href="/" class="brand">
-        <span class="brand-square" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="12" height="12" rx="2"/><circle cx="8" cy="8" r="2.5"/></svg>
-        </span>
+        <span class="brand-mark" aria-hidden="true"></span>
         <span>${safeBrand}</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
@@ -869,7 +1123,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaLabel: s
         ${navItem("/docs", "Docs", "docs")}
         <a href="/llms.txt" class="nav-link mono">llms.txt</a>
       </nav>
-      <a href="/pricing" class="btn btn-primary btn-sm nav-cta">${escapeHtml(ctaLabel)}</a>
+      <a href="${escapeHtml(ctaHref)}" class="btn btn-primary btn-sm nav-cta">Try it out</a>
     </div>
   </header>
 
@@ -896,7 +1150,7 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
   const remainingAfterFirst = variant.units_included !== null ? Math.max(0, variant.units_included - 1) : 99;
 
   const body = `
-    <div class="hero-band">
+    <div class="hero-canvas">
       <div class="container">
         <section class="hero-top">
           <div class="hero-copy">
@@ -908,18 +1162,29 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
             </p>
           </div>
           <div class="hero-actions">
-            <a href="#pricing-models" class="btn btn-primary">Explore pricing</a>
+            <a href="#pricing-models" class="btn btn-primary">Try it out</a>
             <a href="/docs" class="text-link">Connect an agent →</a>
           </div>
         </section>
-
-        <section aria-label="Pricing models">
-          ${renderPricingCardsGrid(variant, true)}
-        </section>
       </div>
+
+      ${renderArtCarousel()}
     </div>
 
-    <div class="page-body">
+    <section class="pricing-band" id="pricing-models" aria-label="Pricing models">
+      <div class="container">
+        <div class="pricing-header">
+          <div>
+            <p class="eyebrow" style="margin-bottom:4px;">Pricing Models</p>
+            <h2 style="margin:0;">Three ways for agents to buy.</h2>
+          </div>
+          <a href="/pricing" class="text-link">Full plan details →</a>
+        </div>
+        ${renderPricingCardsGrid(variant, true)}
+      </div>
+    </section>
+
+    <div class="page-body" style="padding-top:0;">
       <div class="container">
         <section class="section">
           <p class="eyebrow">Autonomous Workflow</p>
@@ -957,71 +1222,11 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
         </section>
 
         <section class="section">
-          <p class="eyebrow">Model · lumen-flux-pro</p>
-          <h2>Production visuals over plain HTTP.</h2>
-          <p class="section-intro">
-            High-resolution hero banners, studio packshots, and editorial graphics up to 2048×2048 px with 1.2s median latency.
-          </p>
-
-          <div class="gallery-row">
-            <figure class="gallery-item">
-              <div class="gallery-frame">
-                <svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Editorial sunrise landscape">
-                  <defs>
-                    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#f6d5c3"/>
-                      <stop offset="55%" stop-color="#eab69f"/>
-                      <stop offset="100%" stop-color="#d49a89"/>
-                    </linearGradient>
-                  </defs>
-                  <rect width="400" height="300" fill="url(#g1)"/>
-                  <circle cx="290" cy="96" r="36" fill="#fff7ed"/>
-                  <path d="M0 215 L108 148 L215 196 L320 132 L400 176 L400 300 L0 300 Z" fill="#475569"/>
-                  <path d="M0 245 L145 186 L275 232 L400 182 L400 300 L0 300 Z" fill="#1e293b"/>
-                </svg>
-              </div>
-              <figcaption class="gallery-caption">
-                <span>Editorial landscape</span>
-                <span>1536×1024</span>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-item">
-              <div class="gallery-frame">
-                <svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Minimalist ceramic studio packshot">
-                  <rect width="400" height="300" fill="#e9e7e1"/>
-                  <ellipse cx="200" cy="236" rx="88" ry="16" fill="#d4d1c7"/>
-                  <rect x="148" y="88" width="104" height="142" rx="18" fill="#1f2937"/>
-                  <rect x="176" y="64" width="48" height="24" rx="5" fill="#374151"/>
-                  <rect x="164" y="138" width="72" height="34" rx="3" fill="#f7f6f2"/>
-                </svg>
-              </div>
-              <figcaption class="gallery-caption">
-                <span>Studio product packshot</span>
-                <span>1024×1024</span>
-              </figcaption>
-            </figure>
-
-            <figure class="gallery-item">
-              <div class="gallery-frame">
-                <svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architectural composition">
-                  <rect width="400" height="300" fill="#dbeafe"/>
-                  <circle cx="145" cy="150" r="82" fill="#2563eb"/>
-                  <rect x="180" y="72" width="136" height="168" rx="6" fill="#0f172a"/>
-                  <circle cx="248" cy="156" r="34" fill="#f8fafc"/>
-                </svg>
-              </div>
-              <figcaption class="gallery-caption">
-                <span>Brand graphic asset</span>
-                <span>1280×960</span>
-              </figcaption>
-            </figure>
-          </div>
-
           <div class="two-col">
             <div>
-              <h3>Single endpoint, predictable JSON</h3>
-              <p class="muted" style="margin:0 0 20px;">
+              <p class="eyebrow">API · lumen-flux-pro</p>
+              <h2>Single endpoint, predictable JSON.</h2>
+              <p class="muted" style="margin:0 0 22px;">
                 Pass your Bearer key in the <code>Authorization</code> header. No SDK required, no session cookies, and full commercial rights on every rendered image.
               </p>
               <table>
@@ -1044,7 +1249,7 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "prompt": "Nordic alpine ridge at sunrise, editorial framing",
+    "prompt": "Pleated iridescent silk waves in vermilion, magenta, and amber",
     "width": 1536,
     "height": 1024,
     "style": "editorial"
@@ -1113,13 +1318,7 @@ export function renderHomePage(brandName: string, publicUrl: string, variant: Va
     </div>
   `;
 
-  return layout(
-    brandName,
-    "AI Image Generation, Built for Agents",
-    "home",
-    `Get API key · ${priceText}`,
-    body,
-  );
+  return layout(brandName, "AI Image Generation, Built for Agents", "home", "#pricing-models", body);
 }
 
 export function renderPricingPage(brandName: string, variant: Variant): string {
@@ -1128,7 +1327,7 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
   const items = plan.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("");
 
   const body = `
-    <div class="hero-band">
+    <div class="hero-canvas">
       <div class="container">
         <section class="hero-top">
           <div class="hero-copy">
@@ -1139,14 +1338,16 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
             </p>
           </div>
         </section>
-
-        <section aria-label="Pricing models">
-          ${renderPricingCardsGrid(variant, false)}
-        </section>
       </div>
     </div>
 
-    <div class="page-body">
+    <section class="pricing-band" id="pricing-models" aria-label="Pricing models">
+      <div class="container">
+        ${renderPricingCardsGrid(variant, false)}
+      </div>
+    </section>
+
+    <div class="page-body" style="padding-top:0;">
       <div class="container">
         <section class="section">
           <div class="two-col">
@@ -1224,13 +1425,13 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
     </div>
   `;
 
-  return layout(brandName, "Pricing", "pricing", `Buy now · ${priceText}`, body);
+  return layout(brandName, "Pricing", "pricing", "#pricing-models", body);
 }
 
 export function renderDocsPage(brandName: string, publicUrl: string): string {
   const safeUrl = escapeHtml(publicUrl);
   const body = `
-    <div class="hero-band">
+    <div class="hero-canvas">
       <div class="container">
         <div class="hero-copy">
           <p class="eyebrow">API Reference · v1</p>
@@ -1245,7 +1446,7 @@ export function renderDocsPage(brandName: string, publicUrl: string): string {
 
     <div class="page-body">
       <div class="container">
-        <section class="section">
+        <section class="section section-first">
           <div class="two-col">
             <div>
               <h3><span class="method-label">POST</span><code>/api/checkout</code></h3>
@@ -1315,7 +1516,7 @@ export function renderDocsPage(brandName: string, publicUrl: string): string {
     </div>
   `;
 
-  return layout(brandName, "API Documentation", "docs", "View pricing", body);
+  return layout(brandName, "API Documentation", "docs", "/#pricing-models", body);
 }
 
 export function renderSuccessPage(params: {
@@ -1349,7 +1550,7 @@ export function renderSuccessPage(params: {
             <pre><code>curl -X POST ${safeUrl}/v1/images/generate \\
   -H "Authorization: Bearer ${escapeHtml(params.apiKey.api_key)}" \\
   -H "Content-Type: application/json" \\
-  -d '{"prompt":"Clean alpine landscape hero banner","width":1536,"height":1024}'</code></pre>
+  -d '{"prompt":"Pleated iridescent silk waves in vermilion and amber","width":1536,"height":1024}'</code></pre>
           </div>
         </div>
       </div>
@@ -1368,7 +1569,7 @@ export function renderSuccessPage(params: {
       </div>
     `;
 
-  return layout(params.brandName, "Order Confirmation", "pricing", "API docs", body);
+  return layout(params.brandName, "Order Confirmation", "pricing", "/#pricing-models", body);
 }
 
 export function renderLlmsTxt(brandName: string, publicUrl: string, variant: Variant): string {
