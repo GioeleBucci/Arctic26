@@ -31,6 +31,31 @@ export interface RunBuyerAgentOptions {
   llmClient?: LlmClient;
   toolchain?: AgentToolchain;
   now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function defaultRunnerSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/**
+ * Keeps the system prompt, user mission, and the latest turns intact while compacting
+ * older verbose tool dumps so 24-step browser runs never blow out input tokens or timeouts.
+ */
+function buildCompactedMessages(messages: ChatMessage[], recentKeepCount = 8): ChatMessage[] {
+  if (messages.length <= recentKeepCount + 2) return messages;
+  const cutoff = messages.length - recentKeepCount;
+  return messages.map((msg, idx) => {
+    if (idx < 2 || idx >= cutoff || msg.role !== "tool" || msg.content.length <= 700) {
+      return msg;
+    }
+    return {
+      ...msg,
+      content: `${msg.content.slice(0, 520)}\n...[earlier ${msg.name} output compacted]`,
+    };
+  });
 }
 
 export function buildAgentSystemPrompt(config: AgentRunConfig): string {
@@ -122,8 +147,11 @@ export async function runBuyerAgent(
 ): Promise<AgentExecutionOutput> {
   const config = parseAgentRunConfig(rawConfig);
   const now = options.now ?? (() => new Date());
+  const sleep = options.sleep ?? defaultRunnerSleep;
   const startedAt = now().toISOString();
-  const deadlineMs = now().getTime() + config.timeout_ms;
+  const startDelayMs = config.start_delay_ms ?? 0;
+  // Deadline starts after any configured launch stagger so staggered VMs get their full execution budget.
+  const deadlineMs = now().getTime() + startDelayMs + config.timeout_ms;
 
   const llm: LlmClient =
     options.llmClient ??
@@ -152,6 +180,9 @@ export async function runBuyerAgent(
   let stepCounter = 0;
 
   try {
+    if (startDelayMs > 0) {
+      await sleep(startDelayMs);
+    }
     for (let turn = 0; turn < config.max_steps; turn += 1) {
       const remainingMs = deadlineMs - now().getTime();
       if (remainingMs <= 0) {
@@ -160,12 +191,13 @@ export async function runBuyerAgent(
       }
 
       const isFinalTurn = turn === config.max_steps - 1;
-      const callTimeoutMs = Math.max(1000, Math.min(60_000, remainingMs));
+      const callTimeoutMs = Math.max(1000, Math.min(120_000, remainingMs));
+      const requestMessages = buildCompactedMessages(messages);
       let response: ChatCompletionResponse;
       if (isFinalTurn) {
         try {
           response = await llm.complete({
-            messages,
+            messages: requestMessages,
             tools: AGENT_TOOL_DEFINITIONS,
             toolChoice: { type: "function", function: { name: "finish_mission" } },
             seed: config.seed + turn,
@@ -179,7 +211,7 @@ export async function runBuyerAgent(
               content: "This is your final step. Call finish_mission now with your decision and reasoning.",
             });
             response = await llm.complete({
-              messages,
+              messages: buildCompactedMessages(messages),
               tools: AGENT_TOOL_DEFINITIONS,
               toolChoice: "auto",
               seed: config.seed + turn,
@@ -191,7 +223,7 @@ export async function runBuyerAgent(
         }
       } else {
         response = await llm.complete({
-          messages,
+          messages: requestMessages,
           tools: AGENT_TOOL_DEFINITIONS,
           toolChoice: "auto",
           seed: config.seed + turn,
@@ -350,6 +382,7 @@ export async function runBuyerAgent(
 
   const endedAt = now().toISOString();
   const usage = llm.getUsage();
+  const effectiveModel = llm.getActiveModel?.() || config.llm.model;
   const observedVendors = toolchain.getObservedVendors();
 
   let run: AgentRunRecord;
@@ -365,7 +398,7 @@ export async function runBuyerAgent(
         persona_id: config.persona.persona_id,
         persona_label: config.persona.persona_label,
         prompt_variant: config.persona.prompt_variant,
-        model: config.llm.model,
+        model: effectiveModel,
         budget_cents: config.persona.budget_cents,
       },
       mission: config.mission,
@@ -391,7 +424,7 @@ export async function runBuyerAgent(
         persona_id: config.persona.persona_id,
         persona_label: config.persona.persona_label,
         prompt_variant: config.persona.prompt_variant,
-        model: config.llm.model,
+        model: effectiveModel,
         budget_cents: config.persona.budget_cents,
       },
       mission: config.mission,
@@ -417,7 +450,7 @@ export async function runBuyerAgent(
         persona_id: config.persona.persona_id,
         persona_label: config.persona.persona_label,
         prompt_variant: config.persona.prompt_variant,
-        model: config.llm.model,
+        model: effectiveModel,
         budget_cents: config.persona.budget_cents,
       },
       mission: config.mission,
@@ -442,7 +475,7 @@ export async function runBuyerAgent(
       run_id: config.run_id,
       experiment_id: config.experiment_id,
       variant_id: config.variant_id,
-      model: config.llm.model,
+      model: effectiveModel,
       seed: config.seed,
       started_at: startedAt,
       ended_at: endedAt,

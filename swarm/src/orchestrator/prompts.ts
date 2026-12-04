@@ -18,6 +18,9 @@ export interface VerdaModelSpec {
   price_per_1m_in_cents: number;
   price_per_1m_out_cents: number;
   reasoning_effort?: "low" | "medium" | "high";
+  max_tokens?: number;
+  /** Observed Verda tenant RPM quota used to weight primary assignment and failover order. */
+  rpm_limit?: number;
 }
 
 /**
@@ -104,18 +107,12 @@ export const DEFAULT_VERDA_BASE_URL = "https://inference.verda.com/v1";
  */
 export const DEFAULT_VERDA_MODELS: readonly VerdaModelSpec[] = [
   {
-    id: "kimi-k3-1-pro",
-    label: "Kimi K3.1 Pro (Verda)",
-    temperature: 0.4,
-    reasoning_effort: "low",
-    price_per_1m_in_cents: 60,
-    price_per_1m_out_cents: 240,
-  },
-  {
     id: "deepseek-4-1-flash-1017",
     label: "DeepSeek 4.1 Flash (Verda)",
     temperature: 0.4,
     reasoning_effort: "low",
+    max_tokens: 2048,
+    rpm_limit: 100,
     price_per_1m_in_cents: 25,
     price_per_1m_out_cents: 100,
   },
@@ -124,8 +121,20 @@ export const DEFAULT_VERDA_MODELS: readonly VerdaModelSpec[] = [
     label: "GLM 5.4 (Verda)",
     temperature: 0.4,
     reasoning_effort: "low",
+    max_tokens: 2048,
+    rpm_limit: 80,
     price_per_1m_in_cents: 40,
     price_per_1m_out_cents: 160,
+  },
+  {
+    id: "kimi-k3-1-pro",
+    label: "Kimi K3.1 Pro (Verda)",
+    temperature: 0.4,
+    reasoning_effort: "low",
+    max_tokens: 2048,
+    rpm_limit: 40,
+    price_per_1m_in_cents: 60,
+    price_per_1m_out_cents: 240,
   },
 ];
 

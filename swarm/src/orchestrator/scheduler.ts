@@ -63,6 +63,8 @@ export interface PlannedAgentRun {
 export interface PlanAssignmentsOptions {
   agentCount: number;
   models?: readonly VerdaModelSpec[];
+  /** Optional fallback pool appended to each agent's llm.fallback_models for 429 failover. */
+  fallbackModelPool?: readonly VerdaModelSpec[];
   personas?: readonly PersonaTemplate[];
   missions?: readonly string[];
   promptVariant?: number;
@@ -221,12 +223,41 @@ export function planAgentAssignments(
     throw new Error(`agentCount must be a positive integer; received ${String(options.agentCount)}.`);
   }
   const models = options.models && options.models.length > 0 ? options.models : DEFAULT_VERDA_MODELS;
+  const fallbackPool =
+    options.fallbackModelPool && options.fallbackModelPool.length > 0
+      ? options.fallbackModelPool
+      : models.length > 1
+        ? models
+        : DEFAULT_VERDA_MODELS;
   const personas = options.personas && options.personas.length > 0 ? options.personas : DEFAULT_PERSONAS;
   const missions = options.missions && options.missions.length > 0 ? options.missions : DEFAULT_MISSIONS;
   const baseUrl = options.verdaBaseUrl ?? process.env.VERDA_BASE_URL ?? DEFAULT_VERDA_BASE_URL;
   const maxSteps = options.maxSteps ?? 15;
-  const timeoutMs = options.timeoutMs ?? 240_000;
+  const timeoutMs = options.timeoutMs ?? (options.browserMode === "playwright" ? 360_000 : 240_000);
   const headless = options.headless ?? false;
+
+  // Smooth weighted round-robin (Nginx SWRR) so every small wave interleaves across all
+  // independent Verda RPM buckets (e.g. 100:80:40 -> deepseek, glm, kimi, deepseek, glm, ...).
+  const modelWeights = models.map((m) => ({
+    spec: m,
+    weight: Math.max(1, Math.min(6, Math.round((m.rpm_limit ?? 60) / 20))),
+    current: 0,
+  }));
+  const totalWeight = modelWeights.reduce((sum, item) => sum + item.weight, 0);
+  const weightedModels: VerdaModelSpec[] = [];
+  for (let slot = 0; slot < totalWeight; slot += 1) {
+    let best = modelWeights[0];
+    for (const item of modelWeights) {
+      item.current += item.weight;
+      if (!best || item.current > best.current) {
+        best = item;
+      }
+    }
+    if (best) {
+      best.current -= totalWeight;
+      weightedModels.push(best.spec);
+    }
+  }
 
   const prng = createPrng(experiment.seed);
   const plans: PlannedAgentRun[] = [];
@@ -263,12 +294,26 @@ export function planAgentAssignments(
         : sampledPromptVariant;
     const budgetCents =
       options.budgetCentsOverride !== undefined ? options.budgetCentsOverride : persona.budget_cents;
-    const model = prng.pick(models);
+    const model = weightedModels[i % weightedModels.length] ?? prng.pick(models);
+    const fallbackModels = [...fallbackPool]
+      .filter((fb) => fb.id !== model.id)
+      .sort((a, b) => (b.rpm_limit ?? 60) - (a.rpm_limit ?? 60))
+      .map((fb) => ({
+        model: fb.id,
+        temperature: fb.temperature,
+        reasoning_effort: fb.reasoning_effort,
+        max_tokens: fb.max_tokens ?? 2048,
+        price_per_1m_in_cents: fb.price_per_1m_in_cents,
+        price_per_1m_out_cents: fb.price_per_1m_out_cents,
+      }));
     const mission = prng.pick(missions);
     const runSeed = prng.nextInt(0x7fffffff);
     const runId = makeContractId("run", `${prng.nextAlnum(8)}${i + 1}`);
     // Seeded neutral organic search rank between positions 2 and 5 (0-indexed 1..4).
     const spliceRankIndex = 1 + prng.nextInt(4);
+    // Stagger large batches across short waves so 10-50 agents do not spike RPM in the same second.
+    const startDelayMs =
+      options.agentCount > 4 ? Math.min(45_000, Math.floor(i / 4) * 3_500 + prng.nextInt(1_200)) : 0;
 
     const extraHeadersByOrigin: Record<string, Record<string, string>> | undefined = normalizedTargetOrigin
       ? {
@@ -293,8 +338,10 @@ export function planAgentAssignments(
         base_url: baseUrl,
         temperature: model.temperature,
         reasoning_effort: model.reasoning_effort,
+        max_tokens: model.max_tokens ?? 2048,
         price_per_1m_in_cents: model.price_per_1m_in_cents,
         price_per_1m_out_cents: model.price_per_1m_out_cents,
+        fallback_models: fallbackModels.length > 0 ? fallbackModels : undefined,
       },
       persona: {
         persona_id: persona.persona_id,
@@ -315,6 +362,7 @@ export function planAgentAssignments(
       },
       max_steps: maxSteps,
       timeout_ms: timeoutMs,
+      ...(startDelayMs > 0 ? { start_delay_ms: startDelayMs } : {}),
       sandbox_id: null,
       search_endpoint: options.searchEndpoint,
       search_splice: searchSplice,

@@ -18,6 +18,15 @@ export interface CorporateCard {
   country: string;
 }
 
+export interface AgentFallbackModelConfig {
+  model: string;
+  temperature?: number;
+  reasoning_effort?: "low" | "medium" | "high";
+  max_tokens?: number;
+  price_per_1m_in_cents: number;
+  price_per_1m_out_cents: number;
+}
+
 export interface AgentLlmConfig {
   model: string;
   base_url: string;
@@ -26,6 +35,8 @@ export interface AgentLlmConfig {
   max_tokens?: number;
   price_per_1m_in_cents: number;
   price_per_1m_out_cents: number;
+  /** Independent sibling models on the same provider to fail over to when the primary hits HTTP 429. */
+  fallback_models?: AgentFallbackModelConfig[];
 }
 
 export interface AgentPersonaConfig {
@@ -80,6 +91,8 @@ export interface AgentRunConfig {
   browser: AgentBrowserConfig;
   max_steps: number;
   timeout_ms: number;
+  /** Optional launch stagger inside the agent process so large Boat batches do not spike RPM at t=0. */
+  start_delay_ms?: number;
   sandbox_id?: string | null;
   search_endpoint?: string;
   search_splice?: SearchSpliceConfig;
@@ -229,6 +242,51 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
   const priceIn = assertNonNegativeInt(raw.llm.price_per_1m_in_cents, "llm.price_per_1m_in_cents");
   const priceOut = assertNonNegativeInt(raw.llm.price_per_1m_out_cents, "llm.price_per_1m_out_cents");
 
+  let fallbackModels: AgentFallbackModelConfig[] | undefined;
+  if (raw.llm.fallback_models !== undefined) {
+    if (!Array.isArray(raw.llm.fallback_models)) {
+      throw new Error("Invalid AgentRunConfig.llm.fallback_models: expected array.");
+    }
+    fallbackModels = raw.llm.fallback_models.map((item, idx) => {
+      if (!isRecord(item)) {
+        throw new Error(`Invalid AgentRunConfig.llm.fallback_models[${idx}]: expected object.`);
+      }
+      const fbModel = assertNonEmptyString(item.model, `llm.fallback_models[${idx}].model`);
+      const fbTemp = item.temperature;
+      if (
+        fbTemp !== undefined &&
+        (typeof fbTemp !== "number" || !Number.isFinite(fbTemp) || fbTemp < 0 || fbTemp > 2)
+      ) {
+        throw new Error(`Invalid AgentRunConfig.llm.fallback_models[${idx}].temperature.`);
+      }
+      const fbEffort = item.reasoning_effort;
+      if (fbEffort !== undefined && fbEffort !== "low" && fbEffort !== "medium" && fbEffort !== "high") {
+        throw new Error(`Invalid AgentRunConfig.llm.fallback_models[${idx}].reasoning_effort.`);
+      }
+      const fbMaxTokens = item.max_tokens;
+      if (
+        fbMaxTokens !== undefined &&
+        (typeof fbMaxTokens !== "number" || !Number.isInteger(fbMaxTokens) || fbMaxTokens <= 0)
+      ) {
+        throw new Error(`Invalid AgentRunConfig.llm.fallback_models[${idx}].max_tokens.`);
+      }
+      return {
+        model: fbModel,
+        temperature: fbTemp,
+        reasoning_effort: fbEffort,
+        max_tokens: fbMaxTokens,
+        price_per_1m_in_cents: assertNonNegativeInt(
+          item.price_per_1m_in_cents,
+          `llm.fallback_models[${idx}].price_per_1m_in_cents`,
+        ),
+        price_per_1m_out_cents: assertNonNegativeInt(
+          item.price_per_1m_out_cents,
+          `llm.fallback_models[${idx}].price_per_1m_out_cents`,
+        ),
+      };
+    });
+  }
+
   if (!isRecord(raw.persona)) {
     throw new Error("Invalid AgentRunConfig.persona: expected object.");
   }
@@ -355,6 +413,14 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     targetMatcher = { origins, vendor_names: vendorNames };
   }
 
+  const startDelayMs = raw.start_delay_ms;
+  if (
+    startDelayMs !== undefined &&
+    (typeof startDelayMs !== "number" || !Number.isInteger(startDelayMs) || startDelayMs < 0)
+  ) {
+    throw new Error("Invalid AgentRunConfig.start_delay_ms: expected non-negative integer.");
+  }
+
   return {
     run_id,
     experiment_id,
@@ -368,6 +434,7 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
       max_tokens: maxTokens,
       price_per_1m_in_cents: priceIn,
       price_per_1m_out_cents: priceOut,
+      fallback_models: fallbackModels,
     },
     persona: {
       persona_id: assertNonEmptyString(raw.persona.persona_id, "persona.persona_id"),
@@ -392,6 +459,7 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
     },
     max_steps: assertPositiveInt(raw.max_steps, "max_steps"),
     timeout_ms: assertPositiveInt(raw.timeout_ms, "timeout_ms"),
+    start_delay_ms: startDelayMs,
     sandbox_id: sandboxId,
     search_endpoint: searchEndpoint,
     search_splice: searchSplice,

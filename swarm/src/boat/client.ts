@@ -208,7 +208,7 @@ export class BoatClient {
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.sleep = options.sleep ?? defaultSleep;
-    this.maxRetries = options.maxRetries ?? 3;
+    this.maxRetries = options.maxRetries ?? 6;
   }
 
   private async requestJson(
@@ -244,12 +244,34 @@ export class BoatClient {
         return { status: 404, data: {} };
       }
 
-      if ((response.status === 429 || response.status === 503) && attempt < this.maxRetries) {
-        const retryAfterSeconds = parseRetryAfter(response.headers.get("retry-after"));
+      if (
+        (response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504) &&
+        attempt < this.maxRetries
+      ) {
+        let retryAfterSeconds = parseRetryAfter(response.headers.get("retry-after"));
+        if (retryAfterSeconds === null) {
+          try {
+            const errText = await response.text();
+            const parsedErr: unknown = JSON.parse(errText);
+            if (isRecord(parsedErr)) {
+              const rawSec =
+                readNumber(parsedErr.retryAfterSeconds) ??
+                readNumber(parsedErr.retry_after_s) ??
+                (isRecord(parsedErr.error) ? readNumber(parsedErr.error.retry_after_s) : null);
+              if (rawSec !== null && rawSec >= 0) retryAfterSeconds = rawSec;
+            }
+          } catch {
+            // Ignore non-JSON error bodies.
+          }
+        }
+        const jitterMs = Math.round(Math.random() * 900);
         const delayMs =
           retryAfterSeconds !== null
-            ? Math.max(250, retryAfterSeconds * 1000)
-            : Math.min(10_000, 500 * 2 ** attempt);
+            ? Math.max(250, Math.min(65_000, retryAfterSeconds * 1000))
+            : Math.min(16_000, 600 * 2 ** attempt) + jitterMs;
         attempt += 1;
         await this.sleep(delayMs);
         continue;

@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 import { AgentRun } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import { extractAgentOutputFromStdout, RESULT_END_MARKER, RESULT_START_MARKER } from "../agent/config.ts";
-import { type ChatCompletionResponse, type LlmClient, VerdaLlmClient } from "../agent/llm.ts";
+import {
+  type ChatCompletionResponse,
+  type LlmClient,
+  parseBodyRetryAfterMs,
+  parseDurationHeaderMs,
+  VerdaLlmClient,
+} from "../agent/llm.ts";
 import { classifyDecisionOutcome, runBuyerAgent } from "../agent/runner.ts";
 import {
   BrowserAgentToolchain,
@@ -631,5 +637,164 @@ describe("agent runner, Verda LLM client, and tools", () => {
     expect(peakInFlight).toBe(2);
     expect(output.run.outcome).toBe("bought_competitor");
     expect(output.run.chosen_vendor).toBe("VendorA");
+  });
+
+  it("parses Verda Go duration headers and JSON retry_after_s bodies without truncating 60s resets", () => {
+    expect(parseDurationHeaderMs("7s")).toBe(7_000);
+    expect(parseDurationHeaderMs("1m5s")).toBe(65_000);
+    expect(parseDurationHeaderMs("500ms")).toBe(500);
+    expect(parseDurationHeaderMs("60")).toBe(60_000);
+    expect(
+      parseBodyRetryAfterMs(
+        JSON.stringify({
+          error: {
+            type: "rate_limit_error",
+            code: "rate_limit_exceeded",
+            message: "rate limit exceeded: tenant rpm",
+            retry_after_s: 60,
+          },
+        }),
+      ),
+    ).toBe(60_000);
+  });
+
+  it("fails over immediately to a sibling Verda model on HTTP 429 tenant rpm without a 60s stall", async () => {
+    const modelsTried: string[] = [];
+    const sleeps: number[] = [];
+    let clockMs = 1_000_000;
+
+    const client = new VerdaLlmClient({
+      apiKey: "test_key",
+      config: {
+        model: "deepseek-4-1-flash-1017",
+        base_url: "https://inference.verda.com/v1",
+        temperature: 0.4,
+        price_per_1m_in_cents: 25,
+        price_per_1m_out_cents: 100,
+        fallback_models: [
+          { model: "glm-5-4", price_per_1m_in_cents: 40, price_per_1m_out_cents: 160 },
+          { model: "kimi-k3-1-pro", price_per_1m_in_cents: 60, price_per_1m_out_cents: 240 },
+        ],
+      },
+      now: () => clockMs,
+      random: () => 0.5,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clockMs += ms;
+      },
+      fetchImpl: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { model?: string; max_tokens?: number };
+        modelsTried.push(parsed.model ?? "");
+        expect(parsed.max_tokens).toBe(2048);
+
+        if (parsed.model === "deepseek-4-1-flash-1017") {
+          return new Response(
+            JSON.stringify({
+              error: {
+                type: "rate_limit_error",
+                code: "rate_limit_exceeded",
+                message: "rate limit exceeded: tenant rpm",
+                retry_after_s: 60,
+              },
+            }),
+            { status: 429, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "Recovered on GLM 5.4" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1000, completion_tokens: 100 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    const result = await client.complete({
+      messages: [{ role: "user", content: "Compare prices" }],
+      tools: [],
+      timeoutMs: 90_000,
+    });
+
+    expect(result.content).toBe("Recovered on GLM 5.4");
+    expect(result.modelUsed).toBe("glm-5-4");
+    expect(client.getActiveModel()).toBe("glm-5-4");
+    expect(modelsTried).toEqual(["deepseek-4-1-flash-1017", "glm-5-4"]);
+    // Should only sleep a brief jitter (< 1s), NOT wait 60s on deepseek!
+    expect(sleeps.length).toBe(1);
+    expect(sleeps[0]).toBeLessThan(1_000);
+  });
+
+  it("waits for the soonest Verda cooldown when all models return 429, then succeeds", async () => {
+    const sleeps: number[] = [];
+    let clockMs = 2_000_000;
+    let callCount = 0;
+
+    const client = new VerdaLlmClient({
+      apiKey: "test_key",
+      config: {
+        model: "deepseek-4-1-flash-1017",
+        base_url: "https://inference.verda.com/v1",
+        temperature: 0.4,
+        price_per_1m_in_cents: 25,
+        price_per_1m_out_cents: 100,
+        fallback_models: [{ model: "glm-5-4", price_per_1m_in_cents: 40, price_per_1m_out_cents: 160 }],
+      },
+      now: () => clockMs,
+      random: () => 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clockMs += ms;
+      },
+      fetchImpl: async (_url, init) => {
+        callCount += 1;
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+        if (callCount === 1) {
+          return new Response(JSON.stringify({ error: { retry_after_s: 60 } }), {
+            status: 429,
+            headers: { "x-ratelimit-reset-requests": "60s" },
+          });
+        }
+        if (callCount === 2) {
+          return new Response(JSON.stringify({ error: { retry_after_s: 12 } }), {
+            status: 429,
+            headers: { "x-ratelimit-reset-requests": "12s" },
+          });
+        }
+        expect(parsed.model).toBe("glm-5-4");
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "Succeeded after cooldown" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 400, completion_tokens: 50 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    const result = await client.complete({
+      messages: [{ role: "user", content: "Compare prices" }],
+      tools: [],
+      timeoutMs: 90_000,
+    });
+
+    expect(result.content).toBe("Succeeded after cooldown");
+    expect(callCount).toBe(3);
+    expect(sleeps.some((ms) => ms >= 11_000 && ms <= 15_000)).toBe(true);
+  });
+
+  it("distributes large batches across Verda models with fallback_models and launch stagger", () => {
+    const exp = createExperiment({ name: "Large Batch", seed: 77 });
+    const plans = planAgentAssignments(exp, { agentCount: 25, browserMode: "playwright" });
+    const counts = new Map<string, number>();
+    for (const p of plans) {
+      counts.set(p.config.llm.model, (counts.get(p.config.llm.model) ?? 0) + 1);
+      expect(p.config.llm.fallback_models?.length).toBe(2);
+      expect(p.config.llm.fallback_models?.some((fb) => fb.model === p.config.llm.model)).toBe(false);
+    }
+    expect(counts.size).toBe(3);
+    expect(new Set(plans.slice(0, 6).map((p) => p.config.llm.model)).size).toBe(3);
+    expect(counts.get("deepseek-4-1-flash-1017") ?? 0).toBeGreaterThan(counts.get("kimi-k3-1-pro") ?? 0);
+    expect(plans.some((p) => (p.config.start_delay_ms ?? 0) > 0)).toBe(true);
   });
 });

@@ -28,9 +28,6 @@ The credit code for the event is in the Notion brief (`docs/context.md`). Do not
 
 Verified live against `https://inference.verda.com/v1`:
 
-- Live `GET /v1/models` confirmed active models: `deepseek-4-1-flash-1017`, `glm-5-4`, and `kimi-k3-1-pro`.
-- Implemented the OpenAI-compatible Verda Inference client in `swarm/src/agent/llm.ts` (`n: 1`,
-  top-level parameters only, seeded calls, integer `cost_cents` tracking).
-
-**Next step:** run live buyer agents across multiple Verda model families and record real token and
-cost metrics per run.
+- Live `GET /v1/models` and `/v1/chat/completions` headers confirmed active models and independent per-model tenant RPM buckets: `deepseek-4-1-flash-1017` (100 RPM, 3M TPM), `glm-5-4` (80 RPM, 3M TPM), and `kimi-k3-1-pro` (40 RPM, 3M TPM) — 220 RPM combined.
+- Upgraded `VerdaLlmClient` in `swarm/src/agent/llm.ts` (`n: 1`, `max_tokens: 2048` default, top-level parameters only, seeded calls, per-model integer `cost_cents` tracking) with `x-ratelimit-reset-*` and JSON `retry_after_s` parsing (up to 65s), proactive `x-ratelimit-remaining-requests` pacing, randomized jitter, and automatic cross-model failover across sibling Verda models on HTTP 429.
+- Updated `planAgentAssignments` (`swarm/src/orchestrator/scheduler.ts`) and `dashboard/src/App.tsx` to distribute batches weighted by RPM across all available Verda models with launch staggering and fallback pools.

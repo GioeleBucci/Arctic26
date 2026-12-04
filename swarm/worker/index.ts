@@ -379,7 +379,7 @@ async function executeSingleAgentInWorker(params: {
       from: boatSnapshot,
       type: vmType,
       count: 1,
-      ttlSeconds: 600,
+      ttlSeconds: 720,
       noEnv: true,
     });
     const sandbox = created[0];
@@ -985,9 +985,14 @@ export async function handleSwarmWorkerRequest(
       }
 
       const runningExp = await repo.saveExperiment({ ...experiment, status: "running" }, agentCount);
+      const requestedModels = resolveModels(body.models);
       const plans = planAgentAssignments(runningExp, {
         agentCount,
-        models: resolveModels(body.models),
+        models: requestedModels,
+        fallbackModelPool:
+          requestedModels && requestedModels.length > 1
+            ? requestedModels
+            : [...(requestedModels ?? []), ...DEFAULT_VERDA_MODELS],
         personas: personasOverride,
         promptVariant: promptVariantOverride,
         budgetCentsOverride,
@@ -1038,12 +1043,37 @@ export async function handleSwarmWorkerRequest(
         typeof body.max_concurrency === "number" &&
         Number.isInteger(body.max_concurrency) &&
         body.max_concurrency >= 1
-          ? Math.min(25, body.max_concurrency)
+          ? Math.min(mode === "boat" ? 10 : 25, body.max_concurrency)
           : mode === "local"
             ? 12
-            : 10;
+            : 8;
 
       const dispatchAll = async (): Promise<void> => {
+        // Respect Boat's starts-per-minute quota (typically 30/min) when dispatching large Boat batches
+        // so VMs 31..50 are paced cleanly instead of failing with HTTP 429 or stranding the experiment.
+        let boatLaunchSpacingMs = 0;
+        if (mode === "boat" && plans.length > 15 && boatApiKey) {
+          try {
+            const limits = await new BoatClient({ apiKey: boatApiKey, fetchImpl }).getLimits();
+            const safeRate = Math.max(1, limits.startsPerMinute - 3);
+            if (plans.length > Math.max(1, limits.minuteRemaining - 2)) {
+              boatLaunchSpacingMs = Math.ceil(60_000 / safeRate);
+            }
+          } catch {
+            boatLaunchSpacingMs = 2_200;
+          }
+        }
+        let nextLaunchSlotAt = Date.now();
+        const acquireBoatLaunchSlot = async (): Promise<void> => {
+          if (boatLaunchSpacingMs <= 0) return;
+          const nowMs = Date.now();
+          const waitMs = Math.max(0, nextLaunchSlotAt - nowMs);
+          nextLaunchSlotAt = Math.max(nowMs, nextLaunchSlotAt) + boatLaunchSpacingMs;
+          if (waitMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+          }
+        };
+
         let nextIdx = 0;
         const workerCount = Math.min(plans.length, maxConcurrency);
         const runWorker = async (): Promise<void> => {
@@ -1053,6 +1083,7 @@ export async function handleSwarmWorkerRequest(
             nextIdx += 1;
             const plan = plans[idx];
             if (!plan) return;
+            await acquireBoatLaunchSlot();
             const traceUrl = `${origin}${publicPrefix}/traces/${encodeURIComponent(runningExp.id)}/${encodeURIComponent(plan.runId)}`;
             try {
               // Fan out each agent to its own Worker invocation so subrequest limits apply per agent.
