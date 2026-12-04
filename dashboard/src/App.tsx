@@ -1306,11 +1306,11 @@ export function App() {
         <header className="hero-topbar">
           <div className="brand hero-brand">
             <img
-              src="/calibre-icon.png"
+              src="/calibre-icon.gif"
               alt=""
               className="brand-icon"
-              width={22}
-              height={22}
+              width={24}
+              height={24}
               aria-hidden="true"
             />
             <span className="wordmark">CALIBRE</span>
@@ -1454,11 +1454,11 @@ export function App() {
         <div className="brand-left">
           <button type="button" className="brand" onClick={returnToLanding}>
             <img
-              src="/calibre-icon.png"
+              src="/calibre-icon.gif"
               alt=""
               className="brand-icon"
-              width={20}
-              height={20}
+              width={22}
+              height={22}
               aria-hidden="true"
             />
             <span className="wordmark">CALIBRE</span>

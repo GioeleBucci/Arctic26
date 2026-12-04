@@ -58,6 +58,14 @@ export function LoadingPanel({ agentTarget, durationMs }: { agentTarget: number;
 
   return (
     <div className="loading-panel mono" role="status" aria-live="polite">
+      <img
+        src="/calibre-icon.gif"
+        alt=""
+        className="loading-icon"
+        width={40}
+        height={40}
+        aria-hidden="true"
+      />
       <span className="loading-k">DEPLOYING BUYER AGENTS</span>
       <strong className="loading-v">
         {formatCount(deployed)}
