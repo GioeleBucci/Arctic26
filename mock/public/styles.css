@@ -1,37 +1,40 @@
 :root {
-  --stone-50: #faf9f5;
-  --stone-200: #e4e0d5;
-  --ink-950: #141413;
-  --ink-500: #6b6860;
-  font-family: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: var(--ink-950);
-  background: var(--stone-50);
+  --bg-canvas: #08090d;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --text-primary: #f5f7fb;
+  --text-secondary: #9ca5b8;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
 }
 
 body {
   margin: 0;
   line-height: 1.6;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
 }
 
 nav,
 main {
-  max-width: 1080px;
+  max-width: 1160px;
   margin: 0 auto;
-  padding: 24px;
+  padding: 20px 24px;
 }
 
 nav {
-  border-bottom: 1px solid var(--stone-200);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 nav a {
   margin-right: 24px;
-  color: var(--ink-500);
+  color: var(--text-secondary);
   text-decoration: none;
   font-size: 0.875rem;
   font-weight: 500;
 }
 
 nav a:hover {
-  color: var(--ink-950);
+  color: var(--text-primary);
 }
