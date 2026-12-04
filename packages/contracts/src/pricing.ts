@@ -70,6 +70,11 @@ export const ApplyPriceRequest = z.object({
   updated_by: z.string().min(1).max(120).default("pricing-agent"),
   experiment_id: Id("exp").nullable().optional(),
   creem_strategy: z.enum(["auto", "patch_existing", "create_new"]).default("auto"),
+  /**
+   * True when Calibre set the price from a swarm run. The site then shows it as a dynamic price.
+   * A price set by hand (the site's /admin page) is not dynamic.
+   */
+  dynamic: z.boolean().default(false),
 });
 export type ApplyPriceRequest = z.infer<typeof ApplyPriceRequest>;
 
