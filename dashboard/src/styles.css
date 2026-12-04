@@ -2136,3 +2136,248 @@ button {
   color: var(--slate);
   line-height: 1.4;
 }
+
+/* 05 · DeepSeek Pricing Agent & Creem Hook */
+.pricing-agent-card {
+  margin-top: 18px;
+}
+
+.pa-primary-btn,
+.pa-apply-btn {
+  padding: 5px 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid var(--fjord);
+  background: var(--fjord);
+  color: var(--white);
+  border-radius: 4px;
+}
+
+.pa-apply-btn {
+  border-color: var(--pine);
+  background: var(--pine);
+}
+
+.pa-primary-btn:disabled,
+.pa-apply-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pa-primary-btn:hover:not(:disabled) {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+}
+
+.pa-apply-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.pa-active-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--snow);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+}
+
+.pa-active-strip strong {
+  display: block;
+  margin-top: 3px;
+  color: var(--fjord);
+  font-size: 13px;
+}
+
+.pa-k {
+  display: block;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.pa-active-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  color: var(--slate);
+  font-size: 10.5px;
+}
+
+.pa-site-link {
+  color: var(--cobalt);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.pa-error {
+  padding: 10px 12px;
+  font-size: 11px;
+  color: var(--shock);
+  background: rgba(201, 58, 43, 0.06);
+  border-left: 2px solid var(--shock);
+}
+
+.pa-decision-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+}
+
+.pa-decision-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 10.5px;
+}
+
+.pa-verdict-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pa-verdict-badge {
+  padding: 2px 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.pa-verdict-badge.is-update {
+  background: var(--cobalt);
+  color: var(--white);
+}
+
+.pa-verdict-badge.is-keep {
+  background: var(--pine);
+  color: var(--white);
+}
+
+.pa-conf,
+.pa-model {
+  color: var(--slate);
+}
+
+.pa-summary {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fjord);
+  line-height: 1.45;
+}
+
+.pa-proposed {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--snow);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+}
+
+.pa-proposed strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--cobalt);
+}
+
+.pa-impact {
+  color: var(--pine);
+  font-size: 11px;
+}
+
+.pa-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pa-change-row {
+  display: grid;
+  grid-template-columns: 140px 200px 1fr;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 11px;
+  background: var(--snow);
+  border-left: 2px solid var(--cobalt);
+}
+
+.pa-chg-field {
+  font-weight: 600;
+  color: var(--fjord);
+}
+
+.pa-chg-diff {
+  color: var(--slate);
+}
+
+.pa-chg-diff strong {
+  color: var(--cobalt);
+}
+
+.pa-chg-reason {
+  color: var(--slate);
+}
+
+.pa-reasons {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--fjord);
+  line-height: 1.45;
+}
+
+.pa-trace {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--slate);
+}
+
+.pa-trace-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pa-step-ok {
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.pa-step-err {
+  color: var(--shock);
+  font-weight: 600;
+}
+
+.pa-applied-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(11, 110, 91, 0.08);
+  border: 1px solid var(--pine);
+  color: var(--pine);
+  font-size: 11px;
+}

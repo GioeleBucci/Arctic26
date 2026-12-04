@@ -371,12 +371,12 @@ describe("Break-even cost floor", () => {
   });
 });
 
-describe("SwarmVisualizations Keenable post-run justification", () => {
-  it("renders causal rival insights, newly discovered swarm badges, and live Keenable pricing", () => {
+describe("SwarmVisualizations autonomous DeepSeek pricing agent & Creem hook", () => {
+  it("hides the separate Keenable justification card and renders the automatic DeepSeek + Creem update with Keenable context count", () => {
     const telemetry = buildLiveTelemetry(
       1,
       1,
-      25,
+      10,
       { pricePerImg: 0.026, packImages: 150, billingMode: "credits" },
       63,
       MOCK_COMPETITORS,
@@ -385,68 +385,131 @@ describe("SwarmVisualizations Keenable post-run justification", () => {
       [],
       true,
       true,
-      1,
+      2,
     );
+    const activeVariant = {
+      id: "var_credits390",
+      experiment_id: "exp_live01",
+      label: "Credit Pack, 150 images for 3.90 EUR",
+      pricing_model: "credits" as const,
+      price_cents: 390,
+      currency: "EUR",
+      unit: "150 images",
+      units_included: 150,
+      billing_period: null,
+      creem_product_id: "prod_1yvWOoXyZHTyzsAomTuRoj",
+    };
+    const activePrice = {
+      site: "LumenFrame",
+      site_url: "https://generative.derewah.workers.dev",
+      active_experiment_id: "exp_live01",
+      active_variant: activeVariant,
+      creem_mode: "test" as const,
+      creem_configured: true,
+      creem_active_product: {
+        id: "prod_1yvWOoXyZHTyzsAomTuRoj",
+        name: "LumenFrame - 150 images Credit Pack",
+        price_cents: 390,
+        currency: "EUR",
+        billing_type: "onetime",
+        billing_period: null,
+        status: "active",
+        description: null,
+      },
+      creem_products: [],
+      creem_error: null,
+      updated_at: "2026-12-03T12:45:00Z",
+      updated_by: "seed",
+      decision_rationale: "Initial seed.",
+      available_variants: [],
+      history: [],
+    };
     const html = renderToStaticMarkup(
       <SwarmVisualizations
         telemetry={telemetry}
         triedHistory={[]}
-        agentTarget={25}
-        youPct={60}
-        verifiedOrdersCount={1}
+        agentTarget={10}
+        youPct={50}
+        verifiedOrdersCount={2}
         isRunning={false}
         isConverged={true}
         swarmOnline={true}
         realOnly={true}
         boatNote={null}
         onLaunchBoatBatch={() => {}}
-        completedRunsCount={3}
-        keenableEnrich={{
+        keenableContextRivalsCount={3}
+        activeSitePrice={activePrice}
+        pricingDecision={{
           ok: true,
-          experiment_ids: ["exp_live01"],
-          summary: {
-            total_runs: 3,
-            bought_target: 1,
-            bought_competitor: 2,
-            built_it_myself: 0,
-            gave_up: 0,
-            target_share_pct: 33,
-            unique_competitors_seen: 1,
-            new_competitors_discovered: 1,
-            new_records_written: 2,
+          model_used: "deepseek-4-1-flash-1017",
+          tokens_in: 600,
+          tokens_out: 180,
+          active_price_before: activePrice,
+          decision: {
+            action: "update",
+            confidence: "high",
+            summary: "Switch to a €3.20 credit pack for 150 images to beat fal.ai.",
+            reasoning: ["Swarm conversion fell at €3.90 against fal.ai's 3c/img API."],
+            expected_impact: "Projected +25pp share recovery.",
+            config_changes: [
+              { field: "price_cents", from: "390", to: "320", reason: "Match competitive threshold." },
+            ],
+            recommended_pricing: {
+              pricing_model: "credits",
+              price_cents: 320,
+              currency: "EUR",
+              units_included: 150,
+              unit: "150 images",
+              billing_period: null,
+              label: "Credit Pack, 150 images for 3.20 EUR",
+            },
           },
-          insights: [
+          tool_trace: [
             {
-              vendor_name: "Together AI",
-              competitor: null,
-              discovered_now: true,
-              chosen_count: 2,
-              seen_count: 2,
-              share_of_runs_pct: 67,
-              latest_pricing: {
-                currency: "USD",
-                plan_name: "FLUX.1 API",
-                price_cents: 2,
-                unit: "image",
-                source: "keenable_fetch",
-                observed_at: "2026-12-04T09:00:00Z",
-                source_url: "https://www.together.ai/pricing",
-              },
-              recent_events: [],
-              agent_reasons: ["Together AI charges $0.02/image with no monthly subscription."],
-              explanation:
-                "2 of 3 buyer agents (67%) chose Together AI. Keenable (keenable_fetch) records FLUX.1 API at 0.02 USD/image.",
+              step: 1,
+              tool: "get_active_creem_price",
+              status: "ok",
+              summary: "Loaded €3.90 credits plan",
+              timestamp: "2026-12-04T11:30:00Z",
+            },
+            {
+              step: 2,
+              tool: "apply_creem_price",
+              status: "ok",
+              summary: "Creem patched: credits 3.20 EUR",
+              timestamp: "2026-12-04T11:30:04Z",
             },
           ],
-          errors: [],
+          applied: {
+            ok: true,
+            history_id: "chg_test1234",
+            previous_variant: activeVariant,
+            active_variant: {
+              ...activeVariant,
+              id: "var_cred320abc",
+              price_cents: 320,
+              creem_product_id: "prod_new_320",
+            },
+            creem_mode: "test",
+            creem_action: "patched",
+            creem_product: null,
+            site_url: "https://generative.derewah.workers.dev",
+            updated_at: "2026-12-04T11:31:00Z",
+          },
+          decided_at: "2026-12-04T11:30:05Z",
         }}
       />,
     );
 
-    expect(html).toContain("KEENABLE MARKET JUSTIFICATION");
-    expect(html).toContain("Together AI");
-    expect(html).toContain("NEW VIA SWARM");
-    expect(html).toContain("keenable_fetch");
-    expect(html).toContain("0.02 USD/image");
+    expect(html).not.toContain("KEENABLE MARKET JUSTIFICATION");
+    expect(html).toContain("AUTONOMOUS PRICING AGENT");
+    expect(html).toContain("KEENABLE CONTEXT: 3 RIVALS");
+    expect(html).toContain("prod_1yvWOoXyZHTyzsAomTuRoj");
+    expect(html).toContain("deepseek-4-1-flash-1017");
+    expect(html).toContain("PRICE UPDATED AUTOMATICALLY");
+    expect(html).toContain("get_active_creem_price");
+    expect(html).toContain("apply_creem_price");
+    expect(html).toContain("APPLIED LIVE TO CREEM (PATCHED)");
+    expect(html).toContain("prod_new_320");
   });
 });

@@ -792,3 +792,255 @@ describe("arctic26-dashboard single persistent run API", () => {
     expect(restartedJson.run.agentTarget).toBe(1);
   });
 });
+
+describe("arctic26-dashboard DeepSeek pricing decision agent & Creem hooks", () => {
+  const sampleActivePrice = {
+    site: "LumenFrame",
+    site_url: "https://generative.derewah.workers.dev",
+    active_experiment_id: "exp_live01",
+    active_variant: {
+      id: "var_credits390",
+      experiment_id: "exp_live01",
+      label: "Credit Pack, 150 images for 3.90 EUR",
+      pricing_model: "credits",
+      price_cents: 390,
+      currency: "EUR",
+      unit: "150 images",
+      units_included: 150,
+      billing_period: null,
+      creem_product_id: "prod_1yvWOoXyZHTyzsAomTuRoj",
+    },
+    creem_mode: "test",
+    creem_configured: true,
+    creem_active_product: {
+      id: "prod_1yvWOoXyZHTyzsAomTuRoj",
+      name: "LumenFrame - 150 images Credit Pack",
+      price_cents: 390,
+      currency: "EUR",
+      billing_type: "onetime",
+      billing_period: null,
+      status: "active",
+      description: "Includes 150 high-resolution API generations.",
+    },
+    creem_products: [],
+    creem_error: null,
+    updated_at: "2026-12-03T12:45:00Z",
+    updated_by: "seed",
+    decision_rationale: "Initial seed pricing.",
+    available_variants: [],
+    history: [],
+  };
+
+  it("returns 503 when VERDA_API_KEY is missing instead of faking a DeepSeek decision", async () => {
+    const { fetcher: mockService } = createMockFetcher(() => Response.json(sampleActivePrice));
+    const res = await handleDashboardRequest(
+      new Request("https://arctic26-dashboard.derewah.workers.dev/api/pricing-agent/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+      { DB: createStubDb(), MOCK_SERVICE: mockService },
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("verda_api_key_missing");
+  });
+
+  it("runs DeepSeek on Verda with Creem active-price and auto-apply hooks over MOCK_SERVICE", async () => {
+    const { fetcher: mockService, calls: mockCalls } = createMockFetcher((call) => {
+      if (call.method === "GET" && call.url.endsWith("/api/internal/creem/active-price")) {
+        return Response.json(sampleActivePrice);
+      }
+      if (call.method === "POST" && call.url.endsWith("/api/internal/creem/apply-price")) {
+        const parsed = JSON.parse(call.bodyText) as {
+          pricing_model: string;
+          price_cents: number;
+          currency: string;
+          units_included: number;
+          unit?: string;
+        };
+        return Response.json({
+          ok: true,
+          history_id: "chg_abc12345",
+          previous_variant: sampleActivePrice.active_variant,
+          active_variant: {
+            id: "var_cred320abc",
+            experiment_id: "exp_liveactive",
+            label: "Credit Pack, 150 images for 3.20 EUR",
+            pricing_model: parsed.pricing_model,
+            price_cents: parsed.price_cents,
+            currency: parsed.currency,
+            unit: parsed.unit ?? "150 images",
+            units_included: parsed.units_included,
+            billing_period: null,
+            creem_product_id: "prod_creem_updated_320",
+          },
+          creem_mode: "test",
+          creem_action: "patched",
+          creem_product: {
+            id: "prod_creem_updated_320",
+            name: "LumenFrame - 150 images Credit Pack",
+            price_cents: parsed.price_cents,
+            currency: parsed.currency,
+            billing_type: "onetime",
+            billing_period: null,
+            status: "active",
+            description: "Includes 150 high-resolution API generations.",
+          },
+          site_url: "https://generative.derewah.workers.dev",
+          updated_at: "2026-12-04T11:30:00Z",
+        });
+      }
+      return Response.json({ error: "unexpected" }, { status: 404 });
+    });
+
+    let verdaTurn = 0;
+    const verdaCalls: Array<{ url: string; model: string }> = [];
+    const mockVerdaFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      verdaCalls.push({ url, model: String(body.model ?? "") });
+      verdaTurn += 1;
+
+      if (verdaTurn === 1) {
+        return Response.json({
+          model: "deepseek-4-1-flash-1017",
+          usage: { prompt_tokens: 420, completion_tokens: 35 },
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: "call_get_price",
+                    type: "function",
+                    function: { name: "get_active_creem_price", arguments: "{}" },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+
+      return Response.json({
+        model: "deepseek-4-1-flash-1017",
+        usage: { prompt_tokens: 710, completion_tokens: 185 },
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_decide",
+                  type: "function",
+                  function: {
+                    name: "submit_pricing_decision",
+                    arguments: JSON.stringify({
+                      action: "update",
+                      confidence: "high",
+                      summary:
+                        "Drop the 150-image Credit Pack from €3.90 to €3.20 (€0.021/img) to beat fal.ai.",
+                      reasoning: [
+                        "Swarm buyers rejected €0.026/img in favor of fal.ai at €0.030/img pay-as-you-go.",
+                        "At €3.20 for 150 images, net revenue after Creem fees stays well above the €0.010/img floor.",
+                      ],
+                      expected_impact: "Projected +26pp agent share recovery with 48% unit margin.",
+                      config_changes: [
+                        {
+                          field: "price_cents",
+                          from: "390",
+                          to: "320",
+                          reason: "Undercut fal.ai while remaining profitable after Creem fees.",
+                        },
+                      ],
+                      recommended_pricing: {
+                        pricing_model: "credits",
+                        price_cents: 320,
+                        currency: "EUR",
+                        units_included: 150,
+                        unit: "150 images",
+                        billing_period: null,
+                        label: "Credit Pack, 150 images for 3.20 EUR",
+                      },
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    };
+
+    const env: Env = {
+      DB: createStubDb(),
+      MOCK_SERVICE: mockService,
+      VERDA_API_KEY: "verda_test_secret",
+    };
+
+    // 1. Read active Creem price endpoint.
+    const activeRes = await handleDashboardRequest(
+      new Request("https://arctic26-dashboard.derewah.workers.dev/api/pricing-agent/active-price"),
+      env,
+      mockVerdaFetch,
+    );
+    expect(activeRes.status).toBe(200);
+    const activeJson = (await activeRes.json()) as { active_variant: { price_cents: number } };
+    expect(activeJson.active_variant.price_cents).toBe(390);
+
+    // 2. Run DeepSeek pricing agent with auto_apply: true.
+    const decideRes = await handleDashboardRequest(
+      new Request("https://arctic26-dashboard.derewah.workers.dev/api/pricing-agent/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          unit_cost_eur: 0.01,
+          auto_apply: true,
+          keenable_enrich: {
+            summary: { total_runs: 10, bought_target: 4, bought_competitor: 6, target_share_pct: 40 },
+            insights: [
+              {
+                vendor_name: "fal.ai",
+                chosen_count: 6,
+                seen_count: 10,
+                share_of_runs_pct: 60,
+                explanation: "fal.ai dropped to 3c/img.",
+              },
+            ],
+          },
+        }),
+      }),
+      env,
+      mockVerdaFetch,
+    );
+    expect(decideRes.status).toBe(200);
+    const decided = (await decideRes.json()) as {
+      model_used: string;
+      tokens_in: number;
+      tokens_out: number;
+      decision: { action: string; recommended_pricing: { price_cents: number } };
+      tool_trace: Array<{ tool: string; status: string }>;
+      applied: { creem_action: string; active_variant: { creem_product_id: string } } | null;
+    };
+
+    expect(decided.model_used).toBe("deepseek-4-1-flash-1017");
+    expect(decided.tokens_in).toBe(1130);
+    expect(decided.tokens_out).toBe(220);
+    expect(decided.decision.action).toBe("update");
+    expect(decided.decision.recommended_pricing.price_cents).toBe(320);
+    expect(decided.tool_trace.map((t) => t.tool)).toEqual([
+      "get_active_creem_price",
+      "submit_pricing_decision",
+      "apply_creem_price",
+    ]);
+    expect(decided.applied?.creem_action).toBe("patched");
+    expect(decided.applied?.active_variant.creem_product_id).toBe("prod_creem_updated_320");
+    expect(verdaCalls[0]?.model).toBe("deepseek-4-1-flash-1017");
+    expect(
+      mockCalls.some((c) => c.method === "POST" && c.url.endsWith("/api/internal/creem/apply-price")),
+    ).toBe(true);
+  });
+});

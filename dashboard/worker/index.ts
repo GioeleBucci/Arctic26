@@ -1,4 +1,10 @@
-import { Experiment, Purchase, type Variant } from "@arctic/contracts";
+import { ApplyPriceRequest, Experiment, Purchase, type Variant } from "@arctic/contracts";
+import {
+  applyCreemPrice,
+  fetchActiveCreemPrice,
+  type PricingAgentDecideInput,
+  runPricingDecisionAgent,
+} from "./pricingAgent.ts";
 import { handlePersistentRunRequest } from "./run.ts";
 
 export interface Env {
@@ -6,6 +12,10 @@ export interface Env {
   SWARM_SERVICE?: Fetcher;
   MOCK_SERVICE?: Fetcher;
   SWARM_DEV_URL?: string;
+  VERDA_API_KEY?: string;
+  VERDA_BASE_URL?: string;
+  VERDA_PRICING_MODEL?: string;
+  MOCK_ADMIN_KEY?: string;
 }
 
 interface ExperimentDbRow {
@@ -243,6 +253,107 @@ export async function handleDashboardRequest(
 
   if (url.pathname === SIMULATION_PROXY_PREFIX || url.pathname.startsWith(`${SIMULATION_PROXY_PREFIX}/`)) {
     return handleSimulationProxy(request, url, method, env, fetchImpl);
+  }
+
+  if (method === "GET" && url.pathname === "/api/pricing-agent/active-price") {
+    try {
+      const active = await fetchActiveCreemPrice({
+        env,
+        requestHostname: url.hostname,
+        fetchImpl,
+      });
+      return Response.json(active, { headers: { "Cache-Control": "no-store" } });
+    } catch (err) {
+      return Response.json(
+        {
+          error: "creem_active_price_unavailable",
+          message: err instanceof Error ? err.message : "Failed to fetch active Creem price.",
+        },
+        { status: 502, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
+  if (method === "POST" && url.pathname === "/api/pricing-agent/decide") {
+    if (!env.VERDA_API_KEY?.trim()) {
+      return Response.json(
+        {
+          error: "verda_api_key_missing",
+          message:
+            "VERDA_API_KEY is not configured on arctic26-dashboard. Sync the VERDA_API_KEY GitHub secret to run DeepSeek on Verda.",
+        },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    let rawInput: PricingAgentDecideInput = {};
+    try {
+      const text = await request.text();
+      if (text.trim()) {
+        rawInput = JSON.parse(text) as PricingAgentDecideInput;
+      }
+    } catch {
+      return Response.json(
+        { error: "invalid_json", message: "Request body must be valid JSON." },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    try {
+      const result = await runPricingDecisionAgent({
+        input: rawInput,
+        env,
+        requestHostname: url.hostname,
+        fetchImpl,
+      });
+      return Response.json(result, { headers: { "Cache-Control": "no-store" } });
+    } catch (err) {
+      return Response.json(
+        {
+          error: "pricing_agent_failed",
+          message: err instanceof Error ? err.message : "DeepSeek pricing decision failed.",
+        },
+        { status: 502, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
+  if (method === "POST" && url.pathname === "/api/pricing-agent/apply") {
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return Response.json(
+        { error: "invalid_json", message: "Request body must be valid JSON." },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    const parsed = ApplyPriceRequest.safeParse(rawBody);
+    if (!parsed.success) {
+      return Response.json(
+        { error: "invalid_apply_price_request", details: parsed.error.flatten() },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    try {
+      const applied = await applyCreemPrice({
+        payload: parsed.data,
+        env,
+        requestHostname: url.hostname,
+        fetchImpl,
+      });
+      return Response.json(applied, { headers: { "Cache-Control": "no-store" } });
+    } catch (err) {
+      return Response.json(
+        {
+          error: "creem_apply_failed",
+          message: err instanceof Error ? err.message : "Failed to apply price on Creem and LumenFrame.",
+        },
+        { status: 502, headers: { "Cache-Control": "no-store" } },
+      );
+    }
   }
 
   if (method === "GET" && url.pathname === "/api/health") {

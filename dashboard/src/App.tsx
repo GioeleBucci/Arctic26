@@ -1,4 +1,9 @@
-import type { PricingModel } from "@arctic/contracts";
+import type {
+  ActiveSitePrice,
+  ApplyPriceResponse,
+  PricingAgentDecisionResponse,
+  PricingModel,
+} from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckoutPipeline } from "./components/CheckoutPipeline.tsx";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
@@ -41,6 +46,7 @@ import {
   type PersistentRunState,
   usePersistentRun,
 } from "./data/persistentRun.ts";
+import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -129,8 +135,14 @@ export function App() {
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [keenableEnrich, setKeenableEnrich] = useState<KeenableEnrichResponse | null>(null);
   const [keenableEnrichLoading, setKeenableEnrichLoading] = useState<boolean>(false);
-  const [keenableEnrichError, setKeenableEnrichError] = useState<string | null>(null);
-  const lastEnrichedSigRef = useRef<string>("");
+  const lastPostRunSigRef = useRef<string>("");
+  const [activeSitePrice, setActiveSitePrice] = useState<ActiveSitePrice | null>(null);
+  const [activeSitePriceLoading, setActiveSitePriceLoading] = useState<boolean>(false);
+  const [activeSitePriceError, setActiveSitePriceError] = useState<string | null>(null);
+  const [pricingDecision, setPricingDecision] = useState<PricingAgentDecisionResponse | null>(null);
+  const [pricingDecisionLoading, setPricingDecisionLoading] = useState<boolean>(false);
+  const [pricingDecisionError, setPricingDecisionError] = useState<string | null>(null);
+  const [pricingApplyResult, setPricingApplyResult] = useState<ApplyPriceResponse | null>(null);
 
   const glideRafRef = useRef<number>(0);
   const kickoffTimeoutRef = useRef<number>(0);
@@ -598,6 +610,11 @@ export function App() {
     setTriedHistory([]);
     triedHistoryRef.current = [];
     setBoatLaunchNote(null);
+    lastPostRunSigRef.current = "";
+    setKeenableEnrich(null);
+    setPricingDecision(null);
+    setPricingDecisionError(null);
+    setPricingApplyResult(null);
     try {
       await persistent.stopRun();
     } catch {
@@ -791,37 +808,92 @@ export function App() {
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
   const completedRuns = useMemo(() => displayableRuns.filter((r) => r.outcome !== null), [displayableRuns]);
   const liveBoatCompleted = swarm.selectedRuns.filter((r) => r.outcome !== null).length;
+  const swarmFinished =
+    completedRuns.length > 0 &&
+    (swarm.activeExperiment?.status === "done" ||
+      persistent.run.boatStatus === "done" ||
+      completedRuns.length >= agentTarget);
 
-  const triggerKeenableJustification = useCallback(
-    async (runsToEnrich: typeof completedRuns, force = false) => {
-      if (runsToEnrich.length === 0) return;
-      const sig = runsToEnrich.map((r) => `${r.id}:${r.outcome ?? ""}:${r.chosen_vendor ?? ""}`).join("|");
-      if (!force && sig === lastEnrichedSigRef.current) return;
-      lastEnrichedSigRef.current = sig;
-      setKeenableEnrichLoading(true);
-      setKeenableEnrichError(null);
+  const refreshActiveSitePrice = useCallback(async () => {
+    setActiveSitePriceLoading(true);
+    setActiveSitePriceError(null);
+    try {
+      const livePrice = await fetchActiveSitePrice();
+      setActiveSitePrice(livePrice);
+    } catch (err) {
+      setActiveSitePriceError(err instanceof Error ? err.message : "Failed to read active Creem price");
+    } finally {
+      setActiveSitePriceLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "running") return;
+    void refreshActiveSitePrice();
+  }, [phase, refreshActiveSitePrice]);
+
+  /**
+   * Autonomous post-run loop:
+   * 1. Silently enriches competitor pricing via Keenable as context for the pricing agent (not shown as a separate card).
+   * 2. Immediately runs DeepSeek on Verda with `auto_apply: true` to decide and push the winning price live on Creem & LumenFrame.
+   */
+  const runAutonomousPostSwarmUpdate = useCallback(
+    async (runsToProcess: typeof completedRuns, force = false) => {
+      const sig = `${swarm.activeExperiment?.id ?? "exp"}:${runsToProcess.map((r) => `${r.id}:${r.outcome ?? ""}:${r.chosen_vendor ?? ""}`).join("|")}`;
+      if (!force && sig === lastPostRunSigRef.current) return;
+      lastPostRunSigRef.current = sig;
+
+      let enrichContext: KeenableEnrichResponse | null = keenableEnrich;
+      if (runsToProcess.length > 0) {
+        setKeenableEnrichLoading(true);
+        try {
+          const enriched = await enrichMarketFromRuns(runsToProcess, {
+            maxNewVendors: 4,
+            includeTimeMachine: true,
+          });
+          enrichContext = enriched;
+          setKeenableEnrich(enriched);
+          if (enriched.summary.new_competitors_discovered > 0 || enriched.summary.new_records_written > 0) {
+            void refreshMarket();
+          }
+        } catch {
+          // Proceed with pricing decision even if Keenable enrichment is temporarily unreachable.
+        } finally {
+          setKeenableEnrichLoading(false);
+        }
+      }
+
+      setPricingDecisionLoading(true);
+      setPricingDecisionError(null);
+      setPricingApplyResult(null);
       try {
-        const res = await enrichMarketFromRuns(runsToEnrich, {
-          maxNewVendors: 4,
-          includeTimeMachine: true,
+        const res = await requestPricingDecision({
+          experiment: swarm.activeExperiment,
+          runs: runsToProcess,
+          keenable_enrich: enrichContext,
+          unit_cost_eur: unitCostEur,
+          auto_apply: true,
+          creem_strategy: "auto",
         });
-        setKeenableEnrich(res);
-        if (res.summary.new_competitors_discovered > 0 || res.summary.new_records_written > 0) {
-          void refreshMarket();
+        setPricingDecision(res);
+        setActiveSitePrice(res.active_price_before);
+        if (res.applied) {
+          setPricingApplyResult(res.applied);
+          void refreshActiveSitePrice();
         }
       } catch (err) {
-        setKeenableEnrichError(err instanceof Error ? err.message : "Keenable justification failed");
+        setPricingDecisionError(err instanceof Error ? err.message : "DeepSeek pricing agent failed");
       } finally {
-        setKeenableEnrichLoading(false);
+        setPricingDecisionLoading(false);
       }
     },
-    [refreshMarket],
+    [swarm.activeExperiment, keenableEnrich, unitCostEur, refreshMarket, refreshActiveSitePrice],
   );
 
   useEffect(() => {
-    if (!isMarket || completedRuns.length === 0) return;
-    void triggerKeenableJustification(completedRuns, false);
-  }, [isMarket, completedRuns, triggerKeenableJustification]);
+    if (phase !== "running" || !isMarket || !swarmFinished) return;
+    void runAutonomousPostSwarmUpdate(completedRuns, false);
+  }, [phase, isMarket, swarmFinished, completedRuns, runAutonomousPostSwarmUpdate]);
 
   const boatStatusSummary = useMemo(() => {
     const runState = persistent.run;
@@ -1298,11 +1370,17 @@ export function App() {
           realOnly={isMarket}
           boatNote={boatLaunchNote}
           onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
-          keenableEnrich={keenableEnrich}
-          keenableEnrichLoading={keenableEnrichLoading}
-          keenableEnrichError={keenableEnrichError}
-          completedRunsCount={completedRuns.length}
-          onRefreshKeenableEnrich={() => void triggerKeenableJustification(completedRuns, true)}
+          keenableContextLoading={keenableEnrichLoading}
+          keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
+          activeSitePrice={activeSitePrice}
+          activeSitePriceLoading={activeSitePriceLoading}
+          activeSitePriceError={activeSitePriceError}
+          pricingDecision={pricingDecision}
+          pricingDecisionLoading={pricingDecisionLoading}
+          pricingDecisionError={pricingDecisionError}
+          pricingApplyResult={pricingApplyResult}
+          onRefreshActiveSitePrice={() => void refreshActiveSitePrice()}
+          onTriggerAutoPricing={() => void runAutonomousPostSwarmUpdate(completedRuns, true)}
         />
       ) : null}
     </div>

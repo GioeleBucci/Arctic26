@@ -1,5 +1,5 @@
+import type { ActiveSitePrice, ApplyPriceResponse, PricingAgentDecisionResponse } from "@arctic/contracts";
 import type { LiveTelemetry, TriedPricePoint } from "../data/liveOptimizer.ts";
-import type { KeenableEnrichResponse } from "../data/marketSnapshot.ts";
 
 interface SwarmVisualizationsProps {
   telemetry: LiveTelemetry;
@@ -13,17 +13,28 @@ interface SwarmVisualizationsProps {
   realOnly?: boolean;
   boatNote: string | null;
   onLaunchBoatBatch: () => void;
-  keenableEnrich?: KeenableEnrichResponse | null;
-  keenableEnrichLoading?: boolean;
-  keenableEnrichError?: string | null;
-  completedRunsCount?: number;
-  onRefreshKeenableEnrich?: () => void;
+  keenableContextLoading?: boolean;
+  keenableContextRivalsCount?: number;
+  activeSitePrice?: ActiveSitePrice | null;
+  activeSitePriceLoading?: boolean;
+  activeSitePriceError?: string | null;
+  pricingDecision?: PricingAgentDecisionResponse | null;
+  pricingDecisionLoading?: boolean;
+  pricingDecisionError?: string | null;
+  pricingApplyResult?: ApplyPriceResponse | null;
+  onRefreshActiveSitePrice?: () => void;
+  onTriggerAutoPricing?: () => void;
 }
 
 function fmtCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
+}
+
+function formatCentsPrice(cents: number, currency: string): string {
+  const symbol = currency === "EUR" ? "€" : currency === "USD" ? "$" : `${currency} `;
+  return `${symbol}${(cents / 100).toFixed(2)}`;
 }
 
 export function SwarmVisualizations({
@@ -38,11 +49,17 @@ export function SwarmVisualizations({
   realOnly = false,
   boatNote,
   onLaunchBoatBatch,
-  keenableEnrich = null,
-  keenableEnrichLoading = false,
-  keenableEnrichError = null,
-  completedRunsCount = 0,
-  onRefreshKeenableEnrich,
+  keenableContextLoading = false,
+  keenableContextRivalsCount = 0,
+  activeSitePrice = null,
+  activeSitePriceLoading = false,
+  activeSitePriceError = null,
+  pricingDecision = null,
+  pricingDecisionLoading = false,
+  pricingDecisionError = null,
+  pricingApplyResult = null,
+  onRefreshActiveSitePrice,
+  onTriggerAutoPricing,
 }: SwarmVisualizationsProps) {
   const accent = isConverged ? "#0B6E5B" : "#1D4ED8";
 
@@ -184,90 +201,215 @@ export function SwarmVisualizations({
           </div>
         </div>
 
-        {/* 04 · POST-SIMULATION KEENABLE MARKET JUSTIFICATION */}
-        <div className="viz-card keenable-justify-card">
-          <div className="viz-head mono">
-            <strong>KEENABLE MARKET JUSTIFICATION</strong>
-            <div className="kj-head-actions">
-              <span>
-                {keenableEnrichLoading
-                  ? "ANALYZING AGENT RUNS WITH KEENABLE…"
-                  : keenableEnrich
-                    ? `${keenableEnrich.summary.unique_competitors_seen} RIVALS PROFILED · +${keenableEnrich.summary.new_competitors_discovered} NEWLY DISCOVERED`
-                    : "POST-RUN CAUSAL ATTRIBUTION"}
-              </span>
-              {onRefreshKeenableEnrich && completedRunsCount > 0 ? (
-                <button
-                  type="button"
-                  className="kj-refresh-btn mono"
-                  disabled={keenableEnrichLoading}
-                  onClick={onRefreshKeenableEnrich}
-                >
-                  {keenableEnrichLoading ? "Syncing…" : "Re-justify →"}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {keenableEnrichError ? (
-            <div className="kj-empty mono">Keenable enrichment unavailable: {keenableEnrichError}</div>
-          ) : !keenableEnrich || keenableEnrich.insights.length === 0 ? (
-            <div className="kj-empty mono">
-              {keenableEnrichLoading
-                ? "Profiling rivals discovered by buyer agents via Keenable Search, Fetch & Time Machine…"
-                : "Awaiting completed Boat/Verda AgentRun[] results — once agents settle, Keenable profiles every rival they chose and justifies why market share moved."}
-            </div>
-          ) : (
-            <div className="kj-body">
-              <div className="kj-summary mono">
-                <span>
-                  TARGET SHARE: <strong>{keenableEnrich.summary.target_share_pct}%</strong> (
-                  {keenableEnrich.summary.bought_target}/{keenableEnrich.summary.total_runs})
-                </span>
-                <span>
-                  BOUGHT RIVAL: <strong>{keenableEnrich.summary.bought_competitor}</strong>
-                </span>
-                <span>
-                  NEW RIVALS INDEXED: <strong>{keenableEnrich.summary.new_competitors_discovered}</strong>
-                </span>
+        {/* 04 · AUTONOMOUS DEEPSEEK PRICING AGENT & CREEM HOOK */}
+        {(() => {
+          const applied = pricingApplyResult ?? pricingDecision?.applied ?? null;
+          return (
+            <div className="viz-card pricing-agent-card">
+              <div className="viz-head mono">
+                <strong>AUTONOMOUS PRICING AGENT · CREEM HOOK</strong>
+                <div className="kj-head-actions">
+                  <span>
+                    {keenableContextLoading
+                      ? "GATHERING KEENABLE CONTEXT FOR AGENT…"
+                      : pricingDecisionLoading
+                        ? "DEEPSEEK DECIDING & UPDATING CREEM LIVE…"
+                        : applied
+                          ? `AUTO-APPLIED LIVE: ${formatCentsPrice(applied.active_variant.price_cents, applied.active_variant.currency)}`
+                          : activeSitePrice
+                            ? `LIVE: ${formatCentsPrice(activeSitePrice.active_variant.price_cents, activeSitePrice.active_variant.currency)} ${activeSitePrice.active_variant.pricing_model.toUpperCase()}`
+                            : activeSitePriceLoading
+                              ? "READING CREEM ACTIVE PRICE…"
+                              : "AUTO-RUNS AFTER SWARM COMPLETION"}
+                  </span>
+                  {onRefreshActiveSitePrice ? (
+                    <button
+                      type="button"
+                      className="kj-refresh-btn mono"
+                      disabled={activeSitePriceLoading}
+                      onClick={onRefreshActiveSitePrice}
+                    >
+                      {activeSitePriceLoading ? "Reading…" : "Sync Creem"}
+                    </button>
+                  ) : null}
+                  {onTriggerAutoPricing ? (
+                    <button
+                      type="button"
+                      className="pa-primary-btn mono"
+                      disabled={keenableContextLoading || pricingDecisionLoading}
+                      onClick={onTriggerAutoPricing}
+                    >
+                      {keenableContextLoading || pricingDecisionLoading
+                        ? "Updating…"
+                        : "Re-run auto-update →"}
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
-              <div className="kj-grid">
-                {keenableEnrich.insights.map((ins) => (
-                  <div key={ins.vendor_name} className="kj-item">
-                    <div className="kj-item-top mono">
-                      <div className="kj-vendor">
-                        <strong>{ins.vendor_name}</strong>
-                        {ins.discovered_now ? <span className="kj-badge-new">NEW VIA SWARM</span> : null}
-                      </div>
-                      <span className="kj-share">
-                        {ins.chosen_count > 0
-                          ? `${ins.chosen_count} bought (${ins.share_of_runs_pct}%)`
-                          : `${ins.seen_count} compared`}
+              <div className="kj-body">
+                {activeSitePriceError ? (
+                  <div className="pa-error mono">Creem active-price hook error: {activeSitePriceError}</div>
+                ) : activeSitePrice ? (
+                  <div className="pa-active-strip mono">
+                    <div>
+                      <span className="pa-k">ACTIVE LUMENFRAME OFFER</span>
+                      <strong>
+                        {formatCentsPrice(
+                          activeSitePrice.active_variant.price_cents,
+                          activeSitePrice.active_variant.currency,
+                        )}{" "}
+                        · {activeSitePrice.active_variant.pricing_model} ·{" "}
+                        {activeSitePrice.active_variant.units_included ?? "?"} img
+                        {activeSitePrice.active_variant.units_included
+                          ? ` (€${(activeSitePrice.active_variant.price_cents / 100 / activeSitePrice.active_variant.units_included).toFixed(3)}/img)`
+                          : ""}
+                      </strong>
+                    </div>
+                    <div className="pa-active-meta">
+                      <span>
+                        CREEM:{" "}
+                        <strong>
+                          {activeSitePrice.creem_active_product?.id ??
+                            activeSitePrice.active_variant.creem_product_id ??
+                            "unlinked"}
+                        </strong>{" "}
+                        ({activeSitePrice.creem_configured ? "test live" : "offline fallback"})
                       </span>
+                      <a
+                        href={`${activeSitePrice.site_url}/pricing`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="pa-site-link"
+                      >
+                        Verify live on {activeSitePrice.site} ↗
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="kj-empty mono">
+                    {activeSitePriceLoading
+                      ? "Querying Creem test store and LumenFrame active pricing config…"
+                      : "Click Sync Creem to read the currently live price from Creem and LumenFrame."}
+                  </div>
+                )}
+
+                {pricingDecisionError ? (
+                  <div className="pa-error mono">DeepSeek pricing agent error: {pricingDecisionError}</div>
+                ) : null}
+
+                {pricingDecision ? (
+                  <div className="pa-decision-box">
+                    <div className="pa-decision-top mono">
+                      <div className="pa-verdict-row">
+                        <span
+                          className={`pa-verdict-badge ${pricingDecision.decision.action === "update" ? "is-update" : "is-keep"}`}
+                        >
+                          {pricingDecision.decision.action === "update"
+                            ? "PRICE UPDATED AUTOMATICALLY"
+                            : "CURRENT PRICE KEPT"}
+                        </span>
+                        <span className="pa-conf">
+                          CONFIDENCE: {pricingDecision.decision.confidence.toUpperCase()}
+                        </span>
+                        {keenableContextRivalsCount > 0 ? (
+                          <span className="pa-conf">
+                            KEENABLE CONTEXT: {keenableContextRivalsCount} RIVALS
+                          </span>
+                        ) : null}
+                        <span className="pa-model">
+                          {pricingDecision.model_used} ·{" "}
+                          {pricingDecision.tokens_in + pricingDecision.tokens_out} tok
+                        </span>
+                      </div>
                     </div>
 
-                    <p className="kj-explain">{ins.explanation}</p>
+                    <p className="pa-summary">{pricingDecision.decision.summary}</p>
 
-                    {ins.latest_pricing ? (
-                      <div className="kj-price mono">
-                        <span>
-                          {ins.latest_pricing.plan_name}: {(ins.latest_pricing.price_cents / 100).toFixed(2)}{" "}
-                          {ins.latest_pricing.currency}/{ins.latest_pricing.unit}
-                        </span>
-                        <span className="kj-src">{ins.latest_pricing.source}</span>
+                    <div className="pa-proposed mono">
+                      <div>
+                        <span className="pa-k">SELECTED CONFIG</span>
+                        <strong>
+                          {formatCentsPrice(
+                            pricingDecision.decision.recommended_pricing.price_cents,
+                            pricingDecision.decision.recommended_pricing.currency,
+                          )}{" "}
+                          · {pricingDecision.decision.recommended_pricing.pricing_model} ·{" "}
+                          {pricingDecision.decision.recommended_pricing.units_included} img (€
+                          {(
+                            pricingDecision.decision.recommended_pricing.price_cents /
+                            100 /
+                            pricingDecision.decision.recommended_pricing.units_included
+                          ).toFixed(3)}
+                          /img)
+                        </strong>
+                      </div>
+                      <span className="pa-impact">{pricingDecision.decision.expected_impact}</span>
+                    </div>
+
+                    {pricingDecision.decision.config_changes.length > 0 ? (
+                      <div className="pa-changes">
+                        {pricingDecision.decision.config_changes.map((chg) => (
+                          <div key={`${chg.field}_${chg.from}_${chg.to}`} className="pa-change-row mono">
+                            <span className="pa-chg-field">{chg.field}</span>
+                            <span className="pa-chg-diff">
+                              {chg.from} → <strong>{chg.to}</strong>
+                            </span>
+                            <span className="pa-chg-reason">{chg.reason}</span>
+                          </div>
+                        ))}
                       </div>
                     ) : null}
 
-                    {ins.agent_reasons.length > 0 ? (
-                      <div className="kj-quote">“{ins.agent_reasons[0]}”</div>
+                    <ul className="pa-reasons">
+                      {pricingDecision.decision.reasoning.map((bullet) => (
+                        <li key={bullet}>{bullet}</li>
+                      ))}
+                    </ul>
+
+                    {pricingDecision.tool_trace.length > 0 ? (
+                      <div className="pa-trace mono">
+                        <span className="pa-k">CREEM HOOK TRACE</span>
+                        {pricingDecision.tool_trace.map((step) => (
+                          <div key={`${step.step}_${step.tool}`} className="pa-trace-row">
+                            <span className={step.status === "ok" ? "pa-step-ok" : "pa-step-err"}>
+                              #{step.step} {step.tool}
+                            </span>
+                            <span>{step.summary}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {applied ? (
+                      <div className="pa-applied-banner mono">
+                        <strong>
+                          ✓ APPLIED LIVE TO CREEM ({applied.creem_action.toUpperCase()}) &amp; LUMENFRAME
+                        </strong>
+                        <span>
+                          {formatCentsPrice(
+                            applied.active_variant.price_cents,
+                            applied.active_variant.currency,
+                          )}{" "}
+                          · {applied.active_variant.pricing_model} ·{" "}
+                          {applied.active_variant.creem_product_id ?? "local"} · {applied.history_id}
+                        </span>
+                      </div>
                     ) : null}
                   </div>
-                ))}
+                ) : (
+                  <div className="kj-empty mono">
+                    {keenableContextLoading
+                      ? "Ingesting Keenable competitor context silently for DeepSeek…"
+                      : pricingDecisionLoading
+                        ? "DeepSeek on Verda is reading the active Creem price and applying the optimal LumenFrame configuration…"
+                        : "When the swarm finishes, Keenable competitor context feeds directly into DeepSeek on Verda, which automatically updates the active price on Creem and LumenFrame."}
+                  </div>
+                )}
               </div>
             </div>
-          )}
-        </div>
+          );
+        })()}
       </div>
     </section>
   );
