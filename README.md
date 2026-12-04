@@ -128,12 +128,12 @@ the calibrated price.
 
 ## Built with
 
-| Sponsor      | What it does in CALIBRE                                                                       |
-| ------------ | --------------------------------------------------------------------------------------------- |
-| **Creem**    | Sells every tested price as a test product, takes the payment, and sends a signed webhook     |
-| **Keenable** | Gives the buyer agents web search, and keeps the history of competitor prices and launches   |
-| **Boat**     | Starts one Ubuntu sandbox per buyer agent from a saved image, and deletes it after the run    |
-| **Verda**    | Runs the open-weight models of the buyer agents, the judge and the pricing agent              |
+| Sponsor      | What it does in CALIBRE                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| **Creem**    | Sells every tested price as a test product, takes the payment, and sends a signed webhook  |
+| **Keenable** | Gives the buyer agents web search, and keeps the history of competitor prices and launches |
+| **Boat**     | Starts one Ubuntu sandbox per buyer agent from a saved image, and deletes it after the run |
+| **Verda**    | Runs the open-weight models of the buyer agents, the judge and the pricing agent           |
 
 ## Repository
 
@@ -143,17 +143,17 @@ the profile. The demo uses [`profiles/lumenframe`](profiles/lumenframe/). The pr
 [`profiles/example-transcription`](profiles/example-transcription/) shows a speech-to-text API priced per
 audio minute.
 
-| Path                                         | What it holds                                                                     |
-| -------------------------------------------- | --------------------------------------------------------------------------------- |
-| [`profiles/`](profiles/)                     | Product profiles                                                                  |
-| [`swarm/`](swarm/)                           | Experiments, the buyer agent, the Boat runner and the swarm Worker                |
-| [`mock/`](mock/)                             | The storefront, its Creem checkout and its webhook                                |
-| [`realtime/`](realtime/)                     | The live rooms that carry each agent's state to the dashboard                     |
-| [`market/`](market/)                         | The competitor history, built with Keenable                                       |
-| [`dashboard/`](dashboard/)                   | The dashboard: price map, live view, replays, pricing agent, Run on your product  |
-| [`packages/contracts/`](packages/contracts/) | The shared zod schemas, the product profile schema included, and fixtures         |
-| [`db/`](db/)                                 | The shared D1 migrations                                                          |
-| [`docs/`](docs/)                             | Product, demo, contracts, deploy, decisions and sponsor notes                     |
+| Path                                         | What it holds                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------------- |
+| [`profiles/`](profiles/)                     | Product profiles                                                                 |
+| [`swarm/`](swarm/)                           | Experiments, the buyer agent, the Boat runner and the swarm Worker               |
+| [`mock/`](mock/)                             | The storefront, its Creem checkout and its webhook                               |
+| [`realtime/`](realtime/)                     | The live rooms that carry each agent's state to the dashboard                    |
+| [`market/`](market/)                         | The competitor history, built with Keenable                                      |
+| [`dashboard/`](dashboard/)                   | The dashboard: price map, live view, replays, pricing agent, Run on your product |
+| [`packages/contracts/`](packages/contracts/) | The shared zod schemas, the product profile schema included, and fixtures        |
+| [`db/`](db/)                                 | The shared D1 migrations                                                         |
+| [`docs/`](docs/)                             | Product, demo, contracts, deploy, decisions and sponsor notes                    |
 
 ## Develop
 
