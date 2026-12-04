@@ -15,6 +15,7 @@ import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import { aggregateLive, liveStateAsRun, matchCompetitorId, telemetryFromLive } from "./data/liveAggregate.ts";
 import {
   buildLiveTelemetry,
+  type CheckoutPhase,
   computeNextOptimizationStep,
   type TriedPricePoint,
 } from "./data/liveOptimizer.ts";
@@ -153,6 +154,10 @@ export function App() {
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState<string | null>(null);
   /** Only the tab that started a simulated run drives it; every other tab follows the stored run. */
   const [ownsRun, setOwnsRun] = useState<boolean>(false);
+  /** Insight mode: the rail slides away, the map can be explored, and agents can be opened. */
+  const [insight, setInsight] = useState<boolean>(false);
+  const [phaseFilter, setPhaseFilter] = useState<CheckoutPhase | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [keenableEnrich, setKeenableEnrich] = useState<KeenableEnrichResponse | null>(null);
@@ -697,6 +702,25 @@ export function App() {
     }
   }, [cancelActiveMotion, persistent.run, hydrateActiveRun]);
 
+  const closeInsight = useCallback(() => {
+    setInsight(false);
+    setPhaseFilter(null);
+    setSelectedAgentId(null);
+  }, []);
+
+  useEffect(() => {
+    if (!insight) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeInsight();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [insight, closeInsight]);
+
+  useEffect(() => {
+    if (phase !== "running") closeInsight();
+  }, [phase, closeInsight]);
+
   function beginOptimization(
     requestedStart: OfferPosition,
     overrides?: {
@@ -1063,14 +1087,14 @@ export function App() {
   // Vendors agents have met in this run: considered, leaned toward or chosen.
   const discoveredIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const a of liveRoom.agents) {
+    for (const a of activeAgents) {
       for (const vendor of [a.inclination.vendor, a.chosen_vendor, ...a.considering]) {
         const id = vendor ? matchCompetitorId(vendor, competitors) : null;
         if (id) ids.add(id);
       }
     }
     return ids;
-  }, [liveRoom.agents, competitors]);
+  }, [activeAgents, competitors]);
 
   // The live market DB can hold dozens of discovered vendors. The map shows the curated rivals,
   // then adds each vendor as agents meet it during the run, so markers do not pile up.
@@ -1105,6 +1129,22 @@ export function App() {
   );
 
   const liveRunsForMap = useMemo(() => activeAgents.map(liveStateAsRun), [activeAgents]);
+
+  // Every tested price and the stored offer stay on the grid, even a 600-image subscription.
+  const storedOffer = isReplay ? (estimate?.offer ?? offer) : persistent.run.offer;
+  const focusPoints = useMemo(
+    () =>
+      liveMode
+        ? [
+            ...(estimate?.variants ?? []).map((v) => ({
+              pricePerImg: v.price_per_img,
+              packImages: v.units_included,
+            })),
+            { pricePerImg: storedOffer.pricePerImg, packImages: storedOffer.packImages },
+          ]
+        : [],
+    [liveMode, estimate?.variants, storedOffer.pricePerImg, storedOffer.packImages],
+  );
 
   const simTelemetry = useMemo(
     () =>
@@ -1563,7 +1603,7 @@ export function App() {
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section
-        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""}`}
+        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""} ${insight ? "is-insight" : ""}`}
         aria-label="Live price optimization map"
       >
         <aside className="left-rail">
@@ -1709,9 +1749,19 @@ export function App() {
               onSetUnitCost={handleSetUnitCost}
               revealed={phase === "running"}
               costEditable={phase === "setup"}
+              insight={insight}
+              onToggleInsight={
+                phase === "running" ? () => (insight ? closeInsight() : setInsight(true)) : undefined
+              }
+              liveAgents={liveMode ? activeAgents : []}
+              variants={activeInit?.variants ?? []}
+              phaseFilter={insight ? phaseFilter : null}
+              selectedAgentId={insight ? selectedAgentId : null}
+              onSelectAgent={setSelectedAgentId}
+              focusPoints={focusPoints}
             />
 
-            {liveMode && liveRoom.agents.length === 0 ? (
+            {liveMode && activeAgents.length === 0 ? (
               <div className="live-wait">
                 <Spinner size="lg" label="Waiting for the first agent" />
               </div>
@@ -1769,6 +1819,9 @@ export function App() {
           isRunning={isOptimizing}
           isConverged={isConfirmed}
           loading={liveMode && activeAgents.length === 0}
+          compact={insight}
+          selectedPhase={insight ? phaseFilter : null}
+          onSelectPhase={insight ? (p) => setPhaseFilter((prev) => (prev === p ? null : p)) : undefined}
         />
       </section>
 
@@ -1776,15 +1829,11 @@ export function App() {
       {phase === "running" ? (
         <SwarmVisualizations
           telemetry={telemetry}
-          triedHistory={triedHistory}
           agentTarget={agentTarget}
           verifiedOrdersCount={
             isReplay ? (replayFrame?.estimate?.verified_orders ?? 0) : swarm.verifiedOrders.length
           }
-          isRunning={isOptimizing}
           isConverged={isConfirmed}
-          realOnly={isMarket}
-          loading={liveMode && activeAgents.length === 0}
           estimate={estimate}
           errorNote={
             !isReplay && (persistent.run.boatStatus === "error" || persistent.run.boatStatus === "offline")

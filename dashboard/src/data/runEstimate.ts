@@ -10,6 +10,11 @@ export const CREEM_FEE_FIXED_EUR = 0.4;
 
 /** Pseudo-observations behind the pooled prior. Keeps a variant with 1 agent from swinging the price. */
 const PRIOR_STRENGTH = 2;
+/**
+ * The best price is picked on a cautious buy rate: the estimate minus one standard error. A variant
+ * seen by a handful of agents cannot win on margin alone, so the price does not leap on thin evidence.
+ */
+const CAUTION_Z = 1;
 /** Smallest weight an undecided leaning counts for in the market cut. */
 const MIN_LEANING_WEIGHT = 0.1;
 const PAYMENT_PROVIDER_RE = /\b(creem|stripe|paddle|paypal|lemon ?squeezy|gumroad|fastspring)\b/i;
@@ -49,6 +54,8 @@ export interface VariantEstimate {
   /** Margin per sale after Creem fees and your cost per image, in cents. */
   profit_per_sale_cents: number;
   expected_profit_per_agent_cents: number;
+  /** Profit per agent on the cautious buy rate. The best price is the highest of these. */
+  cautious_profit_per_agent_cents: number;
   is_best: boolean;
 }
 
@@ -188,6 +195,8 @@ export function estimateRun(input: EstimateInput): RunEstimate {
     .map((v) => {
       const units = v.units_included ?? 1;
       const buyRate = (wins(v) + PRIOR_STRENGTH * prior) / (trials(v) + PRIOR_STRENGTH);
+      const stdErr = Math.sqrt((buyRate * (1 - buyRate)) / (trials(v) + PRIOR_STRENGTH + 1));
+      const cautiousRate = Math.max(0, buyRate - CAUTION_Z * stdErr);
       const profit = profitPerSaleCents(v, input.unitCostEur);
       const s = perVariant.get(v.id);
       return {
@@ -203,6 +212,7 @@ export function estimateRun(input: EstimateInput): RunEstimate {
         buy_pct: Math.round(buyRate * 100),
         profit_per_sale_cents: Math.round(profit),
         expected_profit_per_agent_cents: Math.round(buyRate * profit),
+        cautious_profit_per_agent_cents: Math.round(cautiousRate * profit),
         is_best: false,
       };
     })
@@ -218,7 +228,8 @@ export function estimateRun(input: EstimateInput): RunEstimate {
     const variant = variantById.get(v.variant_id);
     if (!variant || trials(variant) <= 0 || v.profit_per_sale_cents <= 0) continue;
     if (anySold && v.verified_buys === 0) continue;
-    if (!best || v.expected_profit_per_agent_cents > best.expected_profit_per_agent_cents) best = v;
+    if (v.cautious_profit_per_agent_cents <= 0) continue;
+    if (!best || v.cautious_profit_per_agent_cents > best.cautious_profit_per_agent_cents) best = v;
   }
 
   const planned = Math.max(input.plannedRuns, runs.size, 1);

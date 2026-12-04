@@ -522,6 +522,22 @@ export async function handlePersistentRunRequest(
       return jsonNoStore({ error: "invalid_json" }, 400);
     }
 
+    // A live Market DB run takes its price, cut, steps and phase from the run estimate only. A stale
+    // browser tab must not overwrite them.
+    if (existing.data_mode === "market" && existing.swarm_experiment_id) {
+      for (const key of [
+        "offer",
+        "youPct",
+        "marginPct",
+        "profitPerAgentEur",
+        "iteration",
+        "triedHistory",
+        "phase",
+      ]) {
+        delete body[key];
+      }
+    }
+
     const nextOffer = parseOffer(body.offer) ?? {
       pricePerImg: existing.price_per_img_milli_eur / 1000,
       packImages: existing.pack_images,

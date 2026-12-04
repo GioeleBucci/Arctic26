@@ -319,16 +319,14 @@ describe("Billing mode transitions during optimization", () => {
     const html = renderToStaticMarkup(
       <SwarmVisualizations
         telemetry={realTelemetryEmpty}
-        triedHistory={[]}
         agentTarget={25}
         verifiedOrdersCount={0}
-        isRunning={false}
         isConverged={false}
-        realOnly={true}
       />,
     );
-    expect(html).toContain("REAL BOAT / VERDA RUNS ONLY");
-    expect(html).toContain("No agent runs yet.");
+    expect(html).toContain("PROGRESS");
+    expect(html).not.toContain("PRICE WALK");
+    expect(html).not.toContain("BUYER FEED");
     expect(html).not.toContain("qwen-32b");
     expect(html).not.toContain("ag_");
   });
@@ -423,12 +421,9 @@ describe("SwarmVisualizations autonomous DeepSeek pricing agent & Creem hook", (
     const html = renderToStaticMarkup(
       <SwarmVisualizations
         telemetry={telemetry}
-        triedHistory={[]}
         agentTarget={10}
         verifiedOrdersCount={2}
-        isRunning={false}
         isConverged={true}
-        realOnly={true}
         keenableContextRivalsCount={3}
         activeSitePrice={activePrice}
         pricingDecision={{

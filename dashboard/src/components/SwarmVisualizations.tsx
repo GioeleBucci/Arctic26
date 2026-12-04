@@ -1,18 +1,12 @@
 import type { ActiveSitePrice, ApplyPriceResponse, PricingAgentDecisionResponse } from "@arctic/contracts";
-import type { LiveTelemetry, TriedPricePoint } from "../data/liveOptimizer.ts";
+import type { LiveTelemetry } from "../data/liveOptimizer.ts";
 import type { RunEstimate } from "../data/runEstimate.ts";
-import { Spinner } from "./Spinner.tsx";
 
 interface SwarmVisualizationsProps {
   telemetry: LiveTelemetry;
-  triedHistory: TriedPricePoint[];
   agentTarget: number;
   verifiedOrdersCount: number;
-  isRunning: boolean;
   isConverged: boolean;
-  realOnly?: boolean;
-  /** True while a live run has no agent state yet. */
-  loading?: boolean;
   /** The backend's estimate for a live run. Null in simulated runs. */
   estimate?: RunEstimate | null;
   /** Shown only when the swarm could not launch. */
@@ -43,13 +37,9 @@ function formatCentsPrice(cents: number, currency: string): string {
 
 export function SwarmVisualizations({
   telemetry,
-  triedHistory,
   agentTarget,
   verifiedOrdersCount,
-  isRunning,
   isConverged,
-  realOnly = false,
-  loading = false,
   estimate = null,
   errorNote = null,
   keenableContextLoading = false,
@@ -65,11 +55,6 @@ export function SwarmVisualizations({
   onTriggerAutoPricing,
 }: SwarmVisualizationsProps) {
   const accent = isConverged ? "#0B6E5B" : "#1D4ED8";
-
-  const walkSteps = [...triedHistory].reverse().slice(-8);
-  const maxCutInWalk = Math.max(25, ...walkSteps.map((s) => s.youPct));
-  const variants = estimate?.variants ?? [];
-  const maxBuyPct = Math.max(25, ...variants.map((v) => v.buy_pct));
 
   const finished = estimate ? estimate.finished_runs : telemetry.settledAgents;
   const planned = estimate ? estimate.planned_runs : Math.max(agentTarget, 1);
@@ -136,113 +121,6 @@ export function SwarmVisualizations({
             <span className="kl-k">TOKENS PROCESSED</span>
             <strong className="kl-v">{fmtCompact(tokensProcessed)}</strong>
             <span className="kl-sub">buyer agent LLM tokens</span>
-          </div>
-        </div>
-
-        {/* 02 & 03 · SIMPLE PRICE WALK + CALM FROZEN-ON-COMPLETE BUYER FEED */}
-        <div className="viz-2col">
-          <div className="viz-card">
-            <div className="viz-head mono">
-              <strong>PRICE WALK</strong>
-              <span>
-                {variants.length > 0
-                  ? "EACH PRICE TESTED · BAR = CHANCE AN AGENT BUYS"
-                  : "EACH STEP TRIED · BAR HEIGHT = MARKET CUT"}
-              </span>
-            </div>
-
-            <div className="walk-body">
-              {variants.length > 0 ? (
-                <div className="walk-bars">
-                  {variants.map((v) => {
-                    const hPct = Math.max(8, Math.round((v.buy_pct / maxBuyPct) * 100));
-                    return (
-                      <div key={v.variant_id} className={`walk-col mono ${v.is_best ? "is-best" : ""}`}>
-                        <span className="walk-cut" style={v.is_best ? { color: accent } : undefined}>
-                          {v.agents > 0 ? `${v.buy_pct}%` : "–"}
-                        </span>
-                        <div className="walk-track">
-                          <div
-                            className={`walk-bar ${v.is_best ? "is-latest" : ""}`}
-                            style={{
-                              height: `${v.agents > 0 ? hPct : 0}%`,
-                              background: v.is_best ? accent : undefined,
-                            }}
-                          />
-                        </div>
-                        <strong className="walk-price">€{v.price_per_img.toFixed(3)}</strong>
-                        <span className="walk-step">
-                          {v.units_included} img · {v.agents} {v.agents === 1 ? "agent" : "agents"}
-                        </span>
-                        <span className="walk-tag">{v.is_best ? "BEST" : `${v.verified_buys} paid`}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="walk-bars">
-                  {walkSteps.map((step, i) => {
-                    const isLatest = i === walkSteps.length - 1;
-                    const hPct = Math.max(8, Math.round((step.youPct / maxCutInWalk) * 100));
-                    return (
-                      <div key={step.step} className="walk-col mono">
-                        <span className="walk-cut" style={isLatest ? { color: accent } : undefined}>
-                          {step.youPct}%
-                        </span>
-                        <div className="walk-track">
-                          <div
-                            className={`walk-bar ${isLatest ? "is-latest" : ""}`}
-                            style={{
-                              height: `${hPct}%`,
-                              background: isLatest ? accent : undefined,
-                            }}
-                          />
-                        </div>
-                        <strong className="walk-price">€{step.pricePerImg.toFixed(3)}</strong>
-                        <span className="walk-step">#{step.step}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="viz-card">
-            <div className="viz-head mono">
-              <strong>BUYER FEED</strong>
-              <span>
-                {realOnly
-                  ? "REAL BOAT / VERDA RUNS ONLY"
-                  : isRunning
-                    ? "UPDATING PER STEP"
-                    : "FINAL SETTLED SAMPLE"}
-              </span>
-            </div>
-
-            <div className="feed-list">
-              {telemetry.recentTickets.length === 0 ? (
-                <div className="feed-empty mono">
-                  {loading ? <Spinner label="Waiting for the first agent" /> : "No agent runs yet."}
-                </div>
-              ) : (
-                telemetry.recentTickets.slice(0, realOnly ? 8 : 5).map((t) => (
-                  <div key={`${t.id}_${t.phase}`} className={`feed-row phase-rule-${t.phase}`}>
-                    <div className="feed-top mono">
-                      <span className="feed-phase">{t.phase.toUpperCase()}</span>
-                      <span className="feed-id">
-                        {t.isRealRun ? <span className="feed-live">BOAT</span> : null}
-                        {t.id} · {t.model}
-                      </span>
-                      <span className="feed-unit">
-                        {t.creditsBought > 0 ? `+${t.creditsBought} img` : `${fmtCompact(t.tokensUsed)} tok`}
-                      </span>
-                    </div>
-                    <div className="feed-quote">“{t.reason}”</div>
-                  </div>
-                ))
-              )}
-            </div>
           </div>
         </div>
 

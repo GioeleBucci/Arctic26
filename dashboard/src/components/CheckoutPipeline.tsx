@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { CHECKOUT_PHASES, type LiveTelemetry } from "../data/liveOptimizer.ts";
+import { CHECKOUT_PHASES, type CheckoutPhase, type LiveTelemetry } from "../data/liveOptimizer.ts";
 import { Spinner } from "./Spinner.tsx";
 
 interface CheckoutPipelineProps {
@@ -8,6 +8,11 @@ interface CheckoutPipelineProps {
   isConverged: boolean;
   /** True while a live run has no agent state yet. */
   loading?: boolean;
+  /** Insight mode: a smaller pipeline whose stages filter the agents on the map. */
+  compact?: boolean;
+  selectedPhase?: CheckoutPhase | null;
+  /** Set to make the stages clickable. Clicking the selected stage again clears it. */
+  onSelectPhase?: (phase: CheckoutPhase) => void;
 }
 
 function fmtCompact(n: number): string {
@@ -267,15 +272,24 @@ export function CheckoutPipeline({
   isRunning,
   isConverged,
   loading = false,
+  compact = false,
+  selectedPhase = null,
+  onSelectPhase,
 }: CheckoutPipelineProps) {
   const accent = isConverged ? "#0B6E5B" : "#1D4ED8";
   const stageCounts = CHECKOUT_PHASES.map((ph) => telemetry.phaseCounts[ph.id]);
 
   return (
-    <section className="pipeline-dock" aria-label="Checkout pipeline">
+    <section className={`pipeline-dock ${compact ? "is-compact" : ""}`} aria-label="Checkout pipeline">
       <div className="viz-head mono">
         <strong>CHECKOUT PIPELINE</strong>
-        {loading ? (
+        {onSelectPhase ? (
+          <span>
+            {selectedPhase
+              ? "SHOWING ONE STAGE · CLICK IT AGAIN TO CLEAR"
+              : "CLICK A STAGE TO HIGHLIGHT ITS AGENTS"}
+          </span>
+        ) : loading ? (
           <Spinner size="sm" label="Waiting for the first agent" />
         ) : (
           <span>
@@ -364,11 +378,13 @@ export function CheckoutPipeline({
             const cx = STAGE_XS[idx] ?? 86;
             const count = telemetry.phaseCounts[ph.id];
             const isActiveNode = count > 0;
-            const isCheckout = idx >= 3 && isActiveNode;
+            const isPicked = selectedPhase === ph.id;
+            const isCheckout = (idx >= 3 && isActiveNode) || isPicked;
+            const dimmed = selectedPhase !== null && !isPicked;
             const boxW = 72;
             const boxH = 48;
             return (
-              <g key={ph.id} opacity={isActiveNode || isRunning ? 1 : 0.45}>
+              <g key={ph.id} opacity={dimmed ? 0.4 : isActiveNode || isRunning ? 1 : 0.45}>
                 <rect
                   x={cx - boxW / 2}
                   y={STAGE_Y - boxH / 2}
@@ -414,6 +430,21 @@ export function CheckoutPipeline({
             );
           })}
         </svg>
+        {onSelectPhase ? (
+          <div className="pipeline-hits">
+            {CHECKOUT_PHASES.map((ph, idx) => (
+              <button
+                key={ph.id}
+                type="button"
+                className={`pipeline-hit ${selectedPhase === ph.id ? "is-picked" : ""}`}
+                style={{ left: `${(((STAGE_XS[idx] ?? 86) - 36) / VIEW_W) * 100}%` }}
+                aria-pressed={selectedPhase === ph.id}
+                aria-label={`Highlight agents in ${ph.label}`}
+                onClick={() => onSelectPhase(ph.id)}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
     </section>
   );

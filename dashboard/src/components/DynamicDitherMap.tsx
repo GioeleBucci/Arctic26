@@ -1,6 +1,7 @@
-import type { AgentRun } from "@arctic/contracts";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { TriedPricePoint } from "../data/liveOptimizer.ts";
+import type { AgentLiveState, AgentRun, Variant } from "@arctic/contracts";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { matchCompetitorId, pipelinePhase } from "../data/liveAggregate.ts";
+import type { CheckoutPhase, TriedPricePoint } from "../data/liveOptimizer.ts";
 import {
   AGENT_SEEDS,
   breakEvenPricePerImg,
@@ -13,23 +14,23 @@ import {
   type OfferPosition,
   unitCostThroughPoint,
 } from "../data/marketField.ts";
+import { AgentInsightPanel, agentHeadline, comparedVendors } from "./AgentInsightPanel.tsx";
 
 /** Costs snap to 0.1 cent so the preview curve and the saved curve match. */
 function roundCost(unitCostEur: number): number {
   return Math.round(unitCostEur * 1000) / 1000;
 }
 
-interface StepArrow {
-  id: number;
-  from: OfferPosition;
-  to: OfferPosition;
-}
-
-const STEP_ARROW_TRAIL = 3;
-
-function samePosition(a: OfferPosition, b: OfferPosition): boolean {
-  return Math.abs(a.pricePerImg - b.pricePerImg) < 1e-6 && Math.abs(a.packImages - b.packImages) < 1;
-}
+/** Seconds the view takes to cover ~63% of the way to its target. Slow on purpose: the map drifts, never jumps. */
+const VIEW_EASE_S = 0.42;
+/** Insight mode opens 25% closer and never zooms out past the fitted view or in past 3.3x. */
+const INSIGHT_OPEN_ZOOM = 0.8;
+const INSIGHT_MIN_SPAN = 0.3;
+const HIT_RADIUS_PX = 14;
+/** Steps of the LumenFrame trail kept on screen. */
+const TRAIL_STEPS = 6;
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const TARGET_NAME_RE = /lumenframe/i;
 
 interface DynamicDitherMapProps {
   day: number;
@@ -56,6 +57,18 @@ interface DynamicDitherMapProps {
   revealed?: boolean;
   /** False hides the break-even handle and locks the cost floor. */
   costEditable?: boolean;
+  /** Insight mode: the map can be dragged and zoomed, and agents can be hovered and opened. */
+  insight?: boolean;
+  onToggleInsight?: () => void;
+  /** Live agent states, in the same order as liveRuns. */
+  liveAgents?: AgentLiveState[];
+  variants?: Variant[];
+  /** Pipeline stage picked in insight mode. Agents in other stages fade. */
+  phaseFilter?: CheckoutPhase | null;
+  selectedAgentId?: string | null;
+  onSelectAgent?: (runId: string | null) => void;
+  /** Points the view must always show, for example every tested price. */
+  focusPoints?: Array<{ pricePerImg: number; packImages: number }>;
 }
 
 export interface Viewport {
@@ -138,6 +151,45 @@ export function zoomAroundNormPoint(
   );
 }
 
+/** The default view, grown so every focus point sits inside its inner 84%. Never shrinks. */
+export function fitViewFor(
+  sc: MapScaleConfig,
+  points: Array<{ pricePerImg: number; packImages: number }>,
+): Viewport {
+  let minP = sc.defaultCenterPrice - sc.defaultSpanPrice / 2;
+  let maxP = sc.defaultCenterPrice + sc.defaultSpanPrice / 2;
+  const minV = DEFAULT_CENTER_PACK - DEFAULT_SPAN_PACK / 2;
+  let maxV = DEFAULT_CENTER_PACK + DEFAULT_SPAN_PACK / 2;
+  for (const pt of points) {
+    if (!Number.isFinite(pt.pricePerImg) || !Number.isFinite(pt.packImages)) continue;
+    const padP = (maxP - minP) * 0.08;
+    const padV = (maxV - minV) * 0.08;
+    if (pt.pricePerImg > maxP - padP) maxP = pt.pricePerImg + padP;
+    if (pt.pricePerImg < minP + padP) minP = Math.max(0, pt.pricePerImg - padP);
+    // The top edge carries the axis title, so a high pack gets twice the headroom.
+    if (pt.packImages > maxV - padV * 2) maxV = pt.packImages + padV * 2;
+  }
+  return {
+    centerPrice: (minP + maxP) / 2,
+    centerPack: (minV + maxV) / 2,
+    spanPrice: maxP - minP,
+    spanPack: maxV - minV,
+  };
+}
+
+function clampToFit(v: Viewport, fit: Viewport): Viewport {
+  const spanPrice = Math.max(fit.spanPrice * INSIGHT_MIN_SPAN, Math.min(fit.spanPrice, v.spanPrice));
+  const spanPack = Math.max(fit.spanPack * INSIGHT_MIN_SPAN, Math.min(fit.spanPack, v.spanPack));
+  const clampAxis = (c: number, fitC: number, fitSpan: number, span: number) =>
+    Math.max(fitC - fitSpan / 2 + span / 2, Math.min(fitC + fitSpan / 2 - span / 2, c));
+  return {
+    centerPrice: clampAxis(v.centerPrice, fit.centerPrice, fit.spanPrice, spanPrice),
+    centerPack: clampAxis(v.centerPack, fit.centerPack, fit.spanPack, spanPack),
+    spanPrice,
+    spanPack,
+  };
+}
+
 export function computeNiceTicks(
   minVal: number,
   maxVal: number,
@@ -216,31 +268,59 @@ export function DynamicDitherMap({
   onSetUnitCost,
   revealed = true,
   costEditable = true,
+  insight = false,
+  onToggleInsight,
+  liveAgents = [],
+  variants = [],
+  phaseFilter = null,
+  selectedAgentId = null,
+  onSelectAgent,
+  focusPoints = [],
 }: DynamicDitherMapProps) {
   const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const swarmCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  const defaultViewForScale = useCallback(
-    (sc: MapScaleConfig): Viewport => ({
-      centerPrice: sc.defaultCenterPrice,
-      centerPack: DEFAULT_CENTER_PACK,
-      spanPrice: sc.defaultSpanPrice,
-      spanPack: DEFAULT_SPAN_PACK,
-    }),
-    [],
-  );
+  const focusKey = focusPoints
+    .map((p) => `${p.pricePerImg.toFixed(4)}:${Math.round(p.packImages)}`)
+    .join("|");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the rounded focus points
+  const fitView = useMemo(() => fitViewFor(scale, focusPoints), [scale, focusKey]);
 
-  const [view, setView] = useState<Viewport>(() => defaultViewForScale(scale));
+  // The view eases toward its target every frame; React state mirrors it for the DOM overlays.
+  const targetViewRef = useRef<Viewport>(fitView);
+  const curViewRef = useRef<Viewport>(fitView);
+  const [view, setView] = useState<Viewport>(fitView);
+  const [hovered, setHovered] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [panning, setPanning] = useState<boolean>(false);
+  const panRef = useRef<{
+    x: number;
+    y: number;
+    center: { price: number; pack: number };
+    moved: boolean;
+  } | null>(null);
+  const pulseStartRef = useRef<number>(performance.now());
   const [dragMode, setDragMode] = useState<"none" | "cost">("none");
   const [localHoveredCompId, setLocalHoveredCompId] = useState<string | null>(null);
   const [draftCost, setDraftCost] = useState<number | null>(null);
   const draftCostRef = useRef<number | null>(null);
   const lossPatternId = useId();
 
+  // Opening insight zooms in a little around the centre; closing it drifts back to the fitted view.
   useEffect(() => {
-    setView(defaultViewForScale(scale));
-  }, [scale, defaultViewForScale]);
+    if (!insight) {
+      targetViewRef.current = fitView;
+      return;
+    }
+    targetViewRef.current = clampToFit(
+      {
+        ...fitView,
+        spanPrice: fitView.spanPrice * INSIGHT_OPEN_ZOOM,
+        spanPack: fitView.spanPack * INSIGHT_OPEN_ZOOM,
+      },
+      fitView,
+    );
+  }, [insight, fitView]);
 
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   useEffect(() => {
@@ -253,10 +333,6 @@ export function DynamicDitherMap({
     return () => ro.disconnect();
   }, []);
 
-  const [stepArrows, setStepArrows] = useState<StepArrow[]>([]);
-  const arrowIdRef = useRef<number>(0);
-  const arrowsFadingRef = useRef<boolean>(false);
-
   const stateRef = useRef({
     day,
     offer,
@@ -267,6 +343,13 @@ export function DynamicDitherMap({
     empiricalBias,
     isConfirmed,
     realOnly,
+    fitView,
+    liveAgents,
+    phaseFilter,
+    selectedAgentId,
+    hoveredId: hovered?.id ?? null,
+    triedHistory,
+    isOptimizing,
   });
   stateRef.current = {
     day,
@@ -278,24 +361,18 @@ export function DynamicDitherMap({
     empiricalBias,
     isConfirmed,
     realOnly,
+    fitView,
+    liveAgents,
+    phaseFilter,
+    selectedAgentId,
+    hoveredId: hovered?.id ?? null,
+    triedHistory,
+    isOptimizing,
   };
 
-  // Keep a short trail of optimizer steps. A step that does not start where the last one ended is a new run.
+  // A new optimizer step sends a pulse down the LumenFrame trail.
   useEffect(() => {
-    if (!stepVector) {
-      if (stateRef.current.isConfirmed) arrowsFadingRef.current = true;
-      else setStepArrows([]);
-      return;
-    }
-    arrowIdRef.current += 1;
-    const next: StepArrow = { id: arrowIdRef.current, from: stepVector.from, to: stepVector.to };
-    const restart = arrowsFadingRef.current;
-    arrowsFadingRef.current = false;
-    setStepArrows((prev) => {
-      const last = prev[prev.length - 1];
-      if (restart || !last || !samePosition(last.to, next.from)) return [next];
-      return [...prev, next].slice(-STEP_ARROW_TRAIL);
-    });
+    if (stepVector) pulseStartRef.current = performance.now();
   }, [stepVector]);
 
   const particlesRef = useRef<LiveParticle[] | null>(null);
@@ -435,20 +512,54 @@ export function DynamicDitherMap({
     let rafId = 0;
     const coarse = new Float32Array(COARSE_W * COARSE_H);
     const startTime = performance.now();
+    let lastNow = startTime;
+    let viewSynced = true;
 
     const tick = (now: number) => {
       const elapsedSec = (now - startTime) * 0.001;
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
       const {
         day: curDay,
         offer: curOffer,
         competitors: curComps,
         scale: curScale,
-        view: curView,
         liveRuns: curRuns,
         empiricalBias: curBias,
         isConfirmed: curConfirmed,
         realOnly: curRealOnly,
+        fitView: curFit,
+        liveAgents: curAgents,
+        phaseFilter: curFilter,
+        selectedAgentId: curSelected,
+        hoveredId: curHovered,
+        triedHistory: curHistory,
+        isOptimizing: curOptimizing,
       } = stateRef.current;
+
+      const target = targetViewRef.current;
+      const prevView = curViewRef.current;
+      const k = 1 - Math.exp(-dt / VIEW_EASE_S);
+      const eased: Viewport = {
+        centerPrice: prevView.centerPrice + (target.centerPrice - prevView.centerPrice) * k,
+        centerPack: prevView.centerPack + (target.centerPack - prevView.centerPack) * k,
+        spanPrice: prevView.spanPrice + (target.spanPrice - prevView.spanPrice) * k,
+        spanPack: prevView.spanPack + (target.spanPack - prevView.spanPack) * k,
+      };
+      const settled =
+        Math.abs(eased.centerPrice - target.centerPrice) < target.spanPrice * 5e-4 &&
+        Math.abs(eased.centerPack - target.centerPack) < target.spanPack * 5e-4 &&
+        Math.abs(eased.spanPrice - target.spanPrice) < target.spanPrice * 5e-4 &&
+        Math.abs(eased.spanPack - target.spanPack) < target.spanPack * 5e-4;
+      const curView = settled ? target : eased;
+      curViewRef.current = curView;
+      if (!settled) {
+        setView(curView);
+        viewSynced = false;
+      } else if (!viewSynced) {
+        setView(curView);
+        viewSynced = true;
+      }
       const particles = particlesRef.current;
       if (!particles) return;
 
@@ -518,8 +629,12 @@ export function DynamicDitherMap({
       }
 
       coarse.fill(0);
-      const radX = 8;
-      const radY = 7;
+      // Blobs are sized in world units, so zooming scales the herd's shape instead of splitting it
+      // into bubbles. The dither grid stays in screen pixels, so its dots stay small.
+      const zoomX = curFit.spanPrice / spanP;
+      const zoomY = curFit.spanPack / spanV;
+      const radX = Math.ceil(8 * zoomX);
+      const radY = Math.ceil(7 * zoomY);
       const splatWeight = curRealOnly ? 0.055 * Math.min(4.2, 100 / Math.max(8, activeCount)) : 0.055;
 
       for (let i = 0; i < activeCount; i++) {
@@ -541,11 +656,11 @@ export function DynamicDitherMap({
         const iy1 = Math.min(COARSE_H - 1, Math.ceil(gy + radY));
 
         for (let cy = iy0; cy <= iy1; cy++) {
-          const dy = (cy - gy) / 4.2;
+          const dy = (cy - gy) / (4.2 * zoomY);
           const dy2 = dy * dy;
           const rowOff = cy * COARSE_W;
           for (let cx = ix0; cx <= ix1; cx++) {
-            const dx = (cx - gx) / 4.8;
+            const dx = (cx - gx) / (4.8 * zoomX);
             const d2 = dx * dx + dy2;
             if (d2 < 3.4) {
               coarse[rowOff + cx] = (coarse[rowOff + cx] ?? 0) + Math.exp(-d2 * 1.1) * splatWeight;
@@ -581,6 +696,51 @@ export function DynamicDitherMap({
           const youTrail = curConfirmed ? "rgba(11, 110, 91, 0.52)" : "rgba(29, 78, 216, 0.48)";
           const otherColor = curConfirmed ? "#144D41" : "#0B1220";
           const otherTrail = curConfirmed ? "rgba(11, 110, 91, 0.28)" : "rgba(11, 18, 32, 0.34)";
+          const toX = (price: number) => ((price - vMinP) / spanP) * rw;
+          const toY = (pack: number) => ((vMaxV - pack) / spanV) * rh;
+          const cell = Math.max(2, Math.round(2 * dpr));
+
+          drawDitherTrail(
+            sctx,
+            [
+              ...[...curHistory]
+                .reverse()
+                .slice(-TRAIL_STEPS)
+                .map((h) => [toX(h.pricePerImg), toY(h.packImages)] as [number, number]),
+              [toX(curOffer.pricePerImg), toY(curOffer.packImages)],
+            ],
+            cell,
+            youColor,
+            curOptimizing ? (now - pulseStartRef.current) / 1000 : -1,
+          );
+
+          // Lines from the opened agent to every vendor it is comparing.
+          const selectedIdx = curSelected ? curAgents.findIndex((a) => a.run_id === curSelected) : -1;
+          const selectedAgent = selectedIdx >= 0 ? curAgents[selectedIdx] : undefined;
+          const selectedPt =
+            selectedIdx >= 0 && selectedIdx < activeCount ? particles[selectedIdx] : undefined;
+          if (selectedAgent && selectedPt && pipelinePhase(selectedAgent) === "comparing") {
+            const ax = toX(selectedPt.price);
+            const ay = toY(selectedPt.pack);
+            for (const vendor of comparedVendors(selectedAgent)) {
+              let bx: number | null = null;
+              let by: number | null = null;
+              if (TARGET_NAME_RE.test(vendor)) {
+                bx = toX(curOffer.pricePerImg);
+                by = toY(curOffer.packImages);
+              } else {
+                const id = matchCompetitorId(vendor, curComps);
+                const comp = id ? resolvedComps.find((c) => c.id === id) : undefined;
+                if (comp) {
+                  bx = toX(comp.currentPricePerImg);
+                  by = toY(comp.currentPackImages);
+                }
+              }
+              if (bx !== null && by !== null) {
+                drawPixelLine(sctx, ax, ay, bx, by, cell, youColor, elapsedSec);
+              }
+            }
+          }
 
           for (let i = 0; i < activeCount; i++) {
             const pt = particles[i];
@@ -588,6 +748,11 @@ export function DynamicDitherMap({
             const x = ((pt.price - vMinP) / spanP) * rw;
             const y = ((vMaxV - pt.pack) / spanV) * rh;
             if (x < -12 || x > rw + 12 || y < -12 || y > rh + 12) continue;
+            const agent = curAgents[i];
+            const inFilter = !curFilter || (agent ? pipelinePhase(agent) === curFilter : false);
+            const isSelected = Boolean(agent && agent.run_id === curSelected);
+            const isHovered = Boolean(agent && agent.run_id === curHovered);
+            sctx.globalAlpha = inFilter || isSelected ? 1 : 0.14;
 
             if (pt.trail.length >= 2) {
               const first = pt.trail[0];
@@ -612,7 +777,10 @@ export function DynamicDitherMap({
               }
             }
 
-            const radius = (pt.isRealRun ? 3.8 : pt.chosen === "you" ? 2.7 : 2.3) * dpr;
+            const radius =
+              (pt.isRealRun ? 3.8 : pt.chosen === "you" ? 2.7 : 2.3) *
+              dpr *
+              (isHovered || isSelected ? 1.35 : 1);
             sctx.beginPath();
             sctx.arc(x, y, radius, 0, Math.PI * 2);
             sctx.fillStyle = pt.chosen === "you" ? youColor : otherColor;
@@ -620,7 +788,17 @@ export function DynamicDitherMap({
             sctx.strokeStyle = "#FFFFFF";
             sctx.lineWidth = (pt.isRealRun ? 1.3 : 0.8) * dpr;
             sctx.stroke();
+            if (isSelected) {
+              sctx.beginPath();
+              sctx.arc(x, y, radius + 4 * dpr, 0, Math.PI * 2);
+              sctx.strokeStyle = youColor;
+              sctx.lineWidth = 1.5 * dpr;
+              sctx.setLineDash([2 * dpr, 2 * dpr]);
+              sctx.stroke();
+              sctx.setLineDash([]);
+            }
           }
+          sctx.globalAlpha = 1;
         }
       }
 
@@ -640,7 +818,77 @@ export function DynamicDitherMap({
     setDragMode("cost");
   }
 
+  /** Index of the live agent under a stage point, or -1. Uses the eased view, like the canvas. */
+  function agentIndexAt(px: number, py: number, w: number, h: number): number {
+    const particles = particlesRef.current;
+    if (!particles) return -1;
+    const v = curViewRef.current;
+    const count = Math.min(particles.length, liveRuns.length, liveAgents.length);
+    let best = -1;
+    let bestD = HIT_RADIUS_PX * HIT_RADIUS_PX;
+    for (let i = 0; i < count; i++) {
+      const pt = particles[i];
+      if (!pt) continue;
+      const x = ((pt.price - (v.centerPrice - v.spanPrice / 2)) / v.spanPrice) * w;
+      const y = ((v.centerPack + v.spanPack / 2 - pt.pack) / v.spanPack) * h;
+      const d = (x - px) ** 2 + (y - py) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  function handleStageDown(e: React.PointerEvent<HTMLElement>) {
+    if (!insight || dragMode !== "none") return;
+    if ((e.target as HTMLElement).closest("button, .comp-marker, .you-marker, .agent-insight")) return;
+    const v = targetViewRef.current;
+    panRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      center: { price: v.centerPrice, pack: v.centerPack },
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Some pointers cannot be captured; the pan still works while the pointer stays on the map.
+    }
+  }
+
   function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
+    const rect = stageRef.current?.getBoundingClientRect();
+    const pan = panRef.current;
+    if (pan && rect && rect.width > 0) {
+      const dx = e.clientX - pan.x;
+      const dy = e.clientY - pan.y;
+      if (!pan.moved && Math.hypot(dx, dy) > 4) {
+        pan.moved = true;
+        setPanning(true);
+        setHovered(null);
+      }
+      if (pan.moved) {
+        const t = targetViewRef.current;
+        targetViewRef.current = clampToFit(
+          {
+            ...t,
+            centerPrice: pan.center.price - (dx / rect.width) * t.spanPrice,
+            centerPack: pan.center.pack + (dy / rect.height) * t.spanPack,
+          },
+          fitView,
+        );
+      }
+      return;
+    }
+    if (insight && dragMode === "none" && rect) {
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const idx = agentIndexAt(px, py, rect.width, rect.height);
+      const agent = idx >= 0 ? liveAgents[idx] : undefined;
+      if (agent) setHovered({ id: agent.run_id, x: px, y: py });
+      else if (hovered) setHovered(null);
+    }
     if (dragMode === "cost") {
       const rect = stageRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0 || rect.height === 0) return;
@@ -657,6 +905,24 @@ export function DynamicDitherMap({
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLElement>) {
+    const pan = panRef.current;
+    if (pan) {
+      panRef.current = null;
+      setPanning(false);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (!pan.moved) {
+        const rect = stageRef.current?.getBoundingClientRect();
+        if (rect) {
+          const idx = agentIndexAt(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+          onSelectAgent?.(idx >= 0 ? (liveAgents[idx]?.run_id ?? null) : null);
+        }
+      }
+      return;
+    }
     const committed = draftCostRef.current;
     draftCostRef.current = null;
     if (committed !== null) {
@@ -673,39 +939,41 @@ export function DynamicDitherMap({
     }
   }
 
+  // Wheel zoom in insight mode, around the cursor. The view eases to the new target.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || !insight) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      const t = targetViewRef.current;
+      const factor = Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004);
+      const anchorPrice = t.centerPrice - t.spanPrice / 2 + nx * t.spanPrice;
+      const anchorPack = t.centerPack + t.spanPack / 2 - ny * t.spanPack;
+      const spanPrice = t.spanPrice * factor;
+      const spanPack = t.spanPack * factor;
+      targetViewRef.current = clampToFit(
+        {
+          centerPrice: anchorPrice + (0.5 - nx) * spanPrice,
+          centerPack: anchorPack - (0.5 - ny) * spanPack,
+          spanPrice,
+          spanPack,
+        },
+        fitView,
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [insight, fitView]);
+
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
   const resolvedCompetitors = competitors.map((c) => getCompetitorAtDay(c, day));
   const { ticks: priceTicks, step: priceTickStep } = computeNiceTicks(minPrice, maxPrice, 6, 0.002, 0.002);
   const { ticks: packTicks } = computeNiceTicks(minPack, maxPack, 5, 10, 5);
   const priceDecimals = priceTickStep < 0.01 ? 3 : 2;
   const activeHoveredCompId = dragMode === "none" ? (hoveredCompetitorId ?? localHoveredCompId) : null;
-
-  // Chronological breadcrumb points (rendered as crisp DOM circles so ZERO horizontal squashing!)
-  const chronologicalBreadcrumbs = [...triedHistory].reverse().map((pt) => {
-    const s = worldToPct(pt.pricePerImg, pt.packImages);
-    return { pt, xPct: s.xPct, yPct: s.yPct };
-  });
-
-  const arrowShapes = stepArrows.flatMap((arrow, idx) => {
-    if (stageSize.w === 0) return [];
-    const f = worldToPct(arrow.from.pricePerImg, arrow.from.packImages);
-    const t = worldToPct(arrow.to.pricePerImg, arrow.to.packImages);
-    const x1 = (f.xPct / 100) * stageSize.w;
-    const y1 = (f.yPct / 100) * stageSize.h;
-    const x2 = (t.xPct / 100) * stageSize.w;
-    const y2 = (t.yPct / 100) * stageSize.h;
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    if (len < 6) return [];
-    const ux = (x2 - x1) / len;
-    const uy = (y2 - y1) / len;
-    const headLen = Math.min(18, len * 0.6);
-    const headHalf = headLen * 0.55;
-    const bx = x2 - ux * headLen;
-    const by = y2 - uy * headLen;
-    const head = `${x2},${y2} ${bx - uy * headHalf},${by + ux * headHalf} ${bx + uy * headHalf},${by - ux * headHalf}`;
-    const age = stepArrows.length - 1 - idx;
-    return [{ id: arrow.id, x1, y1, bx, by, head, age }];
-  });
 
   const lineAccent = isConfirmed ? "#0B6E5B" : "#1D4ED8";
 
@@ -759,8 +1027,10 @@ export function DynamicDitherMap({
   return (
     <div
       ref={stageRef}
-      className={`dither-map ${isConfirmed ? "is-confirmed" : ""} ${revealed ? "" : "is-empty"}`}
+      className={`dither-map ${isConfirmed ? "is-confirmed" : ""} ${revealed ? "" : "is-empty"} ${insight ? "is-insight" : ""} ${panning ? "is-panning" : ""} ${hovered ? "is-over-agent" : ""}`}
+      onPointerDown={handleStageDown}
       onPointerMove={handlePointerMove}
+      onPointerLeave={() => setHovered(null)}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
     >
@@ -804,25 +1074,6 @@ export function DynamicDitherMap({
               );
             })
           : null}
-
-        {/* Crawling breadcrumb connecting line */}
-        {chronologicalBreadcrumbs.length >= 2 ? (
-          <polyline
-            className="offer-guides"
-            points={[
-              ...chronologicalBreadcrumbs.map(
-                (p) => `${(p.xPct * 10).toFixed(1)},${(p.yPct * 10).toFixed(1)}`,
-              ),
-              `${(offerScreen.xPct * 10).toFixed(1)},${(offerScreen.yPct * 10).toFixed(1)}`,
-            ].join(" ")}
-            fill="none"
-            stroke={lineAccent}
-            strokeOpacity="0.48"
-            strokeWidth="1.8"
-            strokeDasharray="4 4"
-            vectorEffect="non-scaling-stroke"
-          />
-        ) : null}
 
         <g
           className="offer-guides"
@@ -916,66 +1167,6 @@ export function DynamicDitherMap({
         </button>
       ) : null}
 
-      {arrowShapes.length > 0 ? (
-        <svg
-          className={`step-arrows ${isConfirmed ? "is-done" : ""}`}
-          viewBox={`0 0 ${stageSize.w} ${stageSize.h}`}
-          aria-hidden="true"
-        >
-          {arrowShapes.map((a) => (
-            <g
-              key={a.id}
-              className="step-arrow"
-              style={{ opacity: a.age === 0 ? 1 : a.age === 1 ? 0.45 : 0.2 }}
-            >
-              <line
-                className="step-arrow-shaft"
-                x1={a.x1}
-                y1={a.y1}
-                x2={a.bx}
-                y2={a.by}
-                pathLength={1}
-                stroke="#FFFFFF"
-                strokeWidth="9"
-                strokeLinecap="round"
-              />
-              <line
-                className="step-arrow-shaft"
-                x1={a.x1}
-                y1={a.y1}
-                x2={a.bx}
-                y2={a.by}
-                pathLength={1}
-                stroke={lineAccent}
-                strokeWidth="4"
-                strokeLinecap="round"
-              />
-              <polygon
-                className="step-arrow-head"
-                points={a.head}
-                fill={lineAccent}
-                stroke="#FFFFFF"
-                strokeWidth="2"
-                strokeLinejoin="round"
-              />
-            </g>
-          ))}
-        </svg>
-      ) : null}
-
-      {/* TRUE CIRCULAR DOM BREADCRUMB DOTS (ZERO horizontal squashing!) */}
-      {chronologicalBreadcrumbs.map(({ pt, xPct, yPct }) => {
-        if (xPct < 0 || xPct > 100 || yPct < 0 || yPct > 100) return null;
-        return (
-          <span
-            key={`crumb_${pt.step}`}
-            className={`crumb-dot ${isConfirmed ? "is-confirmed" : ""}`}
-            style={{ left: `${xPct}%`, top: `${yPct}%` }}
-            title={`Step #${pt.step}: €${pt.pricePerImg.toFixed(3)}/img (${pt.youPct}% cut)`}
-          />
-        );
-      })}
-
       {/* Bold Axes */}
       <div className="axis-y mono" aria-hidden="true">
         <span className="axis-title-y">PACK SIZE (IMAGES) ↑</span>
@@ -1067,6 +1258,134 @@ export function DynamicDitherMap({
           </span>
         </span>
       </div>
+
+      {onToggleInsight && revealed ? (
+        <button
+          type="button"
+          className={`lens-btn ${insight ? "is-on" : ""}`}
+          onClick={onToggleInsight}
+          aria-pressed={insight}
+          aria-label={insight ? "Leave insight mode" : "Inspect the agents"}
+          title={insight ? "Leave insight mode (Esc)" : "Inspect the agents"}
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="6.8" cy="6.8" r="4.6" stroke="currentColor" strokeWidth="1.6" />
+            <path d="M10.3 10.3 L14 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
+          </svg>
+        </button>
+      ) : null}
+
+      {insight && hovered && hovered.id !== selectedAgentId
+        ? (() => {
+            const agent = liveAgents.find((a) => a.run_id === hovered.id);
+            if (!agent) return null;
+            const flip = hovered.x > stageSize.w - 300;
+            return (
+              <div
+                className={`agent-hover ${flip ? "flip" : ""}`}
+                style={{ left: hovered.x, top: hovered.y }}
+                role="tooltip"
+              >
+                <span className="ah-phase mono">{pipelinePhase(agent).toUpperCase()}</span>
+                <span className="ah-line">{agentHeadline(agent)}</span>
+                {agent.thought ? <span className="ah-thought">“{agent.thought}”</span> : null}
+              </div>
+            );
+          })()
+        : null}
+
+      {insight && selectedAgentId
+        ? (() => {
+            const agent = liveAgents.find((a) => a.run_id === selectedAgentId);
+            if (!agent) return null;
+            return (
+              <AgentInsightPanel
+                agent={agent}
+                competitors={resolvedCompetitors}
+                variants={variants}
+                onClose={() => onSelectAgent?.(null)}
+              />
+            );
+          })()
+        : null}
     </div>
   );
+}
+
+/** A Bayer-dithered pixel band along the LumenFrame path, densest at the marker. A pulse runs toward it. */
+function drawDitherTrail(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number]>,
+  cell: number,
+  color: string,
+  pulseSec: number,
+): void {
+  if (pts.length < 2) return;
+  const segs: Array<{ ax: number; ay: number; bx: number; by: number; len: number }> = [];
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (!a || !b) continue;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 0.5) continue;
+    segs.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], len });
+    total += len;
+  }
+  if (total < cell * 3) return;
+  const fadeLen = Math.min(total, 260 * cell);
+  const pulseAt = pulseSec >= 0 && pulseSec < 1.6 ? total * (pulseSec / 1.6) : -1;
+  ctx.fillStyle = color;
+  let walked = 0;
+  for (const seg of segs) {
+    const ux = (seg.bx - seg.ax) / seg.len;
+    const uy = (seg.by - seg.ay) / seg.len;
+    for (let d = 0; d < seg.len; d += cell * 0.7) {
+      const fromHead = total - (walked + d);
+      if (fromHead > fadeLen) continue;
+      const fade = 1 - fromHead / fadeLen;
+      let density = 0.12 + 0.78 * fade * fade;
+      if (pulseAt >= 0) {
+        const off = (walked + d - pulseAt) / (cell * 9);
+        density += Math.exp(-off * off) * 0.55;
+      }
+      const x = seg.ax + ux * d;
+      const y = seg.ay + uy * d;
+      for (const k of [-1, 0, 1]) {
+        const gx = Math.round((x - uy * k * cell) / cell);
+        const gy = Math.round((y + ux * k * cell) / cell);
+        const threshold = ((BAYER4[(gy & 3) * 4 + (gx & 3)] ?? 0) + 0.5) / 16;
+        if (density * (k === 0 ? 1 : 0.5) > threshold) ctx.fillRect(gx * cell, gy * cell, cell, cell);
+      }
+    }
+    walked += seg.len;
+  }
+  // Each earlier price is a small hollow square.
+  for (const [x, y] of pts.slice(0, -1)) {
+    ctx.fillRect(Math.round(x - cell * 1.5), Math.round(y - cell * 1.5), cell * 3, cell * 3);
+    ctx.clearRect(Math.round(x - cell * 0.5), Math.round(y - cell * 0.5), cell, cell);
+  }
+}
+
+/** A marching dotted pixel line from an agent to a vendor it compares. */
+function drawPixelLine(
+  ctx: CanvasRenderingContext2D,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cell: number,
+  color: string,
+  t: number,
+): void {
+  const len = Math.hypot(bx - ax, by - ay);
+  if (len < cell * 2) return;
+  const ux = (bx - ax) / len;
+  const uy = (by - ay) / len;
+  const gap = cell * 3;
+  const offset = (t * cell * 10) % gap;
+  ctx.fillStyle = color;
+  for (let d = offset; d < len; d += gap) {
+    ctx.fillRect(Math.round(ax + ux * d - cell / 2), Math.round(ay + uy * d - cell / 2), cell, cell);
+  }
 }

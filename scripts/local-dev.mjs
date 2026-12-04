@@ -33,6 +33,13 @@ if (!existsSync(devVars) || !readFileSync(devVars, "utf8").includes("REALTIME_IN
 }
 const ingestKey = readEnvFile(devVars).REALTIME_INGEST_KEY || LOCAL_INGEST_KEY;
 
+// The dashboard Worker reads the live room for its run estimate; locally that is port 1999.
+const dashboardVars = join(root, "dashboard", ".dev.vars");
+const dashboardVarsText = existsSync(dashboardVars) ? readFileSync(dashboardVars, "utf8") : "";
+if (!dashboardVarsText.includes("REALTIME_URL=")) {
+  writeFileSync(dashboardVars, `${dashboardVarsText}REALTIME_URL=${REALTIME_URL}\n`);
+}
+
 // The dashboard's persistent run lives in local D1; apply migrations so /api/run works.
 spawnSync("pnpm", ["--filter", "@arctic/dashboard", "db:migrate:local"], { cwd: root, stdio: "ignore" });
 

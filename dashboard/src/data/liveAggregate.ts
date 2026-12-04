@@ -67,6 +67,17 @@ function variantPosition(
   };
 }
 
+/** Where an agent sits in the checkout pipeline. The pipeline counts, its filter and the map agree on this. */
+export function pipelinePhase(a: AgentLiveState): CheckoutPhase | "rival" | "error" {
+  if (a.phase === "error" || a.outcome === "error") return "error";
+  if (a.phase === "starting" || a.phase === "searching") return "searching";
+  if (a.phase === "reading" || a.phase === "comparing") return "comparing";
+  if (a.phase === "deciding") return "considering";
+  if (a.phase === "checkout") return "buying";
+  if (a.outcome === "bought_target") return "confirmed";
+  return "rival";
+}
+
 function isDecided(a: AgentLiveState): boolean {
   return a.outcome === "bought_target" || a.outcome === "bought_competitor";
 }
@@ -98,19 +109,18 @@ export function aggregateLive(
   const markerAcc = { w: 0, p: 0, v: 0 };
 
   for (const a of agents) {
-    if (a.phase === "error" || a.outcome === "error") {
+    const stage = pipelinePhase(a);
+    if (stage === "error") {
       errored += 1;
       continue;
     }
     const done = isDecided(a);
     if (done) decided += 1;
-
-    if (a.phase === "starting" || a.phase === "searching") phaseCounts.searching += 1;
-    else if (a.phase === "reading" || a.phase === "comparing") phaseCounts.comparing += 1;
-    else if (a.phase === "deciding") phaseCounts.considering += 1;
-    else if (a.phase === "checkout") phaseCounts.buying += 1;
-    else if (done && a.outcome === "bought_target") phaseCounts.confirmed += 1;
-    else if (done) rivalDiverted += 1;
+    if (stage === "rival") {
+      if (done) rivalDiverted += 1;
+    } else {
+      phaseCounts[stage] += 1;
+    }
 
     const named = done ? a.chosen_vendor : a.inclination.vendor;
     const vendor = isPaymentProvider(named) ? null : named;

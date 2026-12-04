@@ -29,21 +29,24 @@ how the parts connect.
 
 ## `AgentLiveState`
 
-| Field                      | Meaning                                                                                                          |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `seq`                      | Rises by one per update of a run. The room and the dashboard drop lower values.                                  |
-| `phase`                    | `starting`, `searching`, `reading`, `comparing`, `checkout`, `deciding`, `done` or `error`. From the tool calls. |
-| `step`, `max_steps`        | The agent's turn and its turn limit.                                                                             |
-| `inclination.vendor`       | The vendor the agent leans toward, as the agent names it.                                                        |
-| `inclination.is_target`    | True when that vendor is the target. The swarm decides this from its matcher, never the agent.                   |
-| `inclination.conviction`   | 0 = no preference, 0.5 = leaning, 0.8 = nearly decided, 1 = decided.                                             |
-| `inclination.source`       | `heuristic` (last vendor page read), `judge` (a separate model read the trace), `final` (the decision).          |
-| `considering`              | Up to 8 vendors the agent still weighs.                                                                          |
-| `last_action`              | One line, for example "Requested checkout via API on generative.derewah.workers.dev".                            |
-| `checkout_path`            | `agent_api` when the agent bought through a documented checkout API, `browser` when it clicked through.          |
-| `cites_agent_ready`        | True when the agent's reasoning credits an agent-ready checkout.                                                 |
-| `outcome`, `chosen_vendor` | Set when the run ends. Same values as `AgentRun`.                                                                |
-| `tokens_used`              | LLM tokens (in + out) the agent has used so far. Optional; older agents omit it.                                 |
+| Field                      | Meaning                                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `seq`                      | Rises by one per update of a run. The room and the dashboard drop lower values.                                   |
+| `phase`                    | `starting`, `searching`, `reading`, `comparing`, `checkout`, `deciding`, `done` or `error`. From the tool calls.  |
+| `step`, `max_steps`        | The agent's turn and its turn limit.                                                                              |
+| `inclination.vendor`       | The vendor the agent leans toward, as the agent names it.                                                         |
+| `inclination.is_target`    | True when that vendor is the target. The swarm decides this from its matcher, never the agent.                    |
+| `inclination.conviction`   | 0 = no preference, 0.5 = leaning, 0.8 = nearly decided, 1 = decided.                                              |
+| `inclination.source`       | `heuristic` (last vendor page read), `judge` (a separate model read the trace), `final` (the decision).           |
+| `considering`              | Up to 8 vendors the agent still weighs.                                                                           |
+| `last_action`              | One line, for example "Requested checkout via API on generative.derewah.workers.dev".                             |
+| `checkout_path`            | `agent_api` when the agent bought through a documented checkout API, `browser` when it clicked through.           |
+| `cites_agent_ready`        | True when the agent's reasoning credits an agent-ready checkout.                                                  |
+| `outcome`, `chosen_vendor` | Set when the run ends. Same values as `AgentRun`.                                                                 |
+| `tokens_used`              | LLM tokens (in + out) the agent has used so far. Optional; older agents omit it.                                  |
+| `thought`                  | The agent's latest words, at most 240 characters. Card numbers and keys are redacted in the VM. Optional.         |
+| `reasons`                  | Up to 5 short factors behind the leaning, from the judge, for example "lowest price per image". Optional.         |
+| `checkout_stage`           | `requesting`, `details`, `payment`, `processing` or `paid`, read from checkout pages. Never moves back. Optional. |
 
 ## The judge
 
@@ -68,7 +71,8 @@ computes a run estimate (`dashboard/src/data/runEstimate.ts`, loaded by `dashboa
 from the live room, the saved runs, the Creem-verified purchases and your unit cost. It writes a new best
 price into the run row, and every tab polls that row every 2 s.
 
-- **Price**: the tested variant with the most expected profit per agent. The buy rate per variant is
+- **Price**: the tested variant with the most profit per agent on a cautious buy rate (the estimate minus
+  one standard error), so a variant seen by a few agents cannot win on margin alone. The buy rate per variant is
   Creem-verified buys plus conviction-weighted leanings, shrunk toward the pooled rate (2 pseudo-agents).
   Once any variant has a verified sale, only variants with a sale qualify. Variants below the cost floor
   never do. Ties go to the lower price per image.
@@ -77,7 +81,11 @@ price into the run row, and every tab polls that row every 2 s.
 - **Market cut**: the conviction-weighted share of agents that lean toward or bought the target.
   A decision counts 1. A leaning counts its conviction, at least 0.1.
 - **Credits, orders, tokens**: from Creem-verified purchases and the agents' token counts.
-- **Price walk**: one bar per tested variant: its price per image, its agents and its buy rate.
+- **Map fit**: the map grows so every tested price and the stored offer stay on the grid.
+- **Insight mode** (lens, top right of the map): the rail slides away, the pipeline shrinks, and the map
+  can be dragged and zoomed. Hovering an agent shows its phase and last thought; clicking opens its
+  details: compared vendors (with lines on the map), reasons and conviction, or checkout stages. A
+  pipeline stage can be picked to fade every agent in other stages.
 
 The live room still drives what moves: the herd (the same weighting per rival; unknown vendors count as
 "other vendors"), the checkout pipeline, the buyer feed and the agent particles on the map.

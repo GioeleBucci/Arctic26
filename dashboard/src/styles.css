@@ -784,77 +784,6 @@ button {
   z-index: 3;
 }
 
-/* True Circular DOM Breadcrumb Dots */
-.step-arrows {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 7;
-  pointer-events: none;
-  overflow: visible;
-  transition: opacity 1600ms ease;
-}
-
-.step-arrows.is-done {
-  opacity: 0;
-}
-
-.step-arrow {
-  transition: opacity 900ms ease;
-}
-
-.step-arrow-shaft {
-  stroke-dasharray: 1;
-  animation: step-arrow-draw 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.step-arrow-head {
-  animation: step-arrow-head-in 300ms ease 450ms both;
-}
-
-@keyframes step-arrow-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes step-arrow-head-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .step-arrow-shaft,
-  .step-arrow-head {
-    animation: none;
-  }
-}
-
-.crumb-dot {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--white);
-  border: 2px solid var(--cobalt);
-  z-index: 5;
-  pointer-events: none;
-  box-shadow: 0 1px 3px rgba(10, 19, 34, 0.16);
-}
-
-.crumb-dot.is-confirmed {
-  border-color: var(--pine);
-}
-
 /* Bold Axes */
 .axis-y,
 .axis-x {
@@ -1888,8 +1817,6 @@ button {
 .dither-map.is-empty .swarm-canvas,
 .dither-map.is-empty .comp-marker,
 .dither-map.is-empty .you-marker,
-.dither-map.is-empty .crumb-dot,
-.dither-map.is-empty .step-arrows,
 .dither-map.is-empty .map-controls,
 .dither-map.is-empty .offer-guides {
   visibility: hidden;
@@ -2866,4 +2793,398 @@ button {
   image-rendering: pixelated;
   object-fit: contain;
   flex-shrink: 0;
+}
+
+/* Insight mode: the rail slides away, the pipeline shrinks, the map can be explored */
+.map-viewport.is-insight {
+  grid-template-columns: 0 1fr;
+}
+
+.map-viewport.is-insight .left-rail {
+  border-right-color: transparent;
+}
+
+.map-viewport.is-insight .rail-top {
+  transform: translateX(-60px);
+  opacity: 0;
+  transition:
+    transform 400ms ease,
+    opacity 200ms ease;
+}
+
+.pipeline-stage {
+  transition:
+    max-width 760ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 760ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pipeline-dock.is-compact .pipeline-stage {
+  max-width: 720px;
+  padding: 2px 16px 0;
+}
+
+.pipeline-dock .viz-head {
+  transition: padding 760ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pipeline-dock.is-compact .viz-head {
+  padding-top: 6px;
+  padding-bottom: 4px;
+}
+
+.pipeline-hits {
+  position: absolute;
+  inset: 10px 20px 8px;
+  z-index: 3;
+}
+
+.pipeline-dock.is-compact .pipeline-hits {
+  inset: 2px 16px 0;
+}
+
+.pipeline-hit {
+  position: absolute;
+  top: 26.8%;
+  width: 7.2%;
+  height: 29.3%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pipeline-hit:hover {
+  outline: 1.5px dashed var(--cobalt);
+  outline-offset: 3px;
+}
+
+.pipeline-hit:focus-visible,
+.pipeline-hit.is-picked {
+  outline: 1.5px solid var(--cobalt);
+  outline-offset: 3px;
+}
+
+.dither-map.is-insight {
+  cursor: grab;
+}
+
+.dither-map.is-insight.is-panning {
+  cursor: grabbing;
+}
+
+.dither-map.is-insight.is-over-agent {
+  cursor: pointer;
+}
+
+.lens-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 12;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--white);
+  color: var(--fjord);
+  border: 1.5px solid var(--fjord);
+  cursor: pointer;
+  transition:
+    background 200ms ease,
+    color 200ms ease;
+}
+
+.lens-btn:hover {
+  background: var(--snow);
+}
+
+.lens-btn.is-on {
+  background: var(--fjord);
+  color: var(--white);
+}
+
+.agent-hover {
+  position: absolute;
+  z-index: 14;
+  max-width: 280px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: var(--white);
+  border: 1px solid var(--fjord);
+  box-shadow: 0 4px 14px rgba(10, 19, 34, 0.12);
+  transform: translate(16px, -50%);
+  pointer-events: none;
+}
+
+.agent-hover.flip {
+  transform: translate(calc(-100% - 16px), -50%);
+}
+
+.ah-phase {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: var(--cobalt);
+}
+
+.ah-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fjord);
+}
+
+.ah-thought {
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--slate);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.agent-insight {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  z-index: 15;
+  width: 320px;
+  max-height: calc(100% - 76px);
+  overflow-y: auto;
+  background: var(--white);
+  border: 1.5px solid var(--fjord);
+  box-shadow: 0 10px 30px rgba(10, 19, 34, 0.14);
+  animation: insight-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  cursor: default;
+}
+
+@keyframes insight-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+.ai-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10.5px;
+}
+
+.ai-phase {
+  padding: 3px 7px;
+  background: var(--fjord);
+  color: var(--white);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.agent-insight.phase-buying .ai-phase,
+.agent-insight.phase-confirmed .ai-phase {
+  background: var(--cobalt);
+}
+
+.ai-meta {
+  flex: 1;
+  color: var(--slate);
+}
+
+.ai-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--fjord);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ai-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ai-persona {
+  text-transform: capitalize;
+}
+
+.ai-lead {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--fjord);
+}
+
+.ai-vendors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-vendor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--fjord);
+}
+
+.ai-vendor img,
+.ai-vendor-dot {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.ai-vendor-dot {
+  border: 1.5px solid var(--fjord);
+}
+
+.ai-vendor.is-target .ai-vendor-dot {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+}
+
+.ai-vendor-name {
+  flex: 1;
+  font-weight: 600;
+}
+
+.ai-vendor-price {
+  font-size: 10.5px;
+  color: var(--slate);
+}
+
+.ai-conviction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--slate);
+}
+
+.ai-bar {
+  flex: 1;
+  height: 6px;
+  background: var(--ice);
+  border: 1px solid var(--line);
+}
+
+.ai-bar span {
+  display: block;
+  height: 100%;
+  background: var(--cobalt);
+  transition: width 500ms ease;
+}
+
+.ai-conviction strong {
+  color: var(--fjord);
+}
+
+.ai-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-reasons li {
+  padding: 3px 7px;
+  font-size: 10.5px;
+  border: 1px solid var(--fjord);
+  color: var(--fjord);
+}
+
+.ai-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.ai-steps li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-step-box {
+  height: 8px;
+  border: 1px solid var(--line-strong);
+}
+
+.ai-steps li.is-done {
+  color: var(--fjord);
+}
+
+.ai-steps li.is-done .ai-step-box {
+  background: var(--fjord);
+  border-color: var(--fjord);
+}
+
+.ai-steps li.is-current {
+  color: var(--cobalt);
+  font-weight: 700;
+}
+
+.ai-steps li.is-current .ai-step-box {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+  animation: step-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes step-blink {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.ai-path {
+  font-size: 10.5px;
+  color: var(--slate);
+}
+
+.ai-thought {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--cobalt);
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--slate);
+}
+
+.ai-action {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-insight,
+  .ai-steps li.is-current .ai-step-box {
+    animation: none;
+  }
 }
