@@ -1,0 +1,61 @@
+{
+  "category": "image_generation",
+  "competitors": [
+    {
+      "id": "cmp_falai",
+      "name": "fal.ai",
+      "homepage": "https://fal.ai",
+      "pricing_url": "https://fal.ai/pricing",
+      "category": "image_generation",
+      "logo": "/logos/fal.png"
+    },
+    {
+      "id": "cmp_replicate",
+      "name": "Replicate",
+      "homepage": "https://replicate.com",
+      "pricing_url": "https://replicate.com/pricing",
+      "category": "image_generation",
+      "logo": "/logos/replicate.png"
+    },
+    {
+      "id": "cmp_recraft",
+      "name": "Recraft",
+      "homepage": "https://www.recraft.ai",
+      "pricing_url": "https://www.recraft.ai/pricing",
+      "category": "image_generation",
+      "logo": "/logos/recraft.png"
+    },
+    {
+      "id": "cmp_ideogram",
+      "name": "Ideogram",
+      "homepage": "https://ideogram.ai",
+      "pricing_url": "https://about.ideogram.ai/api-pricing",
+      "category": "image_generation",
+      "logo": "/logos/ideogram.png"
+    },
+    {
+      "id": "cmp_bfl",
+      "name": "Black Forest Labs",
+      "homepage": "https://bfl.ai",
+      "pricing_url": "https://docs.bfl.ml/pricing",
+      "category": "image_generation",
+      "logo": "/logos/bfl.png"
+    },
+    {
+      "id": "cmp_novapulse",
+      "name": "NovaPulse AI (Controlled Demo)",
+      "homepage": "https://arctic26-market.derewah.workers.dev/demo-competitor",
+      "pricing_url": "https://arctic26-market.derewah.workers.dev/demo-competitor/pricing",
+      "category": "image_generation",
+      "logo": "/logos/novapulse.svg"
+    }
+  ],
+  "search_queries": [
+    "fal.ai OR Replicate FLUX image generation API pricing announcement",
+    "Recraft V3 OR Black Forest Labs FLUX 1.1 API launch pricing",
+    "Ideogram API pricing release image generation"
+  ],
+  "pricing_prompt": "List the developer API image generation prices on this page with plan name, numeric price in USD or EUR, and unit (per image, megapixel, or month).",
+  "discovery_query": "{name} AI image generation API pricing",
+  "target_tokens": ["lumenframe", "generative.derewah.workers.dev", "target (fixture)", "target"]
+}

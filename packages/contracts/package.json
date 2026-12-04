@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./market-profile": "./src/active-market.ts",
     "./fixtures/*": "./fixtures/*.json"
   },
   "scripts": {

@@ -23,4 +23,12 @@ for ws in "${WORKSTREAMS[@]}"; do
     fi
   done
 done
+# Competitor data never reaches the buyer agents, so the swarm never imports the market profile.
+out=$("$RG" -n --glob '!node_modules' --glob '*.{ts,tsx,js,jsx,mjs}' \
+  -e "@arctic/contracts/market-profile|profiles/active-market|market\\.json" swarm 2>/dev/null || true)
+if [ -n "$out" ]; then
+  echo "swarm imports the market profile:"
+  echo "$out"
+  found=1
+fi
 if [ "$found" -eq 0 ]; then echo "boundary check: clean"; else echo "boundary check: share data through @arctic/contracts instead."; exit 1; fi

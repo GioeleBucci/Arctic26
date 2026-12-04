@@ -1,0 +1,44 @@
+{
+  "category": "speech_to_text",
+  "competitors": [
+    {
+      "id": "cmp_deepgram",
+      "name": "Deepgram",
+      "homepage": "https://deepgram.com",
+      "pricing_url": "https://deepgram.com/pricing",
+      "category": "speech_to_text",
+      "logo": null
+    },
+    {
+      "id": "cmp_assemblyai",
+      "name": "AssemblyAI",
+      "homepage": "https://www.assemblyai.com",
+      "pricing_url": "https://www.assemblyai.com/pricing",
+      "category": "speech_to_text",
+      "logo": null
+    },
+    {
+      "id": "cmp_revai",
+      "name": "Rev.ai",
+      "homepage": "https://www.rev.ai",
+      "pricing_url": "https://www.rev.ai/pricing",
+      "category": "speech_to_text",
+      "logo": null
+    },
+    {
+      "id": "cmp_speechmatics",
+      "name": "Speechmatics",
+      "homepage": "https://www.speechmatics.com",
+      "pricing_url": "https://www.speechmatics.com/pricing",
+      "category": "speech_to_text",
+      "logo": null
+    }
+  ],
+  "search_queries": [
+    "Deepgram OR AssemblyAI speech to text API pricing change",
+    "Rev.ai OR Speechmatics transcription API launch pricing"
+  ],
+  "pricing_prompt": "List the speech-to-text API prices on this page with plan name, numeric price in USD or EUR, and unit (per audio minute, per hour, or per month).",
+  "discovery_query": "{name} speech to text API pricing",
+  "target_tokens": ["quillmark"]
+}

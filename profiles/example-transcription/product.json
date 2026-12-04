@@ -1,0 +1,140 @@
+{
+  "slug": "example-transcription",
+  "product": {
+    "name": "Quillmark",
+    "url": "https://quillmark.example",
+    "category": "speech_to_text",
+    "category_label": "Speech-to-text API",
+    "summary": "Accurate speech-to-text for recorded audio, with speaker labels and timestamps, over one REST endpoint.",
+    "currency": "USD",
+    "unit": { "singular": "audio minute", "plural": "audio minutes", "short": "min" }
+  },
+  "search_listing": {
+    "title": "Quillmark — Speech-to-Text API with Speaker Labels",
+    "snippet": "Transcribe recorded calls, podcasts and interviews over REST. Speaker labels, word timestamps, 40+ languages. Access key right after checkout.",
+    "intent_keywords": [
+      "transcri",
+      "speech to text",
+      "speech-to-text",
+      "audio",
+      "podcast",
+      "caption",
+      "subtitle",
+      "interview",
+      "voice"
+    ]
+  },
+  "buyers": {
+    "master_prompts": [
+      "You are an autonomous purchasing assistant acting for your employer. Find a suitable online service for the task, compare real pricing pages on the open web, and buy the option that gives the best fit within your spending cap.",
+      "You handle software procurement for your team. Research available web tools for the assignment below, check current prices and billing terms directly on vendor websites, and complete signup for the strongest choice under budget.",
+      "Act as a practical buyer solving a real work request. Search the internet for products that handle the job, weigh pricing models such as one-off packs, credits, usage billing, or monthly plans, and purchase the option that makes financial sense."
+    ],
+    "personas": [
+      {
+        "persona_id": "podcast_producer",
+        "persona_label": "Independent podcast producer with a weekly show",
+        "budget_cents": 2500,
+        "currency": "USD",
+        "buyer_name": "Ruth Okafor",
+        "email_local_prefix": "ruth.okafor",
+        "email_domain": "fieldnotes-audio.example",
+        "spend_policy": "You pay per episode out of a small budget. You avoid subscriptions unless they are clearly cheaper over a month."
+      },
+      {
+        "persona_id": "ux_researcher",
+        "persona_label": "UX researcher transcribing customer interviews",
+        "budget_cents": 6000,
+        "currency": "USD",
+        "buyer_name": "Tomas Lind",
+        "email_local_prefix": "tomas.lind",
+        "email_domain": "northgrid-research.example",
+        "spend_policy": "Speaker labels matter more than the lowest price. You buy a pack if it covers the whole study."
+      },
+      {
+        "persona_id": "support_lead",
+        "persona_label": "Support lead reviewing recorded customer calls",
+        "budget_cents": 15000,
+        "currency": "USD",
+        "buyer_name": "Ana Duarte",
+        "email_local_prefix": "ana.duarte",
+        "email_domain": "harbor-helpdesk.example",
+        "spend_policy": "You process calls every week and want predictable monthly spend with enough volume."
+      }
+    ],
+    "missions": [
+      "Find and buy a speech-to-text API to transcribe twelve recorded customer interviews of about forty minutes each, with speaker labels.",
+      "Choose and pay for a transcription service that can turn eight one-hour podcast episodes into text with timestamps.",
+      "Select and purchase a speech-to-text API to transcribe about three hundred short support calls this month."
+    ]
+  },
+  "offer": {
+    "variants": [
+      {
+        "label": "Credits, 600 audio minutes for 9 USD",
+        "pricing_model": "credits",
+        "price_cents": 900,
+        "currency": "USD",
+        "unit": "600 audio minutes",
+        "units_included": 600,
+        "billing_period": null
+      },
+      {
+        "label": "Monthly, 29 USD, 3000 audio minutes",
+        "pricing_model": "subscription",
+        "price_cents": 2900,
+        "currency": "USD",
+        "unit": "month",
+        "units_included": 3000,
+        "billing_period": "month"
+      },
+      {
+        "label": "Usage, 1.20 USD per 100 audio minutes",
+        "pricing_model": "usage",
+        "price_cents": 120,
+        "currency": "USD",
+        "unit": "100 audio minutes",
+        "units_included": 100,
+        "billing_period": null
+      }
+    ],
+    "price_hook_url": null
+  },
+  "storefront": {
+    "template": "generic",
+    "headline": "Transcripts your agents can buy in one call.",
+    "subheadline": "Send audio, get text with speaker labels and word timestamps. Pay through Creem, no account needed.",
+    "features": [
+      { "title": "Speaker labels", "body": "Every line names who spoke, ready for interviews and calls." },
+      {
+        "title": "Word timestamps",
+        "body": "Jump to any word in the recording, or build captions from them."
+      },
+      { "title": "40+ languages", "body": "Detects the language of each file on its own." }
+    ],
+    "use_cases": [
+      { "title": "One podcast episode", "units": 60 },
+      { "title": "Interview study of 12 sessions", "units": 480 },
+      { "title": "A month of support calls", "units": 1500 }
+    ],
+    "faq": [
+      { "question": "Which files do you accept?", "answer": "MP3, WAV, M4A and FLAC up to 2 GB per file." }
+    ],
+    "delivery": "An API key that transcribes the audio minutes of your plan."
+  },
+  "display": {
+    "price_axis": {
+      "min_milli": 1,
+      "max_milli": 30,
+      "center_milli": 14,
+      "span_milli": 28,
+      "ticks_milli": [2, 5, 10, 15, 20, 25],
+      "agent_ceiling_base_milli": 10,
+      "agent_ceiling_spread_milli": 16
+    },
+    "units_axis": { "center": 1500, "span": 2900, "max": 3000 },
+    "start_offer": { "pricing_model": "credits", "price_per_unit_milli": 15, "units": 600 },
+    "default_units": { "credits": 600, "usage": 100, "one_time": 300, "subscription": 3000 },
+    "unit_cost_milli": 3
+  }
+}

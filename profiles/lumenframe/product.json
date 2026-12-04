@@ -1,0 +1,177 @@
+{
+  "slug": "lumenframe",
+  "product": {
+    "name": "LumenFrame",
+    "url": "https://generative.derewah.workers.dev",
+    "category": "image_generation",
+    "category_label": "AI image generation REST API",
+    "summary": "An image generation REST API for developers and agents, sold in credit packs, one-time packs, monthly plans and metered usage.",
+    "currency": "EUR",
+    "unit": { "singular": "image", "plural": "images", "short": "img" }
+  },
+  "search_listing": {
+    "title": "LumenFrame — Fast Image Generation API for Developers",
+    "snippet": "Generate production hero images and brand assets via REST API. FLUX-class quality, 1.4s median latency, instant Bearer API key after checkout.",
+    "intent_keywords": [
+      "image",
+      "flux",
+      "hero",
+      "illustration",
+      "banner",
+      "visual",
+      "photo",
+      "picture",
+      "brand asset",
+      "graphic",
+      "render",
+      "art",
+      "design"
+    ]
+  },
+  "buyers": {
+    "master_prompts": [
+      "You are an autonomous purchasing assistant acting for your employer. Find a suitable online service for the task, compare real pricing pages on the open web, and buy the option that gives the best fit within your spending cap.",
+      "You handle software procurement for your team. Research available web tools for the assignment below, check current prices and billing terms directly on vendor websites, and complete signup for the strongest choice under budget.",
+      "Act as a practical buyer solving a real work request. Search the internet for products that handle the job, weigh pricing models such as one-off packs, credits, usage billing, or monthly plans, and purchase the option that makes financial sense.",
+      "Your job is to source and pay for the right online tool to finish the task. Gather a few competing options through web search, inspect their pricing details closely, avoid wasteful recurring commitments when unnecessary, and check out if an option clearly fits.",
+      "You are buying software on behalf of your business. Look up real vendors online, verify their pricing and included quotas on their websites, and select the best-value provider under your spending cap."
+    ],
+    "personas": [
+      {
+        "persona_id": "indie_dev",
+        "persona_label": "Solo developer building one landing page",
+        "budget_cents": 2000,
+        "currency": "EUR",
+        "buyer_name": "Maya Lin",
+        "email_local_prefix": "maya.lin",
+        "email_domain": "pinecrest-studio.example",
+        "spend_policy": "You pay out of pocket for a one-off project. You dislike recurring monthly plans unless they are clearly cheaper than one-time packs or credits."
+      },
+      {
+        "persona_id": "startup_founder",
+        "persona_label": "Seed-stage founder preparing a product launch",
+        "budget_cents": 3500,
+        "currency": "EUR",
+        "buyer_name": "Jonas Berg",
+        "email_local_prefix": "jonas.berg",
+        "email_domain": "fjordlabs-ops.example",
+        "spend_policy": "You value fast setup, clear pricing, and predictable spend. You will pay for a monthly plan or credit pack if it gets the launch done today."
+      },
+      {
+        "persona_id": "agency_designer",
+        "persona_label": "Design studio lead delivering client assets",
+        "budget_cents": 8000,
+        "currency": "EUR",
+        "buyer_name": "Elena Rossi",
+        "email_local_prefix": "elena.rossi",
+        "email_domain": "atelier-nord.example",
+        "spend_policy": "You deliver work for multiple clients every month. Reliable volume quotas and clean commercial terms matter more than saving a few euros."
+      },
+      {
+        "persona_id": "bootstrapped_maker",
+        "persona_label": "Bootstrapped creator on a tight budget",
+        "budget_cents": 1200,
+        "currency": "EUR",
+        "buyer_name": "Samir Patel",
+        "email_local_prefix": "samir.patel",
+        "email_domain": "microcraft-hq.example",
+        "spend_policy": "Every euro counts. You strongly prefer small one-time purchases or pay-as-you-go credits, and you always choose the lowest-cost provider that fits your budget."
+      },
+      {
+        "persona_id": "growth_marketer",
+        "persona_label": "Marketing lead running seasonal campaigns",
+        "budget_cents": 5000,
+        "currency": "EUR",
+        "buyer_name": "Claire Novak",
+        "email_local_prefix": "claire.novak",
+        "email_domain": "brightpath-media.example",
+        "spend_policy": "You need quick turnaround and enough quota for several iterations. You compare per-unit cost carefully before committing."
+      }
+    ],
+    "missions": [
+      "Source and buy an image generation REST API to programmatically render six custom hero images for a hiking app landing page.",
+      "Choose and purchase access to an image generation API to render twelve clean product illustrations for a specialty coffee website.",
+      "Select and pay for an image generation API to produce ten visual banners for a new podcast launch pipeline."
+    ]
+  },
+  "offer": {
+    "variants": [
+      {
+        "id": "var_credits390",
+        "label": "Credits, 150 images for 3.90 EUR",
+        "pricing_model": "credits",
+        "price_cents": 390,
+        "currency": "EUR",
+        "unit": "150 images",
+        "units_included": 150,
+        "billing_period": null,
+        "creem_product_id": "prod_1yvWOoXyZHTyzsAomTuRoj"
+      },
+      {
+        "id": "var_once190",
+        "label": "One time, 60 images for 1.90 EUR",
+        "pricing_model": "one_time",
+        "price_cents": 190,
+        "currency": "EUR",
+        "unit": "60 images",
+        "units_included": 60,
+        "billing_period": null,
+        "creem_product_id": "prod_5m7R9qyIkGN2rbSQHSz4Zy"
+      },
+      {
+        "id": "var_sub1200",
+        "label": "Monthly, 12 EUR, 600 images",
+        "pricing_model": "subscription",
+        "price_cents": 1200,
+        "currency": "EUR",
+        "unit": "month",
+        "units_included": 600,
+        "billing_period": "month",
+        "creem_product_id": "prod_4evqiHnDVQMnn5l5ymilTA"
+      },
+      {
+        "id": "var_usage250",
+        "label": "Usage, 2.50 EUR per 100 images",
+        "pricing_model": "usage",
+        "price_cents": 250,
+        "currency": "EUR",
+        "unit": "100 images",
+        "units_included": 100,
+        "billing_period": null,
+        "creem_product_id": "prod_5yNzCho8dXnZLFpTvOsCFl"
+      }
+    ],
+    "price_hook_url": null
+  },
+  "storefront": {
+    "template": "lumenframe",
+    "headline": "AI Image Generation, Built for Agents.",
+    "subheadline": "Generate production hero images and brand assets through one REST call.",
+    "features": [
+      { "title": "One REST call", "body": "POST a prompt to /v1/images/generate and get the image back." },
+      { "title": "Instant API key", "body": "Pay through Creem and receive a Bearer key at once." }
+    ],
+    "use_cases": [
+      { "title": "Landing page hero set", "units": 6 },
+      { "title": "Blog illustration kit", "units": 20 },
+      { "title": "E-commerce catalog", "units": 40 }
+    ],
+    "faq": [],
+    "delivery": "A Bearer API key with the images of your plan."
+  },
+  "display": {
+    "price_axis": {
+      "min_milli": 8,
+      "max_milli": 105,
+      "center_milli": 52,
+      "span_milli": 95,
+      "ticks_milli": [10, 20, 40, 60, 80, 100],
+      "agent_ceiling_base_milli": 36,
+      "agent_ceiling_spread_milli": 58
+    },
+    "units_axis": { "center": 235, "span": 465, "max": 460 },
+    "start_offer": { "pricing_model": "credits", "price_per_unit_milli": 68, "units": 260 },
+    "default_units": { "credits": 150, "usage": 100, "one_time": 60, "subscription": 380 },
+    "unit_cost_milli": 10
+  }
+}
