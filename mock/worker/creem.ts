@@ -111,7 +111,7 @@ export class CreemClient {
   private readonly apiKey: string | null;
   private readonly fetchImpl: typeof fetch;
 
-  constructor(apiUrl: string | undefined, apiKey: string | undefined, fetchImpl: typeof fetch = fetch) {
+  constructor(apiUrl: string | undefined, apiKey: string | undefined, fetchImpl?: typeof fetch) {
     const resolvedUrl = (apiUrl?.trim() || DEFAULT_CREEM_TEST_URL).replace(/\/+$/, "");
     if (!resolvedUrl.startsWith(DEFAULT_CREEM_TEST_URL)) {
       throw new Error("CREEM_API_URL must point to https://test-api.creem.io (test mode only).");
@@ -122,7 +122,11 @@ export class CreemClient {
     }
     this.baseUrl = resolvedUrl;
     this.apiKey = resolvedKey;
-    this.fetchImpl = fetchImpl;
+    // Bind global fetch to globalThis so Cloudflare Workers does not throw "Illegal invocation".
+    this.fetchImpl =
+      !fetchImpl || fetchImpl === globalThis.fetch
+        ? (input, init) => globalThis.fetch(input, init)
+        : fetchImpl;
   }
 
   get isConfigured(): boolean {

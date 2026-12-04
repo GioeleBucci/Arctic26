@@ -156,7 +156,7 @@ async function fetchMockHook(params: {
     throw new Error("MOCK_SERVICE binding is not configured on dashboard worker.");
   }
 
-  return params.fetchImpl(url, init);
+  return params.fetchImpl === globalThis.fetch ? globalThis.fetch(url, init) : params.fetchImpl(url, init);
 }
 
 /** Creem Hook 1: Fetches LumenFrame's active pricing config and live Creem test-mode products. */
@@ -605,14 +605,24 @@ async function callVerdaDeepSeek(params: {
     body.tool_choice = params.toolChoice;
   }
 
-  const res = await params.fetchImpl(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${params.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const res =
+    params.fetchImpl === globalThis.fetch
+      ? await globalThis.fetch(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${params.apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        })
+      : await params.fetchImpl(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${params.apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
 
   const rawText = await res.text();
   if (!res.ok) {
