@@ -1,13 +1,14 @@
 import type { AgentLiveState, AgentRun, LiveRoomInit } from "@arctic/contracts";
 import type { CheckoutPhase, LiveAgentTicket, LiveTelemetry } from "./liveOptimizer.ts";
 import type { CompetitorSpec } from "./marketField.ts";
+import { UNITS_AXIS } from "./product.ts";
 import type { RunEstimate } from "./runEstimate.ts";
 
 /** Smallest weight an undecided leaning counts for, so early leanings still show on the map. */
 const MIN_LEANING_WEIGHT = 0.1;
 /** Share of planned runs that must be decided before the price is called confirmed. */
 const CONFIRM_SHARE = 0.6;
-const MAX_MAP_PACK = 460;
+const MAX_MAP_PACK = UNITS_AXIS.max;
 
 export interface LiveAggregate {
   planned: number;

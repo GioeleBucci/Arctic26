@@ -9,6 +9,7 @@ import {
   type OfferPosition,
   truncateQuote,
 } from "./marketField.ts";
+import { CURRENCY_SYMBOL, formatPerUnit, PRODUCT_NAME, UNIT } from "./product.ts";
 
 export type CheckoutPhase = "searching" | "comparing" | "considering" | "buying" | "confirmed" | "rebuying";
 
@@ -159,7 +160,7 @@ export function buildLiveTelemetry(
         model: r.agent.model.split("/").pop() ?? r.agent.model,
         persona: r.agent.persona_label,
         phase,
-        vendor: r.chosen_vendor ?? (r.outcome === "bought_target" ? "LumenFrame" : "Comparing"),
+        vendor: r.chosen_vendor ?? (r.outcome === "bought_target" ? PRODUCT_NAME : "Comparing"),
         pricePerImg: offer.pricePerImg,
         creditsBought: 0,
         tokensUsed: r.tokens_in + r.tokens_out,
@@ -261,7 +262,7 @@ export function buildLiveTelemetry(
       model: r.agent.model.split("/").pop() ?? r.agent.model,
       persona: r.agent.persona_label,
       phase,
-      vendor: r.chosen_vendor ?? (r.outcome === "bought_target" ? "LumenFrame" : "Comparing"),
+      vendor: r.chosen_vendor ?? (r.outcome === "bought_target" ? PRODUCT_NAME : "Comparing"),
       pricePerImg: offer.pricePerImg,
       creditsBought: 0,
       tokensUsed: r.tokens_in + r.tokens_out,
@@ -295,20 +296,20 @@ export function buildLiveTelemetry(
       model: MODELS[idx % MODELS.length] ?? "qwen-32b",
       persona: PERSONAS[idx % PERSONAS.length] ?? "Solo dev",
       phase,
-      vendor: buysYou ? "LumenFrame" : rival,
+      vendor: buysYou ? PRODUCT_NAME : rival,
       pricePerImg: offer.pricePerImg,
       creditsBought: credits,
       tokensUsed: 12_400 + ((idx * 1_937) % 14_000),
       reason:
         phase === "rebuying"
-          ? `Exhausted initial ${offer.packImages} images; re-buying pack at €${offer.pricePerImg.toFixed(3)}/img.`
+          ? `Exhausted initial ${offer.packImages} ${UNIT.plural}; re-buying pack at ${formatPerUnit(offer.pricePerImg)}.`
           : phase === "confirmed"
-            ? `Creem checkout confirmed (€${(offer.pricePerImg * offer.packImages).toFixed(2)}). Beat ${rival} on unit cost.`
+            ? `Creem checkout confirmed (${CURRENCY_SYMBOL}${(offer.pricePerImg * offer.packImages).toFixed(2)}). Beat ${rival} on unit cost.`
             : phase === "buying"
-              ? `Completing Creem checkout for ${offer.packImages}-image ${offer.billingMode} pack.`
+              ? `Completing Creem checkout for ${offer.packImages}-${UNIT.singular} ${offer.billingMode} pack.`
               : phase === "considering"
-                ? `Weighing €${offer.pricePerImg.toFixed(3)}/img against ${rival} under €20 spend cap.`
-                : `Selected ${rival} after comparing unit pricing against €${offer.pricePerImg.toFixed(3)}/img.`,
+                ? `Weighing ${formatPerUnit(offer.pricePerImg)} against ${rival} under ${CURRENCY_SYMBOL}20 spend cap.`
+                : `Selected ${rival} after comparing unit pricing against ${formatPerUnit(offer.pricePerImg)}.`,
     });
   }
 

@@ -1,4 +1,6 @@
+import { currencySymbol } from "@arctic/contracts";
 import type { LiveTelemetry } from "../data/liveOptimizer.ts";
+import { CURRENCY, UNIT } from "../data/product.ts";
 import type { RunEstimate } from "../data/runEstimate.ts";
 
 interface SwarmVisualizationsProps {
@@ -19,8 +21,7 @@ function fmtCompact(n: number): string {
 }
 
 function formatCentsPrice(cents: number, currency: string): string {
-  const symbol = currency === "EUR" ? "€" : currency === "USD" ? "$" : `${currency} `;
-  return `${symbol}${(cents / 100).toFixed(2)}`;
+  return `${currencySymbol(currency)}${(cents / 100).toFixed(2)}`;
 }
 
 export function SwarmVisualizations({
@@ -79,7 +80,7 @@ export function SwarmVisualizations({
             <strong className="kl-v">{fmtCompact(verifiedOrders)}</strong>
             <span className="kl-sub">
               {estimate
-                ? `${formatCentsPrice(estimate.verified_revenue_cents, "EUR")} · webhook verified`
+                ? `${formatCentsPrice(estimate.verified_revenue_cents, CURRENCY)} · webhook verified`
                 : "webhook verified"}
             </span>
           </div>
@@ -89,8 +90,8 @@ export function SwarmVisualizations({
             <strong className="kl-v">{fmtCompact(creditsBought)}</strong>
             <span className="kl-sub">
               {estimate
-                ? `images · ${fmtCompact(estimate.images_generated)} generated`
-                : `images · ${telemetry.rebuyCount} re-buys`}
+                ? `${UNIT.plural} · ${fmtCompact(estimate.images_generated)} generated`
+                : `${UNIT.plural} · ${telemetry.rebuyCount} re-buys`}
             </span>
           </div>
 

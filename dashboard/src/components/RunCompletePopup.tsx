@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { OfferPosition } from "../data/marketField.ts";
+import { formatPerUnit, formatUnitPrice, PRODUCT_NAME, PRODUCT_NAME_UPPER, UNIT } from "../data/product.ts";
 import type { RivalInsight } from "../data/rivalInsights.ts";
 
 interface RunCompletePopupProps {
@@ -264,7 +265,7 @@ export function RunCompletePopup({
                 {r.logoSrc ? <img src={r.logoSrc} alt="" /> : <span>{r.name.slice(0, 1)}</span>}
               </span>
               <span className="rcp-rival-tag mono">
-                €{r.pricePerImg.toFixed(3)} · {r.sharePct}%
+                {formatUnitPrice(r.pricePerImg)} · {r.sharePct}%
               </span>
             </button>
           ))}
@@ -286,7 +287,7 @@ export function RunCompletePopup({
                 </button>
               </header>
               <strong className="rcp-why-name">
-                {picked.name} · €{picked.pricePerImg.toFixed(3)}/img
+                {picked.name} · {formatPerUnit(picked.pricePerImg)}
               </strong>
               <span className="rcp-why-sub mono">
                 {picked.sharePct}% of agents{picked.agents > 0 ? ` · ${picked.agents} in this run` : ""}
@@ -358,18 +359,20 @@ export function RunCompletePopup({
               href={pricingUrl}
               target="_blank"
               rel="noreferrer"
-              title="Open LumenFrame's pricing page"
+              title={`Open ${PRODUCT_NAME}'s pricing page`}
             >
               <span className="rcp-site-mark" aria-hidden="true" />
-              <span className="rcp-site-name mono">LUMENFRAME ↗</span>
+              <span className="rcp-site-name mono">{PRODUCT_NAME_UPPER} ↗</span>
             </a>
             <div className="rcp-price-row">
-              <strong className="rcp-price-v">€{price.toFixed(3)}</strong>
-              <span className="rcp-share mono" title="Share of buyer agents that chose LumenFrame">
+              <strong className="rcp-price-v">{formatUnitPrice(price)}</strong>
+              <span className="rcp-share mono" title={`Share of buyer agents that chose ${PRODUCT_NAME}`}>
                 {marketCutPct}%
               </span>
             </div>
-            <span className="rcp-price-unit mono">per image · {finalOffer.packImages} image pack</span>
+            <span className="rcp-price-unit mono">
+              per {UNIT.singular} · {finalOffer.packImages} {UNIT.singular} pack
+            </span>
             <span className="rcp-calibrated mono" style={{ animationDelay: `${CALIBRATED_AT_MS}ms` }}>
               ✓ PRICE CALIBRATED
             </span>

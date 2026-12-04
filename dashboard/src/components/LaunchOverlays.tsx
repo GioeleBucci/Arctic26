@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { formatPerUnit } from "../data/product.ts";
 
 function formatCount(n: number): string {
   if (n >= 1_000) {
@@ -27,7 +28,7 @@ export function SetupPanel({
       <h2 className="setup-title">Where do you start losing money?</h2>
       <div className="setup-cost mono">
         <span>YOUR COST</span>
-        <strong>€{unitCostEur.toFixed(3)}/img</strong>
+        <strong>{formatPerUnit(unitCostEur)}</strong>
       </div>
       {error ? <div className="setup-error mono">{error}</div> : null}
       <button type="button" className="hero-start-btn mono setup-go" disabled={disabled} onClick={onRelease}>

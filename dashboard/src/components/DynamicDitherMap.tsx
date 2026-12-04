@@ -16,6 +16,16 @@ import {
   type OfferPosition,
   unitCostThroughPoint,
 } from "../data/marketField.ts";
+import {
+  CURRENCY_SYMBOL,
+  formatPerUnit,
+  formatUnitPrice,
+  PRODUCT_NAME,
+  PRODUCT_NAME_UPPER,
+  TARGET_NAME_RE,
+  UNIT,
+  UNITS_AXIS,
+} from "../data/product.ts";
 import { AgentInsightPanel, agentHeadline, comparedVendors } from "./AgentInsightPanel.tsx";
 
 /** Costs snap to 0.1 cent so the preview curve and the saved curve match. */
@@ -36,7 +46,6 @@ const FADED_HEAT = 0.2;
 /** Steps of the LumenFrame trail kept on screen. */
 const TRAIL_STEPS = 6;
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const TARGET_NAME_RE = /lumenframe/i;
 
 interface DynamicDitherMapProps {
   day: number;
@@ -105,8 +114,8 @@ const COARSE_H = 56;
 const DITHER_W = 360;
 const DITHER_H = 240;
 const MAX_TRAIL = 8;
-const DEFAULT_CENTER_PACK = 235;
-const DEFAULT_SPAN_PACK = 465;
+const DEFAULT_CENTER_PACK = UNITS_AXIS.center;
+const DEFAULT_SPAN_PACK = UNITS_AXIS.span;
 const MIN_ZOOM_SPAN_FACTOR = 0.16; // up to ~6.25x zoom in
 const MAX_ZOOM_SPAN_FACTOR = 2.5; // up to 0.4x zoom out
 
@@ -1244,7 +1253,7 @@ export function DynamicDitherMap({
           className={`cost-handle ${dragMode === "cost" ? "dragging" : ""}`}
           style={{ left: `${floorHandle.xPct}%`, top: `${floorHandle.yPct}%` }}
           onPointerDown={handleCostDown}
-          aria-label={`Break-even line at €${floorCost.toFixed(3)} cost per image. Drag along the diagonal to change.`}
+          aria-label={`Break-even line at ${formatUnitPrice(floorCost)} cost per ${UNIT.singular}. Drag along the diagonal to change.`}
         >
           <span className="cost-knob" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -1259,33 +1268,35 @@ export function DynamicDitherMap({
           </span>
           <span className={`cost-chip mono ${floorHandle.xPct > 75 ? "flip" : ""}`}>
             <span className="cost-chip-k">BREAK-EVEN · YOUR COST</span>
-            <span className="cost-chip-v">€{floorCost.toFixed(3)}/img</span>
+            <span className="cost-chip-v">{formatPerUnit(floorCost)}</span>
           </span>
         </button>
       ) : null}
 
       {/* Bold Axes */}
       <div className="axis-y mono" aria-hidden="true">
-        <span className="axis-title-y">PACK SIZE (IMAGES) ↑</span>
+        <span className="axis-title-y">PACK SIZE ({UNIT.plural.toUpperCase()}) ↑</span>
         {packTicks.map((v) => {
           const { yPct } = worldToPct(minPrice, v);
           if (yPct < 9 || yPct > 88) return null;
           return (
             <span key={v} className="axis-label-y" style={{ top: `${yPct}%` }}>
-              {Math.round(v)} img
+              {Math.round(v)} {UNIT.short}
             </span>
           );
         })}
       </div>
 
       <div className="axis-x mono" aria-hidden="true">
-        <span className="axis-title-x">PRICE PER IMAGE (€ / IMG) →</span>
+        <span className="axis-title-x">
+          PRICE PER {UNIT.singular.toUpperCase()} ({CURRENCY_SYMBOL.trim()} / {UNIT.short.toUpperCase()}) →
+        </span>
         {priceTicks.map((p) => {
           const { xPct } = worldToPct(p, minPack);
           if (xPct < 6 || xPct > 94) return null;
           return (
             <span key={p} className="axis-label-x" style={{ left: `${xPct}%` }}>
-              €{p.toFixed(priceDecimals)}
+              {formatUnitPrice(p, priceDecimals)}
             </span>
           );
         })}
@@ -1339,7 +1350,7 @@ export function DynamicDitherMap({
         className={`you-marker ${isOptimizing ? "is-searching" : ""} ${isConfirmed ? "is-confirmed" : ""}`}
         style={{ left: `${offerScreen.xPct}%`, top: `${offerScreen.yPct}%` }}
         role="img"
-        aria-label={`LumenFrame at €${offer.pricePerImg.toFixed(3)} per image`}
+        aria-label={`${PRODUCT_NAME} at ${formatUnitPrice(offer.pricePerImg)} per ${UNIT.singular}`}
       >
         <span className="you-pulse-halo" />
         <span className="you-icon-box">
@@ -1349,9 +1360,11 @@ export function DynamicDitherMap({
           </svg>
         </span>
         <span className={`you-card mono ${offerScreen.xPct > 68 ? "flip" : ""}`}>
-          <span className="you-k">{isConfirmed ? "LUMENFRAME · CONFIRMED" : "LUMENFRAME · OPTIMIZING"}</span>
+          <span className="you-k">
+            {PRODUCT_NAME_UPPER} · {isConfirmed ? "CONFIRMED" : "OPTIMIZING"}
+          </span>
           <span className="you-v">
-            €{offer.pricePerImg.toFixed(3)}/img · {formatOfferHeadline(offer)}
+            {formatPerUnit(offer.pricePerImg)} · {formatOfferHeadline(offer)}
           </span>
         </span>
       </div>

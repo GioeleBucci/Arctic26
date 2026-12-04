@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { formatPerUnit } from "../data/product.ts";
 import { fetchReplays, formatReplayClock, type ReplayListItem } from "../data/replayPlayer.ts";
 import { Spinner } from "./Spinner.tsx";
 
@@ -131,7 +132,7 @@ export function RunPicker({
                   <span className="rp-item-sub">
                     {rep.custom_name ? `${formatRunDate(rep.created_at)} · ` : ""}
                     {rep.summary.final_price_per_img !== null
-                      ? `€${rep.summary.final_price_per_img.toFixed(3)}/img`
+                      ? formatPerUnit(rep.summary.final_price_per_img)
                       : "no price"}{" "}
                     · {rep.summary.finished_runs} runs · {rep.summary.verified_orders} Creem
                   </span>

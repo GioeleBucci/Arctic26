@@ -9,9 +9,21 @@ import {
   type PricingAgentToolStep,
 } from "@arctic/contracts";
 
+import {
+  CURRENCY,
+  DEFAULT_UNIT_COST,
+  formatUnitCount,
+  PRODUCT_CATEGORY_LABEL,
+  PRODUCT_NAME,
+  PRODUCT_SITE_URL,
+  UNIT,
+} from "../src/data/product.ts";
+
 export const DEFAULT_VERDA_BASE_URL = "https://inference.verda.com/v1";
 export const DEFAULT_VERDA_DEEPSEEK_MODEL = "deepseek-4-1-flash-1017";
-const MOCK_PUBLIC_ORIGIN = "https://generative.derewah.workers.dev";
+const MOCK_PUBLIC_ORIGIN = PRODUCT_SITE_URL;
+/** "image" as a JSON key fragment: per_image_rate. */
+const UNIT_KEY = UNIT.singular.replace(/[^a-z0-9]+/gi, "_").toLowerCase();
 
 export interface PricingAgentEnv {
   MOCK_SERVICE?: Fetcher;
@@ -230,7 +242,9 @@ function summarizeSwarmAndKeenable(input: PricingAgentDecideInput): string {
   const variantBreakdown = (input.experiment?.variants ?? []).map((v) => {
     const stat = byVariant.get(v.id);
     const units = v.units_included && v.units_included > 0 ? v.units_included : null;
-    const perImg = units ? `${(v.price_cents / 100 / units).toFixed(3)} ${v.currency}/img` : "metered";
+    const perImg = units
+      ? `${(v.price_cents / 100 / units).toFixed(3)} ${v.currency}/${UNIT.short}`
+      : "metered";
     return {
       variant_id: v.id,
       label: v.label,
@@ -238,7 +252,7 @@ function summarizeSwarmAndKeenable(input: PricingAgentDecideInput): string {
       price_cents: v.price_cents,
       currency: v.currency,
       units_included: v.units_included,
-      per_image_rate: perImg,
+      [`per_${UNIT_KEY}_rate`]: perImg,
       creem_product_id: v.creem_product_id,
       runs: stat?.total ?? 0,
       bought_target: stat?.target ?? 0,
@@ -265,15 +279,15 @@ function summarizeSwarmAndKeenable(input: PricingAgentDecideInput): string {
 
   return JSON.stringify(
     {
-      target_site: "LumenFrame (AI image generation REST API)",
+      target_site: `${PRODUCT_NAME} (${PRODUCT_CATEGORY_LABEL})`,
       unit_cost_constraints: {
-        unit_cost_eur_per_image: unitCostEur,
+        [`unit_cost_${CURRENCY.toLowerCase()}_per_${UNIT_KEY}`]: unitCostEur,
         creem_fee_structure: "3.9% + 40 cents per checkout",
         creem_minimum_price_cents: 100,
         note:
           unitCostEur !== null
-            ? `Ensure (price_cents/100) * 0.961 - 0.40 > units_included * ${unitCostEur.toFixed(4)} EUR so every purchase stays profitable.`
-            : "Ensure price_cents >= 100 and leaves healthy unit margin above typical ~0.010 EUR/img inference cost plus Creem 3.9% + 40c fee.",
+            ? `Ensure (price_cents/100) * 0.961 - 0.40 > units_included * ${unitCostEur.toFixed(4)} ${CURRENCY} so every purchase stays profitable.`
+            : `Ensure price_cents >= 100 and leaves healthy unit margin above typical ~${DEFAULT_UNIT_COST.toFixed(3)} ${CURRENCY}/${UNIT.short} cost plus Creem 3.9% + 40c fee.`,
       },
       swarm_results: {
         experiment_id: input.experiment?.id ?? null,
@@ -301,8 +315,7 @@ function buildPricingAgentTools(autoApply: boolean): ChatToolDefinition[] {
       type: "function",
       function: {
         name: "get_active_creem_price",
-        description:
-          "Read LumenFrame's currently live active pricing configuration and live Creem test-mode products.",
+        description: `Read ${PRODUCT_NAME}'s currently live active pricing configuration and live Creem test-mode products.`,
         parameters: {
           type: "object",
           properties: {},
@@ -314,8 +327,7 @@ function buildPricingAgentTools(autoApply: boolean): ChatToolDefinition[] {
       type: "function",
       function: {
         name: "submit_pricing_decision",
-        description:
-          "Submit the final pricing decision and exact LumenFrame / Creem config changes after analyzing the active Creem price, swarm outcomes, and Keenable competitor insights.",
+        description: `Submit the final pricing decision and exact ${PRODUCT_NAME} / Creem config changes after analyzing the active Creem price, swarm outcomes, and Keenable competitor insights.`,
         parameters: {
           type: "object",
           required: [
@@ -331,7 +343,7 @@ function buildPricingAgentTools(autoApply: boolean): ChatToolDefinition[] {
             action: {
               type: "string",
               enum: ["keep", "update"],
-              description: "Use 'update' to change LumenFrame's active price config, or 'keep' if optimal.",
+              description: `Use 'update' to change ${PRODUCT_NAME}'s active price config, or 'keep' if optimal.`,
             },
             confidence: {
               type: "string",
@@ -393,11 +405,11 @@ function buildPricingAgentTools(autoApply: boolean): ChatToolDefinition[] {
                 units_included: {
                   type: "integer",
                   minimum: 1,
-                  description: "Included images for the pack, subscription, or metered bundle.",
+                  description: `Included ${UNIT.plural} for the pack, subscription, or metered bundle.`,
                 },
                 unit: {
                   type: "string",
-                  description: "Short display unit, e.g. '150 images', 'month', or '100 metered images'.",
+                  description: `Short display unit, e.g. '150 ${UNIT.plural}', 'month', or '100 metered ${UNIT.plural}'.`,
                 },
                 billing_period: {
                   type: ["string", "null"],
@@ -420,8 +432,7 @@ function buildPricingAgentTools(autoApply: boolean): ChatToolDefinition[] {
       type: "function",
       function: {
         name: "apply_creem_price",
-        description:
-          "Push the winning pricing configuration live to Creem test mode and LumenFrame immediately.",
+        description: `Push the winning pricing configuration live to Creem test mode and ${PRODUCT_NAME} immediately.`,
         parameters: {
           type: "object",
           required: ["pricing_model", "price_cents", "currency", "units_included", "rationale"],
@@ -501,13 +512,13 @@ function normalizeRecommendation(
       : pricingModel === "subscription"
         ? (billingPeriod ?? "month")
         : pricingModel === "usage"
-          ? `${unitsIncluded} metered images`
-          : `${unitsIncluded} images`;
+          ? `${unitsIncluded} metered ${UNIT.plural}`
+          : formatUnitCount(unitsIncluded);
 
   const label =
     typeof rec.label === "string" && rec.label.trim()
       ? rec.label.trim()
-      : `${pricingModel} · ${(priceCents / 100).toFixed(2)} ${currency} (${unitsIncluded} images)`;
+      : `${pricingModel} · ${(priceCents / 100).toFixed(2)} ${currency} (${formatUnitCount(unitsIncluded)})`;
 
   const reasoning = Array.isArray(raw.reasoning)
     ? raw.reasoning.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
@@ -530,11 +541,13 @@ function normalizeRecommendation(
     summary:
       typeof raw.summary === "string" && raw.summary.trim()
         ? raw.summary.trim()
-        : `Recommend ${pricingModel} at ${(priceCents / 100).toFixed(2)} ${currency} for ${unitsIncluded} images.`,
+        : `Recommend ${pricingModel} at ${(priceCents / 100).toFixed(2)} ${currency} for ${formatUnitCount(unitsIncluded)}.`,
     reasoning:
       reasoning.length > 0
         ? reasoning
-        : ["Aligned LumenFrame pricing with observed swarm buyer outcomes and Keenable competitor rates."],
+        : [
+            `Aligned ${PRODUCT_NAME} pricing with observed swarm buyer outcomes and Keenable competitor rates.`,
+          ],
     expected_impact:
       typeof raw.expected_impact === "string" && raw.expected_impact.trim()
         ? raw.expected_impact.trim()
@@ -695,14 +708,14 @@ export async function runPricingDecisionAgent(params: {
   let modelUsed = model;
 
   const systemPrompt = [
-    "You are Calibre's autonomous pricing decision agent for LumenFrame, an AI image generation REST API sold through Creem.",
+    `You are Calibre's autonomous pricing decision agent for ${PRODUCT_NAME} (${PRODUCT_CATEGORY_LABEL}), sold through Creem.`,
     "You operate strictly AFTER a blind buyer-agent swarm run and Keenable post-run competitor analysis.",
     "Workflow:",
-    "1. First call `get_active_creem_price` to inspect LumenFrame's live price configuration and active Creem test-mode products.",
-    "2. Analyze the gap between LumenFrame's active price, the swarm's agent conversion/quotes, and Keenable's real competitor prices.",
+    `1. First call \`get_active_creem_price\` to inspect ${PRODUCT_NAME}'s live price configuration and active Creem test-mode products.`,
+    `2. Analyze the gap between ${PRODUCT_NAME}'s active price, the swarm's agent conversion/quotes, and Keenable's real competitor prices.`,
     "3. Choose the single best pricing model (`credits`, `one_time`, `subscription`, or `usage`), integer `price_cents` (>= 100), and `units_included` that wins autonomous buyer agents while preserving healthy profit margin above compute cost + Creem fees (3.9% + 40 cents).",
     autoApply
-      ? "4. If you decide to update the price, call `apply_creem_price` to update Creem & LumenFrame live, and call `submit_pricing_decision` with the full structured rationale and config_changes."
+      ? `4. If you decide to update the price, call \`apply_creem_price\` to update Creem & ${PRODUCT_NAME} live, and call \`submit_pricing_decision\` with the full structured rationale and config_changes.`
       : "4. Call `submit_pricing_decision` with your structured verdict, reasoning, expected_impact, config_changes, and recommended_pricing.",
     "Rules: always store prices in integer minor units (cents >= 100); keep summary to 1-2 crisp sentences and reasoning to 3 concise, high-signal bullets grounded in exact numbers from the swarm and Keenable.",
   ].join("\n");
@@ -713,7 +726,7 @@ export async function runPricingDecisionAgent(params: {
       role: "user",
       content: [
         "Analyze the post-run swarm outcomes and Keenable market intelligence below.",
-        "Start by calling `get_active_creem_price` to see what is currently live on LumenFrame and Creem.",
+        `Start by calling \`get_active_creem_price\` to see what is currently live on ${PRODUCT_NAME} and Creem.`,
         "",
         summarizeSwarmAndKeenable(params.input),
       ].join("\n"),
@@ -788,7 +801,7 @@ export async function runPricingDecisionAgent(params: {
             step: toolTrace.length + 1,
             tool: "get_active_creem_price",
             status: "ok",
-            summary: `Live LumenFrame offer: ${v.pricing_model} ${(v.price_cents / 100).toFixed(2)} ${v.currency} (${v.units_included ?? "?"} img, Creem ${v.creem_product_id ?? "unlinked"})`,
+            summary: `Live ${PRODUCT_NAME} offer: ${v.pricing_model} ${(v.price_cents / 100).toFixed(2)} ${v.currency} (${v.units_included ?? "?"} ${UNIT.short}, Creem ${v.creem_product_id ?? "unlinked"})`,
             timestamp: new Date().toISOString(),
           });
           messages.push({
@@ -907,7 +920,7 @@ export async function runPricingDecisionAgent(params: {
             step: toolTrace.length + 1,
             tool: "submit_pricing_decision",
             status: "ok",
-            summary: `${normalized.action.toUpperCase()} (${normalized.confidence}): ${normalized.recommended_pricing.pricing_model} ${(normalized.recommended_pricing.price_cents / 100).toFixed(2)} ${normalized.recommended_pricing.currency} for ${normalized.recommended_pricing.units_included} images`,
+            summary: `${normalized.action.toUpperCase()} (${normalized.confidence}): ${normalized.recommended_pricing.pricing_model} ${(normalized.recommended_pricing.price_cents / 100).toFixed(2)} ${normalized.recommended_pricing.currency} for ${formatUnitCount(normalized.recommended_pricing.units_included)}`,
             timestamp: new Date().toISOString(),
           });
           messages.push({
@@ -963,11 +976,11 @@ export async function runPricingDecisionAgent(params: {
     recommendation = PricingAgentRecommendation.parse({
       action: "update",
       confidence: "high",
-      summary: `Applied ${v.pricing_model} at ${(v.price_cents / 100).toFixed(2)} ${v.currency} for ${v.units_included ?? 100} images to Creem and LumenFrame.`,
+      summary: `Applied ${v.pricing_model} at ${(v.price_cents / 100).toFixed(2)} ${v.currency} for ${formatUnitCount(v.units_included ?? 100)} to Creem and ${PRODUCT_NAME}.`,
       reasoning: [
         "DeepSeek evaluated the active Creem catalog, swarm runs, and Keenable competitor pricing and pushed the update live.",
       ],
-      expected_impact: "Updates LumenFrame's live offer to the recommended clearing price on Creem.",
+      expected_impact: `Updates ${PRODUCT_NAME}'s live offer to the recommended clearing price on Creem.`,
       config_changes: [
         {
           field: "pricing_model",

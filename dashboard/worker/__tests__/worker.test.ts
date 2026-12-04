@@ -1,5 +1,9 @@
+import { ACTIVE_PRODUCT } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import { type Env, handleDashboardRequest } from "../index.ts";
+
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
 
 function createStubDb(): D1Database {
   return {
@@ -219,44 +223,47 @@ describe("arctic26-dashboard Worker proxy and service bindings", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("routes /api/mock/health to MOCK_SERVICE for the public mock origin without raw fetch", async () => {
-    const { fetcher: mockService, calls } = createMockFetcher(() =>
-      Response.json({ ok: true, db: true, brand: "LumenFrame", creem_mode: "test" }),
-    );
-    const rawFetchCalls: string[] = [];
-    const mockFetch: typeof fetch = async (input) => {
-      rawFetchCalls.push(String(input));
-      return Response.json({ ok: true, brand: "External" });
-    };
+  it.runIf(LUMENFRAME)(
+    "routes /api/mock/health to MOCK_SERVICE for the public mock origin without raw fetch",
+    async () => {
+      const { fetcher: mockService, calls } = createMockFetcher(() =>
+        Response.json({ ok: true, db: true, brand: "LumenFrame", creem_mode: "test" }),
+      );
+      const rawFetchCalls: string[] = [];
+      const mockFetch: typeof fetch = async (input) => {
+        rawFetchCalls.push(String(input));
+        return Response.json({ ok: true, brand: "External" });
+      };
 
-    const env: Env = {
-      DB: createStubDb(),
-      MOCK_SERVICE: mockService,
-    };
+      const env: Env = {
+        DB: createStubDb(),
+        MOCK_SERVICE: mockService,
+      };
 
-    const res = await handleDashboardRequest(
-      new Request("https://arctic26-dashboard.derewah.workers.dev/api/mock/health"),
-      env,
-      mockFetch,
-    );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, brand: "LumenFrame" });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe("https://generative.derewah.workers.dev/api/health");
-    expect(rawFetchCalls).toHaveLength(0);
+      const res = await handleDashboardRequest(
+        new Request("https://arctic26-dashboard.derewah.workers.dev/api/mock/health"),
+        env,
+        mockFetch,
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, brand: "LumenFrame" });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.url).toBe("https://generative.derewah.workers.dev/api/health");
+      expect(rawFetchCalls).toHaveLength(0);
 
-    // External origin bypasses MOCK_SERVICE and uses fetchImpl.
-    const extRes = await handleDashboardRequest(
-      new Request(
-        "https://arctic26-dashboard.derewah.workers.dev/api/mock/health?origin=https://example.org",
-      ),
-      env,
-      mockFetch,
-    );
-    expect(extRes.status).toBe(200);
-    expect(await extRes.json()).toMatchObject({ ok: true, brand: "External" });
-    expect(rawFetchCalls).toEqual(["https://example.org/api/health"]);
-  });
+      // External origin bypasses MOCK_SERVICE and uses fetchImpl.
+      const extRes = await handleDashboardRequest(
+        new Request(
+          "https://arctic26-dashboard.derewah.workers.dev/api/mock/health?origin=https://example.org",
+        ),
+        env,
+        mockFetch,
+      );
+      expect(extRes.status).toBe(200);
+      expect(await extRes.json()).toMatchObject({ ok: true, brand: "External" });
+      expect(rawFetchCalls).toEqual(["https://example.org/api/health"]);
+    },
+  );
 
   it("falls back to local dev server on localhost when SWARM_SERVICE returns Miniflare 503 or is missing", async () => {
     const { fetcher: disconnectedSwarm } = createMockFetcher(
@@ -329,25 +336,28 @@ describe("arctic26-dashboard Worker proxy and service bindings", () => {
     expect(devCalls).toHaveLength(2);
   });
 
-  it("falls back to raw fetch on localhost for /api/mock/health when MOCK_SERVICE returns Miniflare 503", async () => {
-    const { fetcher: disconnectedMock } = createMockFetcher(
-      () => new Response('Worker "generative" not found.', { status: 503 }),
-    );
-    const fallbackCalls: string[] = [];
-    const mockFetch: typeof fetch = async (input) => {
-      fallbackCalls.push(String(input));
-      return Response.json({ ok: true, brand: "LumenFrame" });
-    };
+  it.runIf(LUMENFRAME)(
+    "falls back to raw fetch on localhost for /api/mock/health when MOCK_SERVICE returns Miniflare 503",
+    async () => {
+      const { fetcher: disconnectedMock } = createMockFetcher(
+        () => new Response('Worker "generative" not found.', { status: 503 }),
+      );
+      const fallbackCalls: string[] = [];
+      const mockFetch: typeof fetch = async (input) => {
+        fallbackCalls.push(String(input));
+        return Response.json({ ok: true, brand: "LumenFrame" });
+      };
 
-    const res = await handleDashboardRequest(
-      new Request("http://localhost:5173/api/mock/health"),
-      { DB: createStubDb(), MOCK_SERVICE: disconnectedMock },
-      mockFetch,
-    );
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ok: true, brand: "LumenFrame" });
-    expect(fallbackCalls).toEqual(["https://generative.derewah.workers.dev/api/health"]);
-  });
+      const res = await handleDashboardRequest(
+        new Request("http://localhost:5173/api/mock/health"),
+        { DB: createStubDb(), MOCK_SERVICE: disconnectedMock },
+        mockFetch,
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, brand: "LumenFrame" });
+      expect(fallbackCalls).toEqual(["https://generative.derewah.workers.dev/api/health"]);
+    },
+  );
 
   it("returns 502 JSON with Cache-Control: no-store on non-local hosts when SWARM_SERVICE is unavailable or throws", async () => {
     const rawFetchCalls: string[] = [];

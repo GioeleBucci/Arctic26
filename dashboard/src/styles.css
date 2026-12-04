@@ -249,6 +249,137 @@ button {
   transform: translateY(-1px);
 }
 
+/* "Run on your product": opens the visitor's coding agent with the setup prompt (RunOnYourProduct.tsx). */
+.ryp {
+  position: relative;
+  margin-top: 18px;
+}
+
+.ryp-split {
+  display: inline-flex;
+  border: 1.5px solid var(--fjord);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.ryp-main,
+.ryp-caret {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  color: var(--fjord);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.ryp-main {
+  padding: 0 14px;
+}
+
+.ryp-caret {
+  padding: 0 10px;
+  border-left: 1.5px solid var(--fjord);
+}
+
+.ryp-caret-icon {
+  transition: transform 200ms ease;
+}
+
+.ryp.is-open .ryp-caret-icon {
+  transform: rotate(180deg);
+}
+
+.ryp-main:hover,
+.ryp-caret:hover,
+.ryp.is-open .ryp-caret {
+  background: var(--fjord);
+  color: var(--white);
+}
+
+.ryp-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: 280px;
+  padding: 10px 0 6px;
+  background: var(--white);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 14px 40px rgba(10, 19, 34, 0.14);
+  text-align: left;
+}
+
+.ryp-menu-heading {
+  padding: 0 14px 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--fjord);
+  font-weight: 600;
+}
+
+.ryp-menu-note {
+  padding: 0 14px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--slate);
+}
+
+.ryp-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  color: var(--fjord);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ryp-item:hover {
+  background: var(--ice);
+}
+
+.ryp-item-mark {
+  flex-shrink: 0;
+  color: var(--slate);
+}
+
+.ryp-item-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.ryp-item-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ryp-item-check {
+  color: var(--slate);
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .ryp {
+    display: none;
+  }
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    STAGE 2: TOPBAR + RESTORED LEFT RAIL + LIVE MAP
    ═══════════════════════════════════════════════════════════════════════════ */

@@ -1,6 +1,7 @@
 import type { AgentLiveState, CheckoutStage, Variant } from "@arctic/contracts";
 import { isPaymentProvider, matchCompetitorId, pipelinePhase } from "../data/liveAggregate.ts";
 import type { ResolvedCompetitor } from "../data/marketField.ts";
+import { CURRENCY_SYMBOL, formatPerUnit, TARGET_NAME_RE, UNIT } from "../data/product.ts";
 
 const STAGES: Array<{ id: CheckoutStage; label: string }> = [
   { id: "requesting", label: "Request" },
@@ -70,7 +71,7 @@ export function agentHeadline(a: AgentLiveState): string {
 function VendorRow({ name, competitors }: { name: string; competitors: ResolvedCompetitor[] }) {
   const id = matchCompetitorId(name, competitors);
   const comp = id ? competitors.find((c) => c.id === id) : undefined;
-  const isTarget = /lumenframe/i.test(name);
+  const isTarget = TARGET_NAME_RE.test(name);
   return (
     <li className={`ai-vendor ${isTarget ? "is-target" : ""}`}>
       {comp?.logoSrc ? (
@@ -79,7 +80,7 @@ function VendorRow({ name, competitors }: { name: string; competitors: ResolvedC
         <span className="ai-vendor-dot" aria-hidden="true" />
       )}
       <span className="ai-vendor-name">{name}</span>
-      {comp ? <span className="ai-vendor-price mono">€{comp.currentPricePerImg.toFixed(3)}/img</span> : null}
+      {comp ? <span className="ai-vendor-price mono">{formatPerUnit(comp.currentPricePerImg)}</span> : null}
     </li>
   );
 }
@@ -132,7 +133,7 @@ export function AgentInsightPanel({
         <div className="ai-sub mono">
           <span className="ai-persona">{agent.persona_id.replace(/_/g, " ")}</span>
           {variant?.units_included
-            ? ` · sees €${(variant.price_cents / 100).toFixed(2)} for ${variant.units_included} img`
+            ? ` · sees ${CURRENCY_SYMBOL}${(variant.price_cents / 100).toFixed(2)} for ${variant.units_included} ${UNIT.short}`
             : ""}
         </div>
 

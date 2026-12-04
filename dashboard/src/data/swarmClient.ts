@@ -1,8 +1,16 @@
-import { AgentRun, Experiment, type PricingModel, Purchase, type Variant } from "@arctic/contracts";
+import {
+  ACTIVE_PRODUCT,
+  AgentRun,
+  Experiment,
+  type PricingModel,
+  Purchase,
+  type Variant,
+} from "@arctic/contracts";
+import { CURRENCY_SYMBOL, formatUnitPrice, PRODUCT_SITE_URL, UNIT } from "./product.ts";
 
 // Same-origin dashboard proxy (backed by the internal SWARM_SERVICE binding) and public mock origin.
 export const DEFAULT_SWARM_API_BASE = "/api/simulation";
-export const DEFAULT_MOCK_TARGET_URL = "https://generative.derewah.workers.dev";
+export const DEFAULT_MOCK_TARGET_URL = PRODUCT_SITE_URL;
 
 export interface SwarmModelSpec {
   id: string;
@@ -292,8 +300,8 @@ export function buildCreemPriceCurve(experiments: Experiment[]): CreemCurvePoint
               : "Credits";
       candidates.push({
         id: v.id,
-        shortLabel: `€${pricePerImg.toFixed(3)} · ${modeShort}`,
-        label: `${modeShort} · €${(v.price_cents / 100).toFixed(2)} (${units} img)`,
+        shortLabel: `${formatUnitPrice(pricePerImg)} · ${modeShort}`,
+        label: `${modeShort} · ${CURRENCY_SYMBOL}${(v.price_cents / 100).toFixed(2)} (${units} ${UNIT.short})`,
         pricingModel: v.pricing_model,
         priceCents: v.price_cents,
         currency: v.currency,
@@ -407,38 +415,12 @@ export const FALLBACK_VERDA_MODELS: SwarmModelSpec[] = [
   },
 ];
 
-export const FALLBACK_PERSONAS: SwarmPersonaSummary[] = [
-  {
-    persona_id: "indie_dev",
-    persona_label: "Solo developer building one landing page",
-    budget_cents: 2000,
-    currency: "EUR",
-  },
-  {
-    persona_id: "startup_founder",
-    persona_label: "Seed-stage founder preparing a product launch",
-    budget_cents: 3500,
-    currency: "EUR",
-  },
-  {
-    persona_id: "agency_designer",
-    persona_label: "Design studio lead delivering client assets",
-    budget_cents: 8000,
-    currency: "EUR",
-  },
-  {
-    persona_id: "bootstrapped_maker",
-    persona_label: "Bootstrapped creator on a tight budget",
-    budget_cents: 1200,
-    currency: "EUR",
-  },
-  {
-    persona_id: "growth_marketer",
-    persona_label: "Marketing lead running seasonal campaigns",
-    budget_cents: 5000,
-    currency: "EUR",
-  },
-];
+export const FALLBACK_PERSONAS: SwarmPersonaSummary[] = ACTIVE_PRODUCT.buyers.personas.map((p) => ({
+  persona_id: p.persona_id,
+  persona_label: p.persona_label,
+  budget_cents: p.budget_cents,
+  currency: p.currency,
+}));
 
 function cleanBase(url: string): string {
   return url.trim().replace(/\/+$/, "");

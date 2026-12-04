@@ -1,4 +1,11 @@
-import { ApplyPriceRequest, Experiment, Purchase, type Variant } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, ApplyPriceRequest, Experiment, Purchase, type Variant } from "@arctic/contracts";
+import {
+  CURRENCY,
+  formatUnitCount,
+  PRODUCT_NAME,
+  PRODUCT_SITE_URL,
+  START_OFFER,
+} from "../src/data/product.ts";
 import type { RunEstimate } from "../src/data/runEstimate.ts";
 import {
   applyCreemPrice,
@@ -63,7 +70,7 @@ interface PurchaseDbRow {
   units_used: number;
 }
 
-const MOCK_PUBLIC_ORIGIN = "https://generative.derewah.workers.dev";
+const MOCK_PUBLIC_ORIGIN = PRODUCT_SITE_URL;
 const SIMULATION_PROXY_PREFIX = "/api/simulation";
 const DEFAULT_SWARM_DEV_URL = "http://127.0.0.1:4002";
 
@@ -366,7 +373,7 @@ export async function handleDashboardRequest(
       return Response.json(
         {
           error: "creem_apply_failed",
-          message: err instanceof Error ? err.message : "Failed to apply price on Creem and LumenFrame.",
+          message: err instanceof Error ? err.message : `Failed to apply price on Creem and ${PRODUCT_NAME}.`,
         },
         { status: 502, headers: { "Cache-Control": "no-store" } },
       );
@@ -527,28 +534,56 @@ function runHooks(env: Env, requestHostname: string, fetchImpl: typeof fetch): R
     async onRunConfirmed(experimentId: string, estimate: RunEstimate) {
       const best = estimate.variants.find((v) => v.is_best);
       if (!best) return;
-      await applyCreemPrice({
-        payload: {
-          pricing_model: best.pricing_model,
-          price_cents: Math.max(100, best.price_cents),
-          currency: "EUR",
-          units_included: best.units_included,
-          unit: `${best.units_included} images`,
-          billing_period: best.pricing_model === "subscription" ? "month" : null,
-          label: best.label.slice(0, 160),
-          rationale: `Calibrated by Calibre run ${experimentId}: ${estimate.market_cut_pct}% of ${estimate.finished_runs} buyer agents chose LumenFrame.`,
-          updated_by: "calibre",
-          experiment_id: experimentId,
-          creem_strategy: "auto",
-        },
-        env,
-        requestHostname,
-        fetchImpl,
-      });
+      const payload = {
+        pricing_model: best.pricing_model,
+        price_cents: Math.max(100, best.price_cents),
+        currency: CURRENCY,
+        units_included: best.units_included,
+        unit: formatUnitCount(best.units_included),
+        billing_period: best.pricing_model === "subscription" ? ("month" as const) : null,
+        label: best.label.slice(0, 160),
+        rationale: `Calibrated by Calibre run ${experimentId}: ${estimate.market_cut_pct}% of ${estimate.finished_runs} buyer agents chose ${PRODUCT_NAME}.`,
+        updated_by: "calibre",
+        experiment_id: experimentId,
+        creem_strategy: "auto" as const,
+      };
+      await applyCreemPrice({ payload, env, requestHostname, fetchImpl });
+      await notifyPriceHook(ACTIVE_PRODUCT.offer.price_hook_url, payload, estimate, fetchImpl);
     },
   };
 }
-const HOURLY_START_OFFER = { pricePerImg: 0.068, packImages: 260, billingMode: "credits" };
+
+/**
+ * Sends the calibrated price to the seller's own endpoint (`offer.price_hook_url` in the profile), so a
+ * real product can update its price. Best effort: a failing hook never blocks the run.
+ */
+export async function notifyPriceHook(
+  hookUrl: string | null,
+  payload: { experiment_id: string; pricing_model: string; price_cents: number; currency: string },
+  estimate: Pick<RunEstimate, "market_cut_pct" | "finished_runs">,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  if (!hookUrl) return false;
+  try {
+    const res = await fetchImpl(hookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        product: ACTIVE_PRODUCT.slug,
+        ...payload,
+        market_cut_pct: estimate.market_cut_pct,
+        finished_runs: estimate.finished_runs,
+        decided_at: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+const HOURLY_START_OFFER = START_OFFER;
 
 /**
  * The hourly cron. With "run hourly" on and no run in progress, it closes a finished run (which saves

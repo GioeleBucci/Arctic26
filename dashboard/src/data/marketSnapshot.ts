@@ -1,7 +1,19 @@
 import { type AgentRun, Competitor, MarketRecord, type PricingModel } from "@arctic/contracts";
 import type { CompetitorSpec, TimeMilestone } from "./marketField.ts";
+import {
+  COMPETITOR_LOGOS,
+  IS_LUMENFRAME,
+  PRICE_FACTOR,
+  PRODUCT_CATEGORY_LABEL,
+  UNIT,
+  UNITS_FACTOR,
+} from "./product.ts";
 
-export const MARKET_API_BASE = "https://arctic26-market.derewah.workers.dev";
+/** `mise run local` points this at the local market Worker. */
+export const MARKET_API_BASE: string =
+  import.meta.env.VITE_MARKET_URL ?? "https://arctic26-market.derewah.workers.dev";
+
+export { COMPETITOR_LOGOS };
 
 export interface DemoCompetitorState {
   competitor_id: string;
@@ -29,8 +41,12 @@ export interface MarketSnapshotResponse {
   };
 }
 
-export const LIVE_START_UTC = Date.UTC(2026, 9, 1); // 2026-10-01
-export const LIVE_TOTAL_DAYS = 63; // Oct 1 -> Dec 3
+const DAY_MS = 86_400_000;
+export const LIVE_TOTAL_DAYS = 63;
+/** LumenFrame's story runs Oct 1 to Dec 3, 2026. Any other profile shows the last 63 days. */
+export const LIVE_START_UTC = IS_LUMENFRAME
+  ? Date.UTC(2026, 9, 1)
+  : Math.floor(Date.now() / DAY_MS) * DAY_MS - LIVE_TOTAL_DAYS * DAY_MS;
 
 export const LIVE_MILESTONES: TimeMilestone[] = [
   { day: 0, shortDate: "Oct 1", label: "fal / Replicate" },
@@ -39,16 +55,6 @@ export const LIVE_MILESTONES: TimeMilestone[] = [
   { day: 42, shortDate: "Nov 12", label: "fal 3¢ promo" },
   { day: 63, shortDate: "Dec 3", label: "Today" },
 ];
-
-/** Pre-loaded static brand icons under dashboard/public/logos/ */
-export const COMPETITOR_LOGOS: Record<string, string> = {
-  cmp_falai: "/logos/fal.png",
-  cmp_replicate: "/logos/replicate.png",
-  cmp_recraft: "/logos/recraft.png",
-  cmp_ideogram: "/logos/ideogram.png",
-  cmp_bfl: "/logos/bfl.png",
-  cmp_novapulse: "/logos/novapulse.svg",
-};
 
 interface LayoutPreset {
   shortName: string;
@@ -133,6 +139,11 @@ interface ParsedPlanPrice {
  * Extracts normalized per-image EUR price from MarketRecord.data.live_plans (live Keenable)
  * or MarketRecord.data.plans across per-image, credit pack, and monthly plan shapes.
  */
+/** Clamps to bounds tuned on LumenFrame's € per image, stretched to the active profile's price axis. */
+function clampPrice(price: number, min: number, max: number): number {
+  return Math.max(min * PRICE_FACTOR, Math.min(max * PRICE_FACTOR, price));
+}
+
 function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
   const rawPlans = Array.isArray(record.data.live_plans)
     ? record.data.live_plans
@@ -155,11 +166,12 @@ function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
   const priceOf = (p: Record<string, unknown>) => p.price_cents as number;
 
   // Prefer genuine per-image/megapixel API rates (1..25 cents), then credit packs, then monthly plans, then other low-cent rates.
+  const maxUnitCents = 25 * PRICE_FACTOR;
   const chosen =
     candidates.find((p) => {
       const u = unitOf(p);
       const c = priceOf(p);
-      return (u === "image" || u === "megapixel") && c >= 1 && c <= 25;
+      return (u === UNIT.singular || u === "megapixel") && c >= 1 && c <= maxUnitCents;
     }) ??
     candidates.find((p) => typeof p.units_included === "number" && (p.units_included as number) > 0) ??
     candidates.find((p) => {
@@ -168,7 +180,7 @@ function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
       const c = priceOf(p);
       return (bp === "month" || u === "month") && c >= 300 && c <= 10_000;
     }) ??
-    candidates.find((p) => priceOf(p) >= 1 && priceOf(p) <= 25) ??
+    candidates.find((p) => priceOf(p) >= 1 && priceOf(p) <= maxUnitCents) ??
     candidates[0];
 
   if (!chosen) return null;
@@ -183,9 +195,9 @@ function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
 
   // Shape 1: Monthly plan (e.g. Ideogram Plus 1500 cents/month)
   if (billingPeriod === "month" || unit === "month") {
-    const impliedQuota = unitsIncluded ?? 350;
+    const impliedQuota = unitsIncluded ?? Math.round(350 * UNITS_FACTOR);
     return {
-      pricePerImg: Math.max(0.015, Math.min(0.095, priceCents / 100 / impliedQuota)),
+      pricePerImg: clampPrice(priceCents / 100 / impliedQuota, 0.015, 0.095),
       packImages: impliedQuota,
       billingMode: "subscription",
     };
@@ -194,7 +206,7 @@ function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
   // Shape 2: Credit pack (e.g. 450 cents / 100 images -> €0.045/img)
   if (unitsIncluded !== null) {
     return {
-      pricePerImg: Math.max(0.01, Math.min(0.1, priceCents / 100 / unitsIncluded)),
+      pricePerImg: clampPrice(priceCents / 100 / unitsIncluded, 0.01, 0.1),
       packImages: unitsIncluded,
       billingMode: "credits",
     };
@@ -202,7 +214,7 @@ function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
 
   // Shape 3: Direct per-image / per-megapixel unit price (e.g. 4 cents -> €0.040/img)
   return {
-    pricePerImg: Math.max(0.01, Math.min(0.1, priceCents / 100)),
+    pricePerImg: clampPrice(priceCents / 100, 0.01, 0.1),
     packImages: null,
     billingMode: "usage",
   };
@@ -362,12 +374,12 @@ export function buildCompetitorsFromSnapshot(
 
     const preset = LIVE_LAYOUT_PRESETS[comp.id] ?? {
       shortName: comp.name.replace(/\s*\(Controlled Demo\)\s*/i, ""),
-      packImages: 160,
+      packImages: Math.round(160 * UNITS_FACTOR),
       billingMode: "usage" as PricingModel,
       quality: 0.84,
       modeTag: "API",
       defaultEnterDay: 0,
-      fallbackPricePerImg: 0.05,
+      fallbackPricePerImg: 0.05 * PRICE_FACTOR,
     };
 
     const history: Array<{ day: number; pricePerImg: number; packImages: number }> = [];
@@ -444,7 +456,7 @@ export function buildCompetitorsFromSnapshot(
       quality: Math.min(0.98, preset.quality + qualityBoost),
       modeTag: preset.modeTag,
       enterDay: firstKf ? firstKf.day : preset.defaultEnterDay,
-      summary: latestSummary || `${preset.shortName} image generation API.`,
+      summary: latestSummary || `${preset.shortName} ${PRODUCT_CATEGORY_LABEL}.`,
       history,
     });
   }

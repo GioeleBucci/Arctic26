@@ -13,6 +13,7 @@ import { HERO_LEAVE_MS, HeroShaderCanvas } from "./components/HeroShaderCanvas.t
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
 import { ReplayChip, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
 import { RunCompletePopup } from "./components/RunCompletePopup.tsx";
+import { RunOnYourProduct } from "./components/RunOnYourProduct.tsx";
 import { RunPicker } from "./components/RunPicker.tsx";
 import { Spinner } from "./components/Spinner.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
@@ -58,6 +59,15 @@ import {
   usePersistentRun,
 } from "./data/persistentRun.ts";
 import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
+import {
+  CURRENCY_SYMBOL,
+  DEFAULT_UNIT_COST,
+  formatPerUnit,
+  PRODUCT_NAME,
+  PRODUCT_NAME_UPPER,
+  START_OFFER,
+  UNIT,
+} from "./data/product.ts";
 import { evaluateReplayAt, fetchReplayById, type RunRecording } from "./data/replayPlayer.ts";
 import { buildRivalInsights } from "./data/rivalInsights.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
@@ -69,11 +79,7 @@ type Phase = "landing" | "leaving" | "setup" | "loading" | "running";
 
 const LOADING_MS = 2600;
 
-const START_LIVE_OFFER: OfferPosition = {
-  pricePerImg: 0.068,
-  packImages: 260,
-  billingMode: "credits",
-};
+const START_LIVE_OFFER: OfferPosition = START_OFFER;
 
 const START_MOCK_OFFER: OfferPosition = {
   pricePerImg: 0.102,
@@ -89,7 +95,7 @@ const MAX_BOAT_AGENTS = 50;
 const RIVAL_ROW_H = 44;
 /** The live market DB can list dozens of discovered vendors; the rail shows the leaders. */
 const MAX_RIVAL_ROWS = 14;
-const DEFAULT_UNIT_COST_EUR = 0.01;
+const DEFAULT_UNIT_COST_EUR = DEFAULT_UNIT_COST;
 
 function formatAgentCount(n: number): string {
   if (n >= 1_000) {
@@ -759,7 +765,7 @@ export function App() {
       swarm.availableModels.length > 0 ? swarm.availableModels : FALLBACK_VERDA_MODELS.map((m) => m.id);
     const freshSeed = Math.floor(Date.now() % 1_000_000);
     try {
-      const launchingNote = `Launching ${boatCount} real Boat VM buyer ${boatCount === 1 ? "agent" : "agents"} across ${modelsToUse.length} Verda models against LumenFrame Creem checkout…`;
+      const launchingNote = `Launching ${boatCount} real Boat VM buyer ${boatCount === 1 ? "agent" : "agents"} across ${modelsToUse.length} Verda models against ${PRODUCT_NAME} Creem checkout…`;
       setBoatLaunchNote(launchingNote);
       void persistent.patchRun({ boatStatus: "launching", boatNote: launchingNote });
       const exp = await swarm.launchRun({
@@ -1313,7 +1319,7 @@ export function App() {
 
   const liveLabel = persistent.run.active
     ? persistent.run.phase === "confirmed"
-      ? `Run complete · €${persistent.run.offer.pricePerImg.toFixed(3)}/img`
+      ? `Run complete · ${formatPerUnit(persistent.run.offer.pricePerImg)}`
       : `Run active · started ${formatRunElapsed(persistent.run.startedAt)}`
     : "No run right now";
 
@@ -1383,7 +1389,7 @@ export function App() {
         </header>
 
         <main className="hero-center">
-          <div className="hero-kicker mono">LUMENFRAME · CREEM TEST CHECKOUT · LIVE SWARM</div>
+          <div className="hero-kicker mono">{PRODUCT_NAME_UPPER} · CREEM TEST CHECKOUT · LIVE SWARM</div>
           <h1 className="hero-title">
             Find your <em>clearing price</em>.
           </h1>
@@ -1402,7 +1408,7 @@ export function App() {
                 <span>started {formatRunElapsed(persistent.run.startedAt)}</span>
               </div>
               <div className="hac-metrics mono">
-                <strong>€{persistent.run.offer.pricePerImg.toFixed(3)}/img</strong>
+                <strong>{formatPerUnit(persistent.run.offer.pricePerImg)}</strong>
                 <span>·</span>
                 <span>{persistent.run.youPct}% cut</span>
                 <span>·</span>
@@ -1458,6 +1464,8 @@ export function App() {
               </button>
             </div>
           )}
+
+          <RunOnYourProduct />
         </main>
       </div>
     );
@@ -1499,12 +1507,12 @@ export function App() {
               </div>
               <span className={`meter-label ${isConfirmed ? "is-high" : ""}`}>
                 {isConfirmed
-                  ? `Confirmed · €${offer.pricePerImg.toFixed(3)}/img`
+                  ? `Confirmed · ${formatPerUnit(offer.pricePerImg)}`
                   : liveMode
                     ? estimate
-                      ? `${estimate.finished_runs}/${estimate.planned_runs} runs · €${offer.pricePerImg.toFixed(3)}/img`
+                      ? `${estimate.finished_runs}/${estimate.planned_runs} runs · ${formatPerUnit(offer.pricePerImg)}`
                       : "Starting agents…"
-                    : `Searching · €${offer.pricePerImg.toFixed(3)}/img`}
+                    : `Searching · ${formatPerUnit(offer.pricePerImg)}`}
               </span>
             </div>
           ) : null}
@@ -1588,14 +1596,17 @@ export function App() {
                   )}
                 </span>
                 <span className="cut-ci mono">
-                  €{stats.expectedProfitPerAgentEur.toFixed(2)}/agent · {stats.marginPct}% margin
+                  {CURRENCY_SYMBOL}
+                  {stats.expectedProfitPerAgentEur.toFixed(2)}/agent · {stats.marginPct}% margin
                 </span>
               </div>
 
               <div className="offer-line mono">
-                <strong>€{offer.pricePerImg.toFixed(3)}/img</strong>
+                <strong>{formatPerUnit(offer.pricePerImg)}</strong>
                 <span>·</span>
-                <span>{offer.packImages} images</span>
+                <span>
+                  {offer.packImages} {UNIT.plural}
+                </span>
                 <span>·</span>
                 <span>{formatOfferHeadline(offer)}</span>
               </div>
@@ -1603,7 +1614,7 @@ export function App() {
               <div className="cost-line mono">
                 <span className="cost-swatch" aria-hidden="true" />
                 <span>
-                  Cost <strong>€{unitCostEur.toFixed(3)}/img</strong> + Creem 3.9% + 40¢
+                  Cost <strong>{formatPerUnit(unitCostEur)}</strong> + Creem 3.9% + 40¢
                 </span>
               </div>
             </div>
@@ -1682,7 +1693,7 @@ export function App() {
                 <div className="insight-line mono">
                   <span className="insight-k">AGENT-READY CHECKOUT</span>
                   <span>
-                    {liveAgg.agentApiBuyers}/{liveAgg.targetBuyers} LumenFrame buyers paid through it ·{" "}
+                    {liveAgg.agentApiBuyers}/{liveAgg.targetBuyers} {PRODUCT_NAME} buyers paid through it ·{" "}
                     {liveAgg.agentReadyCites} cite it
                   </span>
                 </div>

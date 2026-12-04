@@ -10,19 +10,21 @@ TypeScript.
 
 ## This folder owns
 
-- The web app and its design.
-- Two intentionally decoupled surfaces (see `.cursor/rules/dashboard-surfaces.mdc`):
-  - **`/` (Price Map):** Fast, 60fps real-time herding topography and pull-up historical timeline
-    driven by collected prices and market data. Never block `/` on live sandbox latency; 100% live
-    coupling with Boat is not mandatory here.
-  - **`/simulation` (Swarm Runner):** Dedicated control surface that launches the real Boat buyer
-    swarm against the mock product (`LumenFrame` + Creem test mode) and inspects `AgentRun` traces
-    and verified `Purchase` webhooks.
+- The web app and its design. One screen at `/`, moving through phases: landing, setup, loading,
+  running (see `.cursor/rules/dashboard-surfaces.mdc`). The 60fps herding map never blocks on live
+  sandbox latency. The real Boat swarm starts from the same screen through the `/api/simulation/*`
+  proxy to the swarm Worker.
+- Product words: the product name, unit, currency, map axes, start offer and competitor logos come from
+  the active product profile through `src/data/product.ts`. Never hardcode them in a component.
+- "Run on your product": the split button on the landing page (`src/components/RunOnYourProduct.tsx`,
+  `src/data/agents.ts`) opens the visitor's coding agent with a prompt that points at the
+  `run-on-your-product` skill.
 - Replays: a run saves its own replay to D1 (`dashboard_run_replays`) when it is confirmed or stopped
   (`worker/replays.ts`, one per experiment). The picker in the top right lists Live and past runs by
   date. A replay plays in the browser only (`src/data/replayPlayer.ts`) and never writes to the run.
 - Calibration: when a live run is confirmed, the Worker pushes the winning variant live on Creem (test
-  mode) and LumenFrame (`runHooks` in `worker/index.ts`). With "recalibrate hourly" on, the cron in
+  mode) and the storefront, then posts it to the profile's `offer.price_hook_url` when one is set
+  (`runHooks` and `notifyPriceHook` in `worker/index.ts`). With "recalibrate hourly" on, the cron in
   `wrangler.jsonc` starts a new run every hour, so the price stays calibrated without anyone watching.
 - The run estimate: `GET /api/run` returns the backend's price, progress, credits and tokens for a live run
   (`worker/estimate.ts`, `src/data/runEstimate.ts`). The client never computes the live price itself.

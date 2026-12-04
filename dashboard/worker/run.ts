@@ -1,4 +1,5 @@
 import { type PricingModel, Purchase } from "@arctic/contracts";
+import { DEFAULT_UNIT_COST, PRICE_AXIS, START_OFFER } from "../src/data/product.ts";
 import type { RunEstimate } from "../src/data/runEstimate.ts";
 import { type EstimateEnv, loadRunEstimate } from "./estimate.ts";
 import { saveReplayForExperiment } from "./replays.ts";
@@ -92,7 +93,9 @@ interface PurchaseDbRow {
 }
 
 const PRIMARY_RUN_ID = "primary";
-const DEFAULT_UNIT_COST_EUR = 0.01;
+const DEFAULT_UNIT_COST_EUR = DEFAULT_UNIT_COST;
+/** A unit cost above the top of the price axis is a typo, never a real cost. */
+const MAX_UNIT_COST = Math.max(1, PRICE_AXIS.maxPrice);
 const EXP_ID_RE = /^exp_[A-Za-z0-9]+$/;
 
 const VALID_PHASES = new Set<PersistentRunPhase>(["idle", "optimizing", "confirmed"]);
@@ -118,12 +121,8 @@ export function createIdleRunState(): PersistentRunState {
     dataMode: "market",
     agentTarget: 25,
     day: 90,
-    offer: {
-      pricePerImg: 0.068,
-      packImages: 260,
-      billingMode: "credits",
-    },
-    packPriceCents: 1768,
+    offer: { ...START_OFFER },
+    packPriceCents: Math.round(START_OFFER.pricePerImg * START_OFFER.packImages * 100),
     youPct: 0,
     marginPct: 0,
     profitPerAgentEur: 0,
@@ -440,7 +439,7 @@ export async function handlePersistentRunRequest(
     if (!EXP_ID_RE.test(experimentId)) return jsonNoStore({ error: "experiment_id must be exp_..." }, 400);
     const rawCost = Number(url.searchParams.get("unit_cost_eur"));
     const unitCost =
-      Number.isFinite(rawCost) && rawCost >= 0 && rawCost < 1 ? rawCost : DEFAULT_UNIT_COST_EUR;
+      Number.isFinite(rawCost) && rawCost >= 0 && rawCost < MAX_UNIT_COST ? rawCost : DEFAULT_UNIT_COST_EUR;
     const estimate = await loadRunEstimate(env, experimentId, unitCost, fetchImpl);
     return jsonNoStore({ experiment_id: experimentId, estimate });
   }
@@ -468,11 +467,7 @@ export async function handlePersistentRunRequest(
       );
     }
 
-    const offer = parseOffer(body.offer) ?? {
-      pricePerImg: 0.068,
-      packImages: 260,
-      billingMode: "credits" as PricingModel,
-    };
+    const offer = parseOffer(body.offer) ?? { ...START_OFFER };
     const dataMode: PersistentDataMode = VALID_DATA_MODES.has(body.dataMode as PersistentDataMode)
       ? (body.dataMode as PersistentDataMode)
       : "market";
@@ -491,7 +486,7 @@ export async function handlePersistentRunRequest(
     const triedHistory = sanitizeTriedHistory(body.triedHistory);
     const unitCostMicro =
       typeof body.unitCostEur === "number" && Number.isFinite(body.unitCostEur) && body.unitCostEur >= 0
-        ? Math.min(1_000_000, Math.round(body.unitCostEur * 1_000_000))
+        ? Math.min(Math.round(MAX_UNIT_COST * 1_000_000), Math.round(body.unitCostEur * 1_000_000))
         : Math.round(DEFAULT_UNIT_COST_EUR * 1_000_000);
 
     const now = new Date().toISOString();

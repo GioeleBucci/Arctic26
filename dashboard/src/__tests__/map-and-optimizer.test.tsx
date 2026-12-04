@@ -1,4 +1,5 @@
 import type { AgentRun } from "@arctic/contracts";
+import { ACTIVE_PRODUCT } from "@arctic/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -32,6 +33,9 @@ import {
   type MarketSnapshotResponse,
 } from "../data/marketSnapshot.ts";
 
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
+
 describe("DynamicDitherMap zoom, ticks, and competitor foreground hover", () => {
   const baseView: Viewport = {
     centerPrice: LIVE_SCALE.defaultCenterPrice,
@@ -40,7 +44,7 @@ describe("DynamicDitherMap zoom, ticks, and competitor foreground hover", () => 
     spanPack: 465,
   };
 
-  it("zooms in and out smoothly while preserving the cursor world coordinate", () => {
+  it.runIf(LUMENFRAME)("zooms in and out smoothly while preserving the cursor world coordinate", () => {
     const nx = 0.28;
     const ny = 0.64;
     const worldPriceBefore = baseView.centerPrice - baseView.spanPrice / 2 + nx * baseView.spanPrice;
@@ -484,21 +488,24 @@ describe("Run complete popup", () => {
     onDismiss: () => {},
   };
 
-  it("centres LumenFrame with the calibrated price, its share tag and the hourly recalibration", () => {
-    const html = renderToStaticMarkup(<RunCompletePopup {...props} isReplay={false} />);
-    expect(html).toContain("CALIBRE SIMULATION");
-    expect(html).toContain("PRICE CALIBRATED");
-    expect(html).toContain("62%");
-    expect(html).toContain('href="https://generative.example.com/pricing"');
-    expect(html).toContain("Recalibrate hourly");
-    expect(html).toContain("Start new run");
-    expect(html).toContain("POWERED BY KEENABLE");
-    expect(html).toContain("Why agents chose fal.ai");
-    expect(html).toContain("€0.030 · 18%");
-    expect(html).not.toContain("Set price");
-    expect(html).not.toContain("RUN NAME");
-    expect(html).not.toContain("PREVIOUS");
-  });
+  it.runIf(LUMENFRAME)(
+    "centres LumenFrame with the calibrated price, its share tag and the hourly recalibration",
+    () => {
+      const html = renderToStaticMarkup(<RunCompletePopup {...props} isReplay={false} />);
+      expect(html).toContain("CALIBRE SIMULATION");
+      expect(html).toContain("PRICE CALIBRATED");
+      expect(html).toContain("62%");
+      expect(html).toContain('href="https://generative.example.com/pricing"');
+      expect(html).toContain("Recalibrate hourly");
+      expect(html).toContain("Start new run");
+      expect(html).toContain("POWERED BY KEENABLE");
+      expect(html).toContain("Why agents chose fal.ai");
+      expect(html).toContain("€0.030 · 18%");
+      expect(html).not.toContain("Set price");
+      expect(html).not.toContain("RUN NAME");
+      expect(html).not.toContain("PREVIOUS");
+    },
+  );
 
   it("drops the hourly switch and new run in a replay", () => {
     const html = renderToStaticMarkup(<RunCompletePopup {...props} isReplay={true} />);

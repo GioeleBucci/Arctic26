@@ -1,4 +1,5 @@
 import { AgentLiveState, AgentRun, LiveRoomInit, Purchase, Variant } from "@arctic/contracts";
+import { PRODUCT_CATEGORY_LABEL, PRODUCT_NAME } from "../src/data/product.ts";
 import {
   type ReplayExperimentOption,
   type ReplayListItem,
@@ -161,7 +162,7 @@ function reconstructTimelineFromRuns(
     const snap = snapshotByRun.get(r.id);
     const tokensTotal = (r.tokens_in ?? 0) + (r.tokens_out ?? 0);
     const isTarget = r.outcome === "bought_target";
-    const vendor = r.chosen_vendor ?? (isTarget ? "LumenFrame" : (r.vendors_seen[0] ?? null));
+    const vendor = r.chosen_vendor ?? (isTarget ? PRODUCT_NAME : (r.vendors_seen[0] ?? null));
 
     // 1. Starting / searching state
     rawEvents.push({
@@ -215,7 +216,7 @@ function reconstructTimelineFromRuns(
         last_action:
           r.vendors_seen.length > 0
             ? `Comparing ${r.vendors_seen.slice(0, 3).join(", ")}`
-            : "Comparing image API pricing",
+            : `Comparing ${PRODUCT_CATEGORY_LABEL} pricing`,
         outcome: null,
         chosen_vendor: null,
         checkout_path: null,
@@ -249,7 +250,7 @@ function reconstructTimelineFromRuns(
           },
           considering: r.vendors_seen.slice(0, 8),
           last_action: isTarget
-            ? "Initiated Creem checkout on LumenFrame"
+            ? `Initiated Creem checkout on ${PRODUCT_NAME}`
             : `Proceeding to checkout with ${vendor ?? "competitor"}`,
           outcome: null,
           chosen_vendor: null,

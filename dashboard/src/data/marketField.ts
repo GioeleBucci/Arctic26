@@ -11,6 +11,18 @@ import rawCompetitors from "@arctic/contracts/fixtures/competitors";
 import rawExperiments from "@arctic/contracts/fixtures/experiments";
 import rawMarketRecords from "@arctic/contracts/fixtures/market-records";
 import rawPurchases from "@arctic/contracts/fixtures/purchases";
+import {
+  CURRENCY_SYMBOL,
+  DEFAULT_UNITS,
+  formatPerUnit,
+  formatUnitCount,
+  formatUnitPrice,
+  PRICE_AXIS,
+  PRICE_FACTOR,
+  PRODUCT_NAME,
+  UNIT,
+  UNITS_FACTOR,
+} from "./product.ts";
 import { CREEM_FEE_FIXED_EUR, CREEM_FEE_PCT } from "./runEstimate.ts";
 
 export const fixtureExperiments = Experiment.array().parse(rawExperiments);
@@ -22,13 +34,17 @@ export const fixtureMarketRecords = MarketRecord.array().parse(rawMarketRecords)
 export const MOCK_START_UTC = Date.UTC(2026, 8, 1); // 2026-09-01
 export const TOTAL_DAYS = 90;
 
-/** Marginal GPU generation cost per image so optimization stays profitable, never racing to zero. */
-export const UNIT_COST_EUR = 0.008;
+/** Marginal cost per unit so optimization stays profitable, never racing to zero. */
+export const UNIT_COST_EUR = 0.008 * PRICE_FACTOR;
 
 /** Creem takes 3.9% plus a fixed 40 cents on every successful checkout (https://www.creem.io/pricing). */
 export { CREEM_FEE_FIXED_EUR, CREEM_FEE_PCT };
 
-const COST_FLOOR_HEADROOM_EUR = 0.001;
+const COST_FLOOR_HEADROOM_EUR = 0.001 * PRICE_FACTOR;
+/** Prices snap to a grid of 1/PRICE_GRID: €0.002 for LumenFrame. */
+const PRICE_GRID = 500 / PRICE_FACTOR;
+/** Units-per-pack constants of the herd model, tuned on LumenFrame (factor 1). */
+const units = (n: number): number => n * UNITS_FACTOR;
 
 /** Lowest price per image that still covers the unit cost and the Creem fee on one pack checkout. */
 export function breakEvenPricePerImg(unitCostEur: number, packImages: number): number {
@@ -47,7 +63,7 @@ export function clampAboveCostFloor(offer: OfferPosition, unitCostEur: number | 
   if (unitCostEur === null) return offer;
   const floor = breakEvenPricePerImg(unitCostEur, offer.packImages) + COST_FLOOR_HEADROOM_EUR;
   if (offer.pricePerImg >= floor) return offer;
-  return { ...offer, pricePerImg: Math.ceil(floor * 500) / 500 };
+  return { ...offer, pricePerImg: Math.ceil(floor * PRICE_GRID) / PRICE_GRID };
 }
 
 export interface OfferPosition {
@@ -116,15 +132,7 @@ export interface MapScaleConfig {
   agentCeilingSpread: number;
 }
 
-export const LIVE_SCALE: MapScaleConfig = {
-  minPrice: 0.008,
-  maxPrice: 0.105,
-  defaultCenterPrice: 0.052,
-  defaultSpanPrice: 0.095,
-  priceTicks: [0.01, 0.02, 0.04, 0.06, 0.08, 0.1],
-  agentCeilingBase: 0.036,
-  agentCeilingSpread: 0.058,
-};
+export const LIVE_SCALE: MapScaleConfig = PRICE_AXIS;
 
 export const MOCK_SCALE: MapScaleConfig = {
   minPrice: 0.015,
@@ -149,10 +157,10 @@ export const BILLING_MODES: Array<{
   label: string;
   defaultPackImages: number;
 }> = [
-  { id: "credits", label: "Credits", defaultPackImages: 150 },
-  { id: "usage", label: "Usage", defaultPackImages: 100 },
-  { id: "one_time", label: "One-Time", defaultPackImages: 60 },
-  { id: "subscription", label: "Monthly", defaultPackImages: 380 },
+  { id: "credits", label: "Credits", defaultPackImages: DEFAULT_UNITS.credits },
+  { id: "usage", label: "Usage", defaultPackImages: DEFAULT_UNITS.usage },
+  { id: "one_time", label: "One-Time", defaultPackImages: DEFAULT_UNITS.one_time },
+  { id: "subscription", label: "Monthly", defaultPackImages: DEFAULT_UNITS.subscription },
 ];
 
 const recPixel = fixtureMarketRecords.find((r) => r.id === "mkt_m1");
@@ -261,7 +269,7 @@ export function getCompetitorAtDay(comp: CompetitorSpec, day: number): ResolvedC
     currentPricePerImg: price,
     currentPackImages: Math.round(pack),
     presence,
-    liveTag: `€${price.toFixed(3)}/img · ${comp.modeTag}`,
+    liveTag: `${formatPerUnit(price)} · ${comp.modeTag}`,
   };
 }
 
@@ -292,14 +300,14 @@ function buildAgentSeeds(): AgentSeed[] {
       const rad = 0.25 + Math.sqrt(rand()) * 0.95;
       list.push({
         id,
-        jobImages: b.jobMin + rand() * (b.jobMax - b.jobMin),
+        jobImages: units(b.jobMin) + rand() * (units(b.jobMax) - units(b.jobMin)),
         priceTolerance: b.tMin + rand() * (b.tMax - b.tMin),
         lockInAversion: 0.55 + rand() * 0.9,
         qualityWeight: 0.25 + rand() * 0.65,
         agility: 0.016 + rand() * 0.054,
         wanderPhase: rand() * Math.PI * 2,
         restNormDx: Math.cos(angle) * rad * 0.11,
-        restDy: Math.sin(angle) * rad * 42,
+        restDy: Math.sin(angle) * rad * units(42),
         persona: b.persona,
         model: models[id % models.length] ?? "qwen-32b",
       });
@@ -331,7 +339,7 @@ function scoreOfferUtility(
       frictionPenalty += 0.12;
     }
   } else if (billingMode === "credits") {
-    const packs = Math.max(1, Math.ceil(job / Math.max(10, packImages)));
+    const packs = Math.max(1, Math.ceil(job / Math.max(units(10), packImages)));
     const boughtImages = packs * packImages;
     const wastedFrac = Math.max(0, (boughtImages - job) / job);
     effectiveUnitCost = pricePerImg * (1 + wastedFrac * 0.26);
@@ -339,7 +347,7 @@ function scoreOfferUtility(
       frictionPenalty += Math.min(0.45, (packs - 3) * 0.08);
     }
   } else if (billingMode === "one_time") {
-    const packs = Math.max(1, Math.ceil(job / Math.max(10, packImages)));
+    const packs = Math.max(1, Math.ceil(job / Math.max(units(10), packImages)));
     const boughtImages = packs * packImages;
     const wastedFrac = Math.max(0, (boughtImages - job) / job);
     effectiveUnitCost = pricePerImg * (1 + wastedFrac * 0.4);
@@ -347,15 +355,15 @@ function scoreOfferUtility(
       frictionPenalty += Math.min(0.55, (packs - 2) * 0.14);
     }
   } else {
-    const plans = Math.max(1, Math.ceil(job / Math.max(30, packImages)));
+    const plans = Math.max(1, Math.ceil(job / Math.max(units(30), packImages)));
     const monthlySpend = plans * pricePerImg * packImages;
-    const amortizedUnit = monthlySpend / Math.max(job, 18);
+    const amortizedUnit = monthlySpend / Math.max(job, units(18));
     effectiveUnitCost = pricePerImg * 0.45 + Math.min(scale.maxPrice * 1.4, amortizedUnit) * 0.55;
     if (plans > 1) {
       frictionPenalty += Math.min(0.5, (plans - 1) * 0.16);
     }
-    if (job < 230) {
-      const smallness = 1 - job / 230;
+    if (job < units(230)) {
+      const smallness = 1 - job / units(230);
       frictionPenalty += smallness * agent.lockInAversion * (0.18 + rivalPressure * 0.62);
     }
   }
@@ -430,14 +438,14 @@ export function decideAgentChoice(
     return {
       vendor: "exit",
       targetPrice: Math.max(scale.minPrice, Math.min(scale.maxPrice, scale.agentCeilingBase * 0.7)),
-      targetPack: Math.max(25, Math.min(440, agent.jobImages)),
+      targetPack: Math.max(units(25), Math.min(units(440), agent.jobImages)),
     };
   }
 
   return {
     vendor: bestVendor,
     targetPrice: Math.max(scale.minPrice, Math.min(scale.maxPrice, targetPrice)),
-    targetPack: Math.max(18, Math.min(460, targetPack)),
+    targetPack: Math.max(units(18), Math.min(units(460), targetPack)),
   };
 }
 
@@ -477,8 +485,10 @@ export function computeMarketCut(
         offer.billingMode === "usage"
           ? agent.jobImages
           : offer.billingMode === "subscription"
-            ? Math.max(1, Math.ceil(agent.jobImages / Math.max(30, offer.packImages))) * offer.packImages
-            : Math.max(1, Math.ceil(agent.jobImages / Math.max(10, offer.packImages))) * offer.packImages;
+            ? Math.max(1, Math.ceil(agent.jobImages / Math.max(units(30), offer.packImages))) *
+              offer.packImages
+            : Math.max(1, Math.ceil(agent.jobImages / Math.max(units(10), offer.packImages))) *
+              offer.packImages;
       const revenue = billedImages * offer.pricePerImg;
       const cost = agent.jobImages * unitCost;
       if (withFees) {
@@ -531,8 +541,8 @@ export function computeOptimizationTrajectory(
   empiricalBias = 0,
   unitCostEur: number | null = null,
 ): OptimizationTrajectory {
-  const minP = Math.max(UNIT_COST_EUR + 0.005, scale.minPrice + 0.004);
-  const maxP = scale.maxPrice - 0.006;
+  const minP = Math.max(UNIT_COST_EUR + 0.005 * PRICE_FACTOR, scale.minPrice + 0.004 * PRICE_FACTOR);
+  const maxP = scale.maxPrice - 0.006 * PRICE_FACTOR;
 
   let best: OptimizationStep = {
     pricePerImg: currentOffer.pricePerImg,
@@ -542,20 +552,21 @@ export function computeOptimizationTrajectory(
     profitPerAgentEur: -1,
   };
 
-  const candidatePacks =
+  const candidatePacks = (
     currentOffer.billingMode === "subscription"
       ? [180, 240, 300, 380, 420]
       : currentOffer.billingMode === "one_time"
         ? [40, 60, 90, 120, 160]
         : currentOffer.billingMode === "usage"
           ? [60, 100, 140, 180]
-          : [80, 120, 150, 220, 300];
+          : [80, 120, 150, 220, 300]
+  ).map((n) => Math.max(1, Math.round(units(n))));
 
   for (let pStep = 0; pStep <= 16; pStep++) {
     const price = minP + (pStep / 16) * (maxP - minP);
     for (const pack of candidatePacks) {
       const candidate: OfferPosition = {
-        pricePerImg: Math.round(price * 500) / 500,
+        pricePerImg: Math.round(price * PRICE_GRID) / PRICE_GRID,
         packImages: pack,
         billingMode: currentOffer.billingMode,
       };
@@ -584,9 +595,13 @@ export function computeOptimizationTrajectory(
     const pT = t ** 0.82;
     const vT = t ** 1.18;
     const p =
-      Math.round((currentOffer.pricePerImg + (best.pricePerImg - currentOffer.pricePerImg) * pT) * 500) / 500;
+      Math.round(
+        (currentOffer.pricePerImg + (best.pricePerImg - currentOffer.pricePerImg) * pT) * PRICE_GRID,
+      ) / PRICE_GRID;
+    const packStep = Math.max(1, Math.round(units(5)));
     const v =
-      Math.round((currentOffer.packImages + (best.packImages - currentOffer.packImages) * vT) / 5) * 5;
+      Math.round((currentOffer.packImages + (best.packImages - currentOffer.packImages) * vT) / packStep) *
+      packStep;
     const sum = computeMarketCut(
       { pricePerImg: p, packImages: v, billingMode: currentOffer.billingMode },
       day,
@@ -624,12 +639,12 @@ export function formatOfferHeadline(offer: OfferPosition): string {
     return "pay-as-you-go";
   }
   if (offer.billingMode === "subscription") {
-    return `€${packTotal.toFixed(0)} / mo`;
+    return `${CURRENCY_SYMBOL}${packTotal.toFixed(0)} / mo`;
   }
   if (offer.billingMode === "one_time") {
-    return `€${packTotal.toFixed(2)} one-time`;
+    return `${CURRENCY_SYMBOL}${packTotal.toFixed(2)} one-time`;
   }
-  return `€${packTotal.toFixed(2)} pack`;
+  return `${CURRENCY_SYMBOL}${packTotal.toFixed(2)} pack`;
 }
 
 export function formatDateFromStart(startUtcMs: number, day: number): string {
@@ -676,7 +691,7 @@ export function getQuoteForOffer(
     const shortModel = latestReal.agent.model.split("/").pop() ?? latestReal.agent.model;
     const outcomeTag =
       latestReal.outcome === "bought_target"
-        ? "bought LumenFrame"
+        ? `bought ${PRODUCT_NAME}`
         : latestReal.chosen_vendor
           ? `chose ${latestReal.chosen_vendor}`
           : (latestReal.outcome ?? "deciding");
@@ -699,7 +714,7 @@ export function getQuoteForOffer(
   if (youPct <= 14) {
     return {
       quote: truncateQuote(
-        `€${offer.pricePerImg.toFixed(3)}/image for ${offer.packImages} images is uncompetitive. Agents routed directly to ${topRivalName}.`,
+        `${formatUnitPrice(offer.pricePerImg)}/${UNIT.singular} for ${formatUnitCount(offer.packImages)} is uncompetitive. Agents routed directly to ${topRivalName}.`,
         120,
       ),
       byline: `Agent #04 · fled to ${topRivalName}`,
@@ -726,7 +741,7 @@ export function getQuoteForOffer(
   }
   return {
     quote: truncateQuote(
-      `€${offer.pricePerImg.toFixed(3)}/image (${offer.packImages} img) clears budget with low friction.`,
+      `${formatUnitPrice(offer.pricePerImg)}/${UNIT.singular} (${offer.packImages} ${UNIT.short}) clears budget with low friction.`,
       120,
     ),
     byline: "Agent #27 · checked out via Creem",
