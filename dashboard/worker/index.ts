@@ -1,4 +1,5 @@
 import { ApplyPriceRequest, Experiment, Purchase, type Variant } from "@arctic/contracts";
+import type { RunEstimate } from "../src/data/runEstimate.ts";
 import {
   applyCreemPrice,
   fetchActiveCreemPrice,
@@ -6,7 +7,7 @@ import {
   runPricingDecisionAgent,
 } from "./pricingAgent.ts";
 import { handleReplaysRequest } from "./replays.ts";
-import { handlePersistentRunRequest, readPrimaryRow } from "./run.ts";
+import { handlePersistentRunRequest, type RunHooks, readPrimaryRow } from "./run.ts";
 
 export interface Env {
   DB: D1Database;
@@ -249,7 +250,14 @@ export async function handleDashboardRequest(
   const method = request.method.toUpperCase();
 
   if (url.pathname === "/api/run" || url.pathname.startsWith("/api/run/")) {
-    const runRes = await handlePersistentRunRequest(request, url, method, env, fetchImpl);
+    const runRes = await handlePersistentRunRequest(
+      request,
+      url,
+      method,
+      env,
+      fetchImpl,
+      runHooks(env, url.hostname, fetchImpl),
+    );
     if (runRes) return runRes;
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
@@ -509,6 +517,37 @@ export async function handleDashboardRequest(
 }
 
 const PUBLIC_DASHBOARD_ORIGIN = "https://arctic26-dashboard.derewah.workers.dev";
+
+/**
+ * A finished run calibrates the price: its winning variant goes live on Creem (test mode) and
+ * LumenFrame. With "run hourly" on, this keeps the price calibrated without anyone watching.
+ */
+function runHooks(env: Env, requestHostname: string, fetchImpl: typeof fetch): RunHooks {
+  return {
+    async onRunConfirmed(experimentId: string, estimate: RunEstimate) {
+      const best = estimate.variants.find((v) => v.is_best);
+      if (!best) return;
+      await applyCreemPrice({
+        payload: {
+          pricing_model: best.pricing_model,
+          price_cents: Math.max(100, best.price_cents),
+          currency: "EUR",
+          units_included: best.units_included,
+          unit: `${best.units_included} images`,
+          billing_period: best.pricing_model === "subscription" ? "month" : null,
+          label: best.label.slice(0, 160),
+          rationale: `Calibrated by Calibre run ${experimentId}: ${estimate.market_cut_pct}% of ${estimate.finished_runs} buyer agents chose LumenFrame.`,
+          updated_by: "calibre",
+          experiment_id: experimentId,
+          creem_strategy: "auto",
+        },
+        env,
+        requestHostname,
+        fetchImpl,
+      });
+    },
+  };
+}
 const HOURLY_START_OFFER = { pricePerImg: 0.068, packImages: 260, billingMode: "credits" };
 
 /**
@@ -516,8 +555,20 @@ const HOURLY_START_OFFER = { pricePerImg: 0.068, packImages: 260, billingMode: "
  * its replay), starts a new one with the last swarm size and unit cost, and launches the Boat swarm.
  */
 export async function runHourlyTick(env: Env, fetchImpl: typeof fetch = fetch): Promise<string> {
+  if ((await readPrimaryRow(env.DB))?.run_hourly !== 1) return "hourly_off";
+  // Nobody may be watching: read the run once so a finished run gets confirmed, saved and calibrated.
+  const hostname = new URL(PUBLIC_DASHBOARD_ORIGIN).hostname;
+  const refresh = new URL(`${PUBLIC_DASHBOARD_ORIGIN}/api/run`);
+  await handlePersistentRunRequest(
+    new Request(refresh),
+    refresh,
+    "GET",
+    env,
+    fetchImpl,
+    runHooks(env, hostname, fetchImpl),
+  );
   const row = await readPrimaryRow(env.DB);
-  if (row?.run_hourly !== 1) return "hourly_off";
+  if (!row) return "hourly_off";
   if (row.active === 1 && row.phase !== "confirmed") return "run_in_progress";
   if (!env.SWARM_SERVICE) return "swarm_unavailable";
 
@@ -528,7 +579,14 @@ export async function runHourlyTick(env: Env, fetchImpl: typeof fetch = fetch): 
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return handlePersistentRunRequest(request, url, method, env, fetchImpl);
+    return handlePersistentRunRequest(
+      request,
+      url,
+      method,
+      env,
+      fetchImpl,
+      runHooks(env, hostname, fetchImpl),
+    );
   };
 
   if (row.active === 1) await call("/api/run/stop", "POST");

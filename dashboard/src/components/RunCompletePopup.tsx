@@ -1,304 +1,287 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { OfferPosition } from "../data/marketField.ts";
 
-export type SetPriceState = "idle" | "busy" | "done" | "error";
-
 interface RunCompletePopupProps {
-  startOffer: OfferPosition;
+  startPricePerImg: number;
   finalOffer: OfferPosition;
-  /** Price of the winning pack in cents, when the run tested real variants. */
-  finalPackCents: number | null;
   marketCutPct: number;
-  runsFinished: number;
-  verifiedOrders: number;
-  defaultName: string;
-  onRename: (name: string) => Promise<void>;
   siteUrl: string;
   isReplay: boolean;
   runHourly: boolean;
   onToggleHourly: (on: boolean) => void;
-  setPriceState: SetPriceState;
-  setPriceMessage: string | null;
-  onSetPrice: () => void;
   onNewRun: () => void;
   onDismiss: () => void;
 }
 
-/** When each part of the loop diagram arrives, in ms after the popup opens. */
-const STEP_MS = { site: 0, toSwarm: 350, swarm: 900, back: 1300, price: 1900 } as const;
-const COUNT_MS = 1000;
+/** The price ramps while the herd pulls in; "price calibrated" lands right after. */
+const RAMP_DELAY_MS = 250;
+const RAMP_MS = 1500;
+const CALIBRATED_AT_MS = RAMP_DELAY_MS + RAMP_MS + 150;
 
-function useCountedPrice(from: number, to: number, delayMs: number): number {
+const W = 320;
+const H = 200;
+const CW = 96;
+const CH = 60;
+const HERD_SIZE = 110;
+
+interface HerdSpot {
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  delay: number;
+  phase: number;
+}
+
+function seeded(i: number, k: number): number {
+  const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/** Herd spots start on the edges and settle in a ring around the centre; a few stay further out. */
+function makeHerd(): HerdSpot[] {
+  return Array.from({ length: HERD_SIZE }, (_, i) => {
+    const edge = Math.floor(seeded(i, 1) * 4);
+    const along = seeded(i, 2);
+    const [sx, sy] =
+      edge === 0 ? [along, -0.08] : edge === 1 ? [1.08, along] : edge === 2 ? [along, 1.08] : [-0.08, along];
+    const angle = seeded(i, 3) * Math.PI * 2;
+    const straggler = seeded(i, 4) < 0.14;
+    // Heights are the unit: 0.3 to 0.44 sits just outside the clear core, around the loop.
+    const radius = straggler ? 0.5 + seeded(i, 5) * 0.14 : 0.3 + seeded(i, 5) ** 1.4 * 0.14;
+    return {
+      sx,
+      sy,
+      tx: 0.5 + Math.cos(angle) * radius * 0.62,
+      ty: 0.5 + Math.sin(angle) * radius,
+      delay: seeded(i, 6) * 0.45,
+      phase: seeded(i, 7) * Math.PI * 2,
+    };
+  });
+}
+
+/** Dithered herd that pulls in from every edge and keeps breathing around LumenFrame. */
+function HerdConvergence() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    canvas.width = W;
+    canvas.height = H;
+    const herd = makeHerd();
+    const coarse = new Float32Array(CW * CH);
+    const lum = new Float32Array(W * H);
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+    const start = performance.now();
+    let raf = 0;
+
+    const frame = (now: number) => {
+      const t = now - start;
+      coarse.fill(0);
+      for (const spot of herd) {
+        const raw = (t - RAMP_DELAY_MS) / RAMP_MS - spot.delay;
+        const local = Math.min(1, Math.max(0, raw / (1 - spot.delay)));
+        const ease = 1 - (1 - local) ** 3;
+        const x = spot.sx + (spot.tx - spot.sx) * ease + Math.sin(t * 0.0011 + spot.phase) * 0.012 * local;
+        const y = spot.sy + (spot.ty - spot.sy) * ease + Math.cos(t * 0.0009 + spot.phase) * 0.018 * local;
+        const gx = x * (CW - 1);
+        const gy = y * (CH - 1);
+        for (let cy = Math.max(0, Math.floor(gy - 5)); cy <= Math.min(CH - 1, Math.ceil(gy + 5)); cy++) {
+          const dy = (cy - gy) / 2.6;
+          for (let cx = Math.max(0, Math.floor(gx - 6)); cx <= Math.min(CW - 1, Math.ceil(gx + 6)); cx++) {
+            const dx = (cx - gx) / 3.2;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < 3.2) coarse[cy * CW + cx] = (coarse[cy * CW + cx] ?? 0) + Math.exp(-d2 * 1.1) * 0.14;
+          }
+        }
+      }
+
+      for (let y = 0; y < H; y++) {
+        const ny = y / H;
+        const gy = ny * (CH - 1);
+        const y0 = Math.floor(gy);
+        const y1 = Math.min(CH - 1, y0 + 1);
+        const fy = gy - y0;
+        for (let x = 0; x < W; x++) {
+          const nx = x / W;
+          const gx = nx * (CW - 1);
+          const x0 = Math.floor(gx);
+          const x1 = Math.min(CW - 1, x0 + 1);
+          const fx = gx - x0;
+          const c =
+            ((coarse[y0 * CW + x0] ?? 0) * (1 - fx) + (coarse[y0 * CW + x1] ?? 0) * fx) * (1 - fy) +
+            ((coarse[y1 * CW + x0] ?? 0) * (1 - fx) + (coarse[y1 * CW + x1] ?? 0) * fx) * fy;
+          const d = 1 - Math.exp(-c * 1.3);
+          const contour = Math.abs(d - 0.3) < 0.02 || Math.abs(d - 0.6) < 0.022 ? -0.3 : 0;
+          // Keep the core clear so LumenFrame and the price read cleanly.
+          const ex = (nx - 0.5) / 0.15;
+          const ey = (ny - 0.5) / 0.22;
+          const core = Math.exp(-(ex * ex + ey * ey) * 1.6);
+          lum[y * W + x] = Math.min(1, 0.99 - d * 0.7 + contour + core * 0.9);
+        }
+      }
+
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          const old = lum[i] ?? 1;
+          const ink = old < 0.55;
+          const err = (old - (ink ? 0 : 1)) / 8;
+          const p = i * 4;
+          data[p] = ink ? 15 : 255;
+          data[p + 1] = ink ? 28 : 255;
+          data[p + 2] = ink ? 52 : 255;
+          data[p + 3] = 255;
+          if (x + 1 < W) lum[i + 1] = (lum[i + 1] ?? 1) + err;
+          if (x + 2 < W) lum[i + 2] = (lum[i + 2] ?? 1) + err;
+          if (y + 1 < H) {
+            if (x > 0) lum[i + W - 1] = (lum[i + W - 1] ?? 1) + err;
+            lum[i + W] = (lum[i + W] ?? 1) + err;
+            if (x + 1 < W) lum[i + W + 1] = (lum[i + W + 1] ?? 1) + err;
+          }
+          if (y + 2 < H) lum[i + 2 * W] = (lum[i + 2 * W] ?? 1) + err;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      raf = window.requestAnimationFrame(frame);
+    };
+    raf = window.requestAnimationFrame(frame);
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  return <canvas ref={canvasRef} className="rcp-herd" />;
+}
+
+function useRampedPrice(from: number, to: number): number {
   const [value, setValue] = useState(from);
   useEffect(() => {
     let raf = 0;
-    const start = performance.now() + delayMs;
+    const start = performance.now() + RAMP_DELAY_MS;
     const tick = (now: number) => {
-      const t = Math.min(1, Math.max(0, (now - start) / COUNT_MS));
-      const eased = 1 - (1 - t) ** 3;
-      setValue(from + (to - from) * eased);
+      const t = Math.min(1, Math.max(0, (now - start) / RAMP_MS));
+      setValue(from + (to - from) * (1 - (1 - t) ** 3));
       if (t < 1) raf = window.requestAnimationFrame(tick);
     };
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
-  }, [from, to, delayMs]);
+  }, [from, to]);
   return value;
 }
 
-function offerLine(o: OfferPosition): string {
-  return `${o.packImages} img · ${o.billingMode === "subscription" ? "monthly" : o.billingMode.replace("_", "-")}`;
+/** The next top of the hour, when the hourly cron starts the next calibration run. */
+function nextCalibrationLabel(now = new Date()): string {
+  const next = new Date(now);
+  next.setMinutes(0, 0, 0);
+  next.setHours(next.getHours() + 1);
+  return next.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 export function RunCompletePopup({
-  startOffer,
+  startPricePerImg,
   finalOffer,
-  finalPackCents,
   marketCutPct,
-  runsFinished,
-  verifiedOrders,
-  defaultName,
-  onRename,
   siteUrl,
   isReplay,
   runHourly,
   onToggleHourly,
-  setPriceState,
-  setPriceMessage,
-  onSetPrice,
   onNewRun,
   onDismiss,
 }: RunCompletePopupProps) {
-  const gradientId = useId();
-  const arrowId = useId();
-  const counted = useCountedPrice(startOffer.pricePerImg, finalOffer.pricePerImg, STEP_MS.price);
-  const [name, setName] = useState("");
-  const [nameState, setNameState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [nameError, setNameError] = useState<string | null>(null);
-
-  const saveName = async () => {
-    setNameState("saving");
-    setNameError(null);
-    try {
-      await onRename(name.trim());
-      setNameState("saved");
-    } catch (err) {
-      setNameState("error");
-      setNameError(err instanceof Error ? err.message : "Could not save the name.");
-    }
-  };
-
-  const delta = finalOffer.pricePerImg - startOffer.pricePerImg;
-  const deltaPct = startOffer.pricePerImg > 0 ? Math.round((delta / startOffer.pricePerImg) * 100) : 0;
+  const price = useRampedPrice(startPricePerImg, finalOffer.pricePerImg);
   const pricingUrl = `${siteUrl.replace(/\/+$/, "")}/pricing`;
 
   return (
-    <div className="rcp-backdrop" role="dialog" aria-modal="true" aria-label="Run complete">
+    <div className="rcp-backdrop" role="dialog" aria-modal="true" aria-label="Price calibrated">
       <div className="rcp">
         <header className="rcp-head mono">
-          <span className="rcp-badge">● CLEARING PRICE FOUND</span>
+          <span className="rcp-brand">
+            <img src="/calibre-icon.png" alt="" width={18} height={18} />
+            CALIBRE SIMULATION
+          </span>
           <button type="button" className="rcp-close" onClick={onDismiss} aria-label="Close">
             ×
           </button>
         </header>
 
-        <label className="rcp-name mono">
-          <span>RUN NAME</span>
-          <input
-            type="text"
-            value={name}
-            placeholder={defaultName}
-            maxLength={80}
-            onChange={(e) => {
-              setName(e.target.value);
-              setNameState("idle");
-            }}
-            onBlur={() => {
-              if (nameState === "idle" && name.trim()) void saveName();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void saveName();
-            }}
-          />
-          <em className={`rcp-name-state is-${nameState}`}>
-            {nameState === "saving"
-              ? "Saving…"
-              : nameState === "saved"
-                ? "Saved"
-                : nameState === "error"
-                  ? (nameError ?? "Not saved")
-                  : "Enter to save"}
-          </em>
-        </label>
+        <div className="rcp-stage">
+          <HerdConvergence />
 
-        <div className="rcp-loop">
-          <svg viewBox="0 0 520 220" className="rcp-loop-svg" aria-hidden="true">
+          <svg
+            className={`rcp-orbit ${runHourly ? "is-hourly" : ""}`}
+            viewBox="0 0 200 200"
+            aria-hidden="true"
+          >
             <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#ff3d68" />
-                <stop offset="52%" stopColor="#ff7a18" />
-                <stop offset="100%" stopColor="#7209b7" />
-              </linearGradient>
               <marker
-                id={arrowId}
+                id="rcp-orbit-head"
                 viewBox="0 0 10 10"
-                refX="8"
+                refX="5"
                 refY="5"
-                markerWidth="7"
-                markerHeight="7"
+                markerWidth="6"
+                markerHeight="6"
                 orient="auto"
               >
                 <path d="M0 0 L10 5 L0 10 Z" fill="currentColor" />
               </marker>
             </defs>
-
-            {/* The start price goes into the swarm... */}
+            {/* An almost-closed loop with an arrowhead: the price keeps being recalibrated. */}
             <path
-              className="rcp-path rcp-path-in"
-              style={{ animationDelay: `${STEP_MS.toSwarm}ms` }}
-              d="M 106 138 C 180 196, 340 196, 414 138"
-              pathLength={1}
-              markerEnd={`url(#${arrowId})`}
+              className="rcp-orbit-path"
+              d="M 100 12 A 88 88 0 1 1 82 13.8"
+              markerEnd="url(#rcp-orbit-head)"
             />
-            <path className="rcp-flow rcp-flow-in" d="M 106 138 C 180 196, 340 196, 414 138" />
-            {/* ...and the optimized price comes back to the site. */}
-            <path
-              className="rcp-path rcp-path-back"
-              style={{ animationDelay: `${STEP_MS.back}ms` }}
-              d="M 414 82 C 340 24, 180 24, 106 82"
-              pathLength={1}
-              markerEnd={`url(#${arrowId})`}
-            />
-            <path className="rcp-flow rcp-flow-back" d="M 414 82 C 340 24, 180 24, 106 82" />
-            <rect className="rcp-packet rcp-packet-in" x="-3" y="-3" width="6" height="6">
-              <animateMotion
-                dur="2.4s"
-                begin="1.9s"
-                repeatCount="indefinite"
-                path="M 106 138 C 180 196, 340 196, 414 138"
-              />
-            </rect>
-            <rect className="rcp-packet rcp-packet-back" x="-3" y="-3" width="6" height="6">
-              <animateMotion
-                dur="2.4s"
-                begin="3.1s"
-                repeatCount="indefinite"
-                path="M 414 82 C 340 24, 180 24, 106 82"
-              />
-            </rect>
-
-            <text
-              className="rcp-path-label"
-              x="260"
-              y="214"
-              textAnchor="middle"
-              style={{ animationDelay: `${STEP_MS.toSwarm + 300}ms` }}
-            >
-              €{startOffer.pricePerImg.toFixed(3)}/img · into the swarm
-            </text>
-            <text
-              className="rcp-path-label"
-              x="260"
-              y="16"
-              textAnchor="middle"
-              style={{ animationDelay: `${STEP_MS.back + 300}ms` }}
-            >
-              €{finalOffer.pricePerImg.toFixed(3)}/img · back to the site
-            </text>
-
-            <g className="rcp-node rcp-node-site" style={{ animationDelay: `${STEP_MS.site}ms` }}>
-              <rect className="rcp-ring" x="40" y="74" width="72" height="72" />
-              <rect x="50" y="84" width="52" height="52" rx="12" fill={`url(#${gradientId})`} />
-              <text x="76" y="166" textAnchor="middle" className="rcp-node-label">
-                LUMENFRAME
-              </text>
-            </g>
-            <g className="rcp-node rcp-node-swarm" style={{ animationDelay: `${STEP_MS.swarm}ms` }}>
-              <rect className="rcp-ring" x="408" y="74" width="72" height="72" />
-              <rect x="418" y="84" width="52" height="52" fill="#ffffff" stroke="#0a1322" strokeWidth="1.5" />
-              <image
-                href="/calibre-icon.png"
-                x="426"
-                y="92"
-                width="36"
-                height="36"
-                style={{ imageRendering: "pixelated" }}
-              />
-              <text x="444" y="166" textAnchor="middle" className="rcp-node-label">
-                CALIBRE SWARM
-              </text>
-            </g>
           </svg>
 
-          <div className="rcp-price" style={{ animationDelay: `${STEP_MS.price}ms` }}>
-            <span className="rcp-price-k mono">OPTIMIZED PRICE</span>
-            <strong className="rcp-price-v">€{counted.toFixed(3)}</strong>
-            <span className="rcp-price-unit mono">per image</span>
-          </div>
-        </div>
-
-        <div className="rcp-compare mono">
-          <div className="rcp-was">
-            <span className="rcp-k">PREVIOUS</span>
-            <s>€{startOffer.pricePerImg.toFixed(3)}/img</s>
-            <span>{offerLine(startOffer)}</span>
-          </div>
-          <div className={`rcp-delta ${delta < 0 ? "is-down" : "is-up"}`}>
-            {delta < 0 ? "↓" : "↑"} {Math.abs(deltaPct)}%
-          </div>
-          <div className="rcp-now">
-            <span className="rcp-k">NEW</span>
-            <strong>€{finalOffer.pricePerImg.toFixed(3)}/img</strong>
-            <span>
-              {offerLine(finalOffer)}
-              {finalPackCents !== null ? ` · €${(finalPackCents / 100).toFixed(2)}` : ""}
+          <div className="rcp-center">
+            <a
+              className="rcp-site-tile"
+              href={pricingUrl}
+              target="_blank"
+              rel="noreferrer"
+              title="Open LumenFrame's pricing page"
+            >
+              <span className="rcp-site-mark" aria-hidden="true" />
+              <span className="rcp-site-name mono">LUMENFRAME ↗</span>
+            </a>
+            <div className="rcp-price-row">
+              <strong className="rcp-price-v">€{price.toFixed(3)}</strong>
+              <span className="rcp-share mono" title="Share of buyer agents that chose LumenFrame">
+                {marketCutPct}%
+              </span>
+            </div>
+            <span className="rcp-price-unit mono">per image · {finalOffer.packImages} image pack</span>
+            <span className="rcp-calibrated mono" style={{ animationDelay: `${CALIBRATED_AT_MS}ms` }}>
+              ✓ PRICE CALIBRATED
             </span>
           </div>
         </div>
 
-        <div className="rcp-stats mono">
-          {marketCutPct}% of agents chose LumenFrame · {runsFinished} runs · {verifiedOrders} Creem orders
-        </div>
-
         <footer className="rcp-actions mono">
           {!isReplay ? (
-            <>
-              <button
-                type="button"
-                className="rcp-set"
-                disabled={setPriceState === "busy" || setPriceState === "done"}
-                onClick={onSetPrice}
-              >
-                {setPriceState === "busy"
-                  ? "Setting…"
-                  : setPriceState === "done"
-                    ? "✓ Price set"
-                    : "Set price"}
-              </button>
-              <label className="rcp-hourly">
-                <input
-                  type="checkbox"
-                  checked={runHourly}
-                  onChange={(e) => onToggleHourly(e.target.checked)}
-                />
-                <span className="rcp-switch" aria-hidden="true" />
-                Run hourly
-              </label>
-            </>
-          ) : null}
-          <a className="rcp-site" href={pricingUrl} target="_blank" rel="noreferrer">
-            See it on LumenFrame ↗
-          </a>
+            <label className={`rcp-hourly ${runHourly ? "is-on" : ""}`}>
+              <input type="checkbox" checked={runHourly} onChange={(e) => onToggleHourly(e.target.checked)} />
+              <span className="rcp-switch" aria-hidden="true" />
+              <span className="rcp-hourly-text">
+                <strong>Recalibrate hourly</strong>
+                <em>
+                  {runHourly
+                    ? `A new swarm runs every hour · next at ${nextCalibrationLabel()}`
+                    : "Run a fresh swarm every hour to keep the price calibrated"}
+                </em>
+              </span>
+            </label>
+          ) : (
+            <span className="rcp-replay-note">Replay of a past calibration</span>
+          )}
           {!isReplay ? (
             <button type="button" className="rcp-new" onClick={onNewRun}>
               Start new run →
             </button>
           ) : null}
         </footer>
-        {setPriceMessage ? (
-          <div className={`rcp-msg mono ${setPriceState === "error" ? "is-error" : ""}`}>
-            {setPriceMessage}
-          </div>
-        ) : null}
       </div>
     </div>
   );

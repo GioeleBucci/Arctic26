@@ -21,6 +21,9 @@ TypeScript.
 - Replays: a run saves its own replay to D1 (`dashboard_run_replays`) when it is confirmed or stopped
   (`worker/replays.ts`, one per experiment). The picker in the top right lists Live and past runs by
   date. A replay plays in the browser only (`src/data/replayPlayer.ts`) and never writes to the run.
+- Calibration: when a live run is confirmed, the Worker pushes the winning variant live on Creem (test
+  mode) and LumenFrame (`runHooks` in `worker/index.ts`). With "recalibrate hourly" on, the cron in
+  `wrangler.jsonc` starts a new run every hour, so the price stays calibrated without anyone watching.
 - The run estimate: `GET /api/run` returns the backend's price, progress, credits and tokens for a live run
   (`worker/estimate.ts`, `src/data/runEstimate.ts`). The client never computes the live price itself.
 - The live view: in Market DB mode the herd and pipeline follow the live room

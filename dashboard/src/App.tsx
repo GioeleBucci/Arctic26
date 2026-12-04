@@ -11,8 +11,8 @@ import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HERO_LEAVE_MS, HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
 import { ReplayChip, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
-import { RunCompletePopup, type SetPriceState } from "./components/RunCompletePopup.tsx";
-import { formatRunDate, RunPicker } from "./components/RunPicker.tsx";
+import { RunCompletePopup } from "./components/RunCompletePopup.tsx";
+import { RunPicker } from "./components/RunPicker.tsx";
 import { Spinner } from "./components/Spinner.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import { aggregateLive, liveStateAsRun, matchCompetitorId, telemetryFromLive } from "./data/liveAggregate.ts";
@@ -56,12 +56,8 @@ import {
   setRunHourly,
   usePersistentRun,
 } from "./data/persistentRun.ts";
-import {
-  applyRecommendedPrice,
-  fetchActiveSitePrice,
-  requestPricingDecision,
-} from "./data/pricingAgentClient.ts";
-import { evaluateReplayAt, fetchReplayById, type RunRecording, renameSavedRun } from "./data/replayPlayer.ts";
+import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
+import { evaluateReplayAt, fetchReplayById, type RunRecording } from "./data/replayPlayer.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -1130,8 +1126,6 @@ export function App() {
   const [devPopupOpen, setDevPopupOpen] = useState<boolean>(
     () => DEV_TOOLS && new URLSearchParams(window.location.search).has("popup"),
   );
-  const [setPriceState, setSetPriceState] = useState<SetPriceState>("idle");
-  const [setPriceMessage, setSetPriceMessage] = useState<string | null>(null);
   const [hourlyOverride, setHourlyOverride] = useState<boolean | null>(null);
   const runHourly = hourlyOverride ?? persistent.run.runHourly;
 
@@ -1139,10 +1133,6 @@ export function App() {
     if (hourlyOverride !== null && persistent.run.runHourly === hourlyOverride) setHourlyOverride(null);
   }, [hourlyOverride, persistent.run.runHourly]);
 
-  const bestVariant = estimate?.variants.find((v) => v.is_best) ?? null;
-  const bestVariantMeta = bestVariant
-    ? (activeInit?.variants.find((v) => v.id === bestVariant.variant_id) ?? null)
-    : null;
   const popupFinalOffer = estimate?.offer ?? offer;
   const oldestStep = triedHistory[triedHistory.length - 1];
   const popupStartOffer: OfferPosition = oldestStep
@@ -1152,42 +1142,6 @@ export function App() {
         billingMode: START_LIVE_OFFER.billingMode,
       }
     : START_LIVE_OFFER;
-
-  /** Pushes the winning variant live on Creem and LumenFrame. */
-  async function handleSetPrice() {
-    setSetPriceState("busy");
-    setSetPriceMessage(null);
-    const final = popupFinalOffer;
-    const priceCents = Math.max(
-      100,
-      bestVariant?.price_cents ?? Math.round(final.pricePerImg * final.packImages * 100),
-    );
-    try {
-      const res = await applyRecommendedPrice({
-        pricing_model: bestVariantMeta?.pricing_model ?? final.billingMode,
-        price_cents: priceCents,
-        currency: "EUR",
-        units_included: bestVariantMeta?.units_included ?? final.packImages,
-        unit: bestVariantMeta?.unit,
-        billing_period:
-          bestVariantMeta?.billing_period ?? (final.billingMode === "subscription" ? "month" : null),
-        label: bestVariantMeta?.label,
-        rationale: `Calibre run: ${stats.youPct}% of ${estimate?.finished_runs ?? agentTarget} buyer agents chose LumenFrame at this price.`,
-        updated_by: "calibre",
-        experiment_id: persistent.run.swarmExperimentId,
-        creem_strategy: "auto",
-      });
-      setPricingApplyResult(res);
-      setSetPriceState("done");
-      setSetPriceMessage(
-        `Live on LumenFrame and Creem: €${(res.active_variant.price_cents / 100).toFixed(2)} for ${res.active_variant.units_included ?? "?"} images.`,
-      );
-      void refreshActiveSitePrice();
-    } catch (err) {
-      setSetPriceState("error");
-      setSetPriceMessage(err instanceof Error ? err.message : "Could not set the price.");
-    }
-  }
 
   function handleToggleHourly(on: boolean) {
     setHourlyOverride(on);
@@ -1205,38 +1159,16 @@ export function App() {
     });
   }
 
-  async function handleRenameRun(name: string) {
-    if (isReplay && replayRecording) {
-      await renameSavedRun({ replayId: replayRecording.id }, name);
-    } else if (persistent.run.swarmExperimentId) {
-      await renameSavedRun({ experimentId: persistent.run.swarmExperimentId }, name);
-    } else {
-      throw new Error("This run has no saved record yet.");
-    }
-  }
-
-  const popupDefaultName = `Run · ${formatRunDate(
-    (isReplay ? replayRecording?.created_at : persistent.run.startedAt) ?? new Date().toISOString(),
-  )}`;
-
   /** `previewFinal` stands in for the optimized offer in the dev preview when no run has finished. */
   const renderCompletePopup = (onDismiss: () => void, previewFinal?: OfferPosition) => (
     <RunCompletePopup
-      startOffer={popupStartOffer}
+      startPricePerImg={popupStartOffer.pricePerImg}
       finalOffer={previewFinal ?? popupFinalOffer}
-      finalPackCents={bestVariant?.price_cents ?? null}
       marketCutPct={stats.youPct}
-      runsFinished={estimate?.finished_runs ?? completedRuns.length}
-      verifiedOrders={estimate?.verified_orders ?? swarm.verifiedOrders.length}
-      defaultName={popupDefaultName}
-      onRename={handleRenameRun}
       siteUrl={activeSitePrice?.site_url ?? DEFAULT_MOCK_TARGET_URL}
       isReplay={isReplay}
       runHourly={runHourly}
       onToggleHourly={handleToggleHourly}
-      setPriceState={setPriceState}
-      setPriceMessage={setPriceMessage}
-      onSetPrice={() => void handleSetPrice()}
       onNewRun={handleNewRunFromPopup}
       onDismiss={onDismiss}
     />

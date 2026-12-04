@@ -452,64 +452,34 @@ describe("Break-even cost floor", () => {
 });
 
 describe("Run complete popup", () => {
-  it("shows the optimized price large, the previous price, the loop, and both calls to action", () => {
-    const html = renderToStaticMarkup(
-      <RunCompletePopup
-        startOffer={{ pricePerImg: 0.068, packImages: 260, billingMode: "credits" }}
-        finalOffer={{ pricePerImg: 0.026, packImages: 150, billingMode: "credits" }}
-        finalPackCents={390}
-        marketCutPct={62}
-        runsFinished={24}
-        verifiedOrders={19}
-        defaultName="Run · Fri 4 Dec · 14:30"
-        onRename={async () => {}}
-        siteUrl="https://generative.example.com"
-        isReplay={false}
-        runHourly={false}
-        onToggleHourly={() => {}}
-        setPriceState="idle"
-        setPriceMessage={null}
-        onSetPrice={() => {}}
-        onNewRun={() => {}}
-        onDismiss={() => {}}
-      />,
-    );
-    expect(html).toContain("OPTIMIZED PRICE");
-    expect(html).toContain("€0.068/img");
-    expect(html).toContain("€0.026/img");
-    expect(html).toContain("LUMENFRAME");
-    expect(html).toContain("CALIBRE SWARM");
-    expect(html).toContain("Set price");
-    expect(html).toContain("Run hourly");
-    expect(html).toContain("https://generative.example.com/pricing");
-    expect(html).toContain('placeholder="Run · Fri 4 Dec · 14:30"');
+  const props = {
+    startPricePerImg: 0.068,
+    finalOffer: { pricePerImg: 0.026, packImages: 150, billingMode: "credits" as const },
+    marketCutPct: 62,
+    siteUrl: "https://generative.example.com/",
+    runHourly: false,
+    onToggleHourly: () => {},
+    onNewRun: () => {},
+    onDismiss: () => {},
+  };
+
+  it("centres LumenFrame with the calibrated price, its share tag and the hourly recalibration", () => {
+    const html = renderToStaticMarkup(<RunCompletePopup {...props} isReplay={false} />);
+    expect(html).toContain("CALIBRE SIMULATION");
+    expect(html).toContain("PRICE CALIBRATED");
+    expect(html).toContain("62%");
+    expect(html).toContain('href="https://generative.example.com/pricing"');
+    expect(html).toContain("Recalibrate hourly");
+    expect(html).toContain("Start new run");
+    expect(html).not.toContain("Set price");
+    expect(html).not.toContain("RUN NAME");
+    expect(html).not.toContain("PREVIOUS");
   });
 
-  it("hides set price, hourly and new run in a replay", () => {
-    const html = renderToStaticMarkup(
-      <RunCompletePopup
-        startOffer={{ pricePerImg: 0.068, packImages: 260, billingMode: "credits" }}
-        finalOffer={{ pricePerImg: 0.026, packImages: 150, billingMode: "credits" }}
-        finalPackCents={null}
-        marketCutPct={50}
-        runsFinished={10}
-        verifiedOrders={3}
-        defaultName="Run"
-        onRename={async () => {}}
-        siteUrl="https://generative.example.com/"
-        isReplay={true}
-        runHourly={false}
-        onToggleHourly={() => {}}
-        setPriceState="idle"
-        setPriceMessage={null}
-        onSetPrice={() => {}}
-        onNewRun={() => {}}
-        onDismiss={() => {}}
-      />,
-    );
-    expect(html).not.toContain("Set price");
-    expect(html).not.toContain("Run hourly");
+  it("drops the hourly switch and new run in a replay", () => {
+    const html = renderToStaticMarkup(<RunCompletePopup {...props} isReplay={true} />);
+    expect(html).not.toContain("Recalibrate hourly");
     expect(html).not.toContain("Start new run");
-    expect(html).toContain("See it on LumenFrame");
+    expect(html).toContain("Replay of a past calibration");
   });
 });

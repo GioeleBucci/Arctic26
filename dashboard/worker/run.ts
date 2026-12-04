@@ -385,12 +385,18 @@ export async function readPrimaryRow(db: D1Database): Promise<DashboardRunDbRow 
     .first<DashboardRunDbRow>();
 }
 
+export interface RunHooks {
+  /** Called once when a live run becomes confirmed, after its replay is saved. */
+  onRunConfirmed?: (experimentId: string, estimate: RunEstimate) => Promise<void>;
+}
+
 export async function handlePersistentRunRequest(
   request: Request,
   url: URL,
   method: string,
   env: EstimateEnv,
   fetchImpl: typeof fetch = fetch,
+  hooks: RunHooks = {},
 ): Promise<Response | null> {
   const db = env.DB;
   if (url.pathname !== "/api/run" && !url.pathname.startsWith("/api/run/")) {
@@ -414,6 +420,11 @@ export async function handlePersistentRunRequest(
           // A finished run saves its own replay once; nobody has to press a button.
           if (!wasConfirmed && row.phase === "confirmed" && row.swarm_experiment_id) {
             await autoSaveReplay(env, row, fetchImpl);
+            try {
+              await hooks.onRunConfirmed?.(row.swarm_experiment_id, estimate);
+            } catch {
+              // The run stays confirmed; the price can be calibrated by the next run.
+            }
           }
         }
       } catch {
