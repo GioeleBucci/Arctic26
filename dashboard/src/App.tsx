@@ -16,6 +16,7 @@ import {
   formatOfferHeadline,
   getCompetitorAtDay,
   getQuoteForOffer,
+  isDisplayableAgentRun,
   LIVE_SCALE,
   MILESTONES,
   MOCK_COMPETITORS,
@@ -26,7 +27,6 @@ import {
 } from "./data/marketField.ts";
 import {
   buildCompetitorsFromSnapshot,
-  DEFAULT_LIVE_COMPETITORS,
   fetchMarketSnapshot,
   LIVE_MILESTONES,
   LIVE_START_UTC,
@@ -95,7 +95,7 @@ export function App() {
     swarmExperimentId: persistent.run.swarmExperimentId,
   });
 
-  const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
+  const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>([]);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
@@ -145,8 +145,8 @@ export function App() {
   const refreshMarket = useCallback(async () => {
     try {
       const snap = await fetchMarketSnapshot();
-      const built = buildCompetitorsFromSnapshot(snap);
-      if (built.length > 0) setLiveCompetitors(built);
+      const built = buildCompetitorsFromSnapshot(snap, { realOnly: true });
+      setLiveCompetitors(built);
       if (snap.demo_competitor) setDemoPriceCents(snap.demo_competitor.price_cents);
       setLiveConnected(true);
     } catch {
@@ -468,10 +468,11 @@ export function App() {
     }
 
     const boatCount = Math.min(MAX_BOAT_AGENTS, Math.max(1, boatCountOverride ?? computeBoatBatchSize()));
-    const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "deepseek-4-1-flash-1017";
+    const modelsToUse =
+      swarm.availableModels.length > 0 ? swarm.availableModels : FALLBACK_VERDA_MODELS.map((m) => m.id);
     const freshSeed = Math.floor(Date.now() % 1_000_000);
     try {
-      const launchingNote = `Launching ${boatCount} real Boat VM buyer ${boatCount === 1 ? "agent" : "agents"} against LumenFrame Creem checkout…`;
+      const launchingNote = `Launching ${boatCount} real Boat VM buyer ${boatCount === 1 ? "agent" : "agents"} across ${modelsToUse.length} Verda models against LumenFrame Creem checkout…`;
       setBoatLaunchNote(launchingNote);
       void persistent.patchRun({ boatStatus: "launching", boatNote: launchingNote });
       const exp = await swarm.launchRun({
@@ -480,10 +481,10 @@ export function App() {
         boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
         vm_type: "small",
         agent_count: boatCount,
-        max_concurrency: Math.min(25, boatCount),
+        max_concurrency: Math.min(10, boatCount),
         seed: freshSeed,
         max_steps: 24,
-        models: [modelId],
+        models: modelsToUse,
         target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
       });
       const liveNote = `${boatCount} Boat ${boatCount === 1 ? "sandbox" : "sandboxes"} live (${exp.id}) — agents browse in Chromium and pay via Creem test checkout.`;
@@ -681,9 +682,14 @@ export function App() {
     return topName;
   }, [activeCompetitors, stats.rivalCounts]);
 
+  const displayableRuns = useMemo(
+    () => (isMarket ? swarm.realRuns : swarm.selectedRuns).filter(isDisplayableAgentRun),
+    [isMarket, swarm.realRuns, swarm.selectedRuns],
+  );
+
   const excerpt = useMemo(
-    () => getQuoteForOffer(offer, stats.youPct, topRivalName, swarm.selectedRuns),
-    [offer, stats.youPct, topRivalName, swarm.selectedRuns],
+    () => getQuoteForOffer(offer, stats.youPct, topRivalName, displayableRuns, isMarket),
+    [offer, stats.youPct, topRivalName, displayableRuns, isMarket],
   );
 
   const telemetry = useMemo(
@@ -697,8 +703,10 @@ export function App() {
         competitors,
         scale,
         empiricalBias,
-        swarm.selectedRuns,
+        displayableRuns,
         isConfirmed,
+        isMarket,
+        swarm.verifiedOrders.length,
       ),
     [
       tick,
@@ -709,8 +717,10 @@ export function App() {
       competitors,
       scale,
       empiricalBias,
-      swarm.selectedRuns,
+      displayableRuns,
       isConfirmed,
+      isMarket,
+      swarm.verifiedOrders.length,
     ],
   );
 
@@ -1070,7 +1080,8 @@ export function App() {
               stepVector={stepVector}
               isOptimizing={isOptimizing}
               isConfirmed={isConfirmed}
-              liveRuns={swarm.selectedRuns}
+              realOnly={isMarket}
+              liveRuns={displayableRuns}
               empiricalBias={empiricalBias}
               hoveredCompetitorId={hoveredCompetitorId}
               onHoverCompetitor={setHoveredCompetitorId}
@@ -1192,7 +1203,7 @@ export function App() {
                 </div>
               </div>
 
-              {isMarket ? (
+              {isMarket && competitors.some((c) => c.id === "cmp_novapulse") ? (
                 <button
                   type="button"
                   className="trigger-btn mono"
@@ -1221,6 +1232,7 @@ export function App() {
         isRunning={isOptimizing}
         isConverged={isConfirmed}
         swarmOnline={swarm.swarmOnline}
+        realOnly={isMarket}
         boatNote={boatLaunchNote}
         onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
       />

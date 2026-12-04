@@ -612,13 +612,26 @@ export function truncateQuote(text: string, maxChars = 120): string {
   return `${cut || clean.slice(0, maxChars).trimEnd()} [...]`;
 }
 
+const INTERNAL_ERROR_REASON_RE =
+  /^(LLM completion failed|LLM response for|Boat (command|POST|GET|PUT|DELETE|sandbox)|Worker fan-out failed|Agent exceeded timeout|Reached maximum of \d+ turns)/i;
+
+export function isDisplayableAgentRun(run: AgentRun): boolean {
+  if (run.outcome === "error") return false;
+  const reason = (run.reason ?? "").trim();
+  if (reason && INTERNAL_ERROR_REASON_RE.test(reason)) return false;
+  return true;
+}
+
 export function getQuoteForOffer(
   offer: OfferPosition,
   youPct: number,
   topRivalName: string,
   liveRuns?: AgentRun[],
+  realOnly = false,
 ): { quote: string; byline: string } {
-  const latestReal = liveRuns?.find((r) => r.reason && r.reason.trim().length > 10);
+  const latestReal = liveRuns?.find(
+    (r) => isDisplayableAgentRun(r) && r.reason && r.reason.trim().length > 10,
+  );
   if (latestReal) {
     const shortModel = latestReal.agent.model.split("/").pop() ?? latestReal.agent.model;
     const outcomeTag =
@@ -630,6 +643,13 @@ export function getQuoteForOffer(
     return {
       quote: truncateQuote(latestReal.reason, 120),
       byline: truncateQuote(`${latestReal.id} · ${shortModel} · ${outcomeTag}`, 64),
+    };
+  }
+
+  if (realOnly) {
+    return {
+      quote: "Waiting for real Boat/Verda buyer agent traces from the live swarm.",
+      byline: "Market DB · live runs only",
     };
   }
 

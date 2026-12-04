@@ -1,3 +1,4 @@
+import type { AgentRun } from "@arctic/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,17 +7,24 @@ import {
   type Viewport,
   zoomAroundNormPoint,
 } from "../components/DynamicDitherMap.tsx";
-import { computeNextOptimizationStep } from "../data/liveOptimizer.ts";
+import { SwarmVisualizations } from "../components/SwarmVisualizations.tsx";
+import { buildLiveTelemetry, computeNextOptimizationStep } from "../data/liveOptimizer.ts";
 import {
   BILLING_MODES,
   computeOptimizationTrajectory,
   formatOfferHeadline,
+  getQuoteForOffer,
   LIVE_SCALE,
   MOCK_COMPETITORS,
   MOCK_SCALE,
   type OfferPosition,
   truncateQuote,
 } from "../data/marketField.ts";
+import {
+  buildCompetitorsFromSnapshot,
+  isRealMarketCompetitor,
+  type MarketSnapshotResponse,
+} from "../data/marketSnapshot.ts";
 
 describe("DynamicDitherMap zoom, ticks, and competitor foreground hover", () => {
   const baseView: Viewport = {
@@ -113,5 +121,217 @@ describe("Billing mode transitions during optimization", () => {
     expect(cut.endsWith(" [...]")).toBe(true);
     expect(cut.length).toBeLessThanOrEqual(126);
     expect(truncateQuote("Short quote.", 120)).toBe("Short quote.");
+  });
+
+  it("hides HTTP 429 and error runs from both the left sidebar quote and buyer feed", () => {
+    const err429Run: AgentRun = {
+      id: "run_err429a",
+      experiment_id: "exp_test01",
+      variant_id: "var_credits390",
+      agent: {
+        persona_id: "indie_dev",
+        persona_label: "Solo developer",
+        prompt_variant: 0,
+        model: "deepseek-4-1-flash-1017",
+        budget_cents: 2000,
+      },
+      mission: "Buy an image API",
+      sandbox_id: "sb_123",
+      started_at: "2026-12-03T12:00:00Z",
+      ended_at: "2026-12-03T12:00:10Z",
+      outcome: "error",
+      chosen_vendor: null,
+      reason: "LLM completion failed with HTTP 429 for 'deepseek-4-1-flash-1017': rate_limit_exceeded",
+      vendors_seen: [],
+      mentions_test: false,
+      tokens_in: 0,
+      tokens_out: 0,
+      cost_cents: 0,
+      trace_url: null,
+    };
+    const okRun: AgentRun = {
+      ...err429Run,
+      id: "run_ok0001",
+      outcome: "bought_target",
+      chosen_vendor: "LumenFrame",
+      reason: "LumenFrame credit pack fits the one-off landing page budget with no monthly lock-in.",
+      tokens_in: 12000,
+      tokens_out: 900,
+    };
+    const offer: OfferPosition = { pricePerImg: 0.03, packImages: 150, billingMode: "credits" };
+
+    const quote = getQuoteForOffer(offer, 60, "fal.ai", [err429Run, okRun]);
+    expect(quote.quote).not.toContain("429");
+    expect(quote.quote).toContain("LumenFrame credit pack");
+
+    const quoteOnlyError = getQuoteForOffer(offer, 60, "fal.ai", [err429Run]);
+    expect(quoteOnlyError.quote).not.toContain("429");
+
+    const telemetry = buildLiveTelemetry(
+      4,
+      2,
+      25,
+      offer,
+      90,
+      MOCK_COMPETITORS,
+      MOCK_SCALE,
+      0,
+      [err429Run, okRun],
+      false,
+    );
+    expect(telemetry.recentTickets.some((t) => t.reason.includes("429"))).toBe(false);
+    expect(telemetry.recentTickets.some((t) => t.id === "err429a")).toBe(false);
+    expect(telemetry.recentTickets.some((t) => t.id === "ok0001")).toBe(true);
+  });
+
+  it("shows zero mock, fixture, or controlled-demo entries when Market DB realOnly mode is active", () => {
+    expect(isRealMarketCompetitor({ id: "cmp_falai", name: "fal.ai" })).toBe(true);
+    expect(isRealMarketCompetitor({ id: "cmp_novapulse", name: "NovaPulse AI (Controlled Demo)" })).toBe(
+      false,
+    );
+
+    const snapshot: MarketSnapshotResponse = {
+      competitors: [
+        {
+          id: "cmp_falai",
+          name: "fal.ai",
+          homepage: "https://fal.ai",
+          pricing_url: "https://fal.ai/pricing",
+          category: "image_gen_api",
+        },
+        {
+          id: "cmp_novapulse",
+          name: "NovaPulse AI (Controlled Demo)",
+          homepage: "https://arctic26-market.derewah.workers.dev/demo-competitor",
+          pricing_url: "https://arctic26-market.derewah.workers.dev/demo-competitor/pricing",
+          category: "image_gen_api",
+        },
+        {
+          id: "cmp_replicate",
+          name: "Replicate",
+          homepage: "https://replicate.com",
+          pricing_url: "https://replicate.com/pricing",
+          category: "image_gen_api",
+        },
+      ],
+      records: [
+        {
+          id: "mkt_real1",
+          competitor_id: "cmp_falai",
+          observed_at: "2026-11-12T00:00:00Z",
+          captured_at: "2026-12-03T00:00:00Z",
+          kind: "price",
+          title: "fal.ai API price",
+          source: "keenable_fetch",
+          source_url: "https://fal.ai/pricing",
+          summary: "fal.ai live pricing",
+          data: {
+            plans: [{ name: "API", pricing_model: "usage", price_cents: 3, currency: "EUR", unit: "image" }],
+          },
+        },
+        {
+          id: "mkt_fix1",
+          competitor_id: "cmp_replicate",
+          observed_at: "2026-10-05T00:00:00Z",
+          captured_at: "2026-12-03T00:00:00Z",
+          kind: "price",
+          title: "Replicate fixture",
+          source: "fixture",
+          source_url: "https://replicate.com/pricing",
+          summary: "fixture record only",
+          data: {
+            plans: [{ name: "API", pricing_model: "usage", price_cents: 4, currency: "EUR", unit: "image" }],
+          },
+        },
+        {
+          id: "mkt_demo1",
+          competitor_id: "cmp_novapulse",
+          observed_at: "2026-12-03T00:00:00Z",
+          captured_at: "2026-12-03T00:00:00Z",
+          kind: "price",
+          title: "NovaPulse demo cut",
+          source: "keenable_monitor",
+          source_url: "https://arctic26-market.derewah.workers.dev/demo-competitor/pricing",
+          summary: "Controlled demo price cut",
+          data: {
+            plans: [
+              {
+                name: "Pack",
+                pricing_model: "credits",
+                price_cents: 220,
+                currency: "EUR",
+                unit: "100 images",
+                units_included: 100,
+              },
+            ],
+          },
+        },
+      ],
+      demo_competitor: {
+        competitor_id: "cmp_novapulse",
+        competitor_name: "NovaPulse AI (Controlled Demo)",
+        plan_name: "Turbo",
+        price_cents: 220,
+        currency: "EUR",
+        unit: "100 images",
+        units_included: 100,
+        headline: "Demo price cut",
+        version: 2,
+        updated_at: "2026-12-03T14:00:00Z",
+      },
+      meta: {
+        total_records: 3,
+        live_keenable_count: 2,
+        fixture_count: 1,
+        has_fixture_data: true,
+        db_fallback: false,
+      },
+    };
+
+    const realComps = buildCompetitorsFromSnapshot(snapshot, { realOnly: true });
+    expect(realComps.map((c) => c.id)).toEqual(["cmp_falai"]);
+
+    const offer: OfferPosition = { pricePerImg: 0.03, packImages: 150, billingMode: "credits" };
+    const realQuoteEmpty = getQuoteForOffer(offer, 60, "fal.ai", [], true);
+    expect(realQuoteEmpty.byline).not.toContain("Agent #");
+    expect(realQuoteEmpty.byline).toContain("Market DB");
+
+    const realTelemetryEmpty = buildLiveTelemetry(
+      4,
+      2,
+      25,
+      offer,
+      63,
+      realComps,
+      LIVE_SCALE,
+      0,
+      [],
+      false,
+      true,
+      0,
+    );
+    expect(realTelemetryEmpty.recentTickets).toEqual([]);
+    expect(realTelemetryEmpty.activeAgents).toBe(0);
+    expect(realTelemetryEmpty.totalTokensUsed).toBe(0);
+
+    const html = renderToStaticMarkup(
+      <SwarmVisualizations
+        telemetry={realTelemetryEmpty}
+        triedHistory={[]}
+        agentTarget={25}
+        youPct={50}
+        verifiedOrdersCount={0}
+        isRunning={false}
+        isConverged={false}
+        swarmOnline={true}
+        realOnly={true}
+        boatNote={null}
+        onLaunchBoatBatch={() => {}}
+      />,
+    );
+    expect(html).toContain("REAL BOAT / VERDA RUNS ONLY");
+    expect(html).toContain("No real buyer agent runs completed yet");
+    expect(html).not.toContain("qwen-32b");
+    expect(html).not.toContain("ag_");
   });
 });

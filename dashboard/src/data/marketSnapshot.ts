@@ -130,23 +130,58 @@ interface ParsedPlanPrice {
 }
 
 /**
- * Extracts normalized per-image EUR price from MarketRecord.data.plans[]
- * across all three real shapes: per-image, credit packs (units_included), and monthly plans.
+ * Extracts normalized per-image EUR price from MarketRecord.data.live_plans (live Keenable)
+ * or MarketRecord.data.plans across per-image, credit pack, and monthly plan shapes.
  */
 function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
-  const plans = record.data.plans;
-  if (!Array.isArray(plans) || plans.length === 0) return null;
+  const rawPlans = Array.isArray(record.data.live_plans)
+    ? record.data.live_plans
+    : Array.isArray(record.data.plans)
+      ? record.data.plans
+      : null;
+  if (!rawPlans || rawPlans.length === 0) return null;
 
-  const first = plans[0] as Record<string, unknown> | undefined;
-  if (!first || typeof first.price_cents !== "number") return null;
+  const candidates = rawPlans.filter(
+    (item): item is Record<string, unknown> =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as Record<string, unknown>).price_cents === "number" &&
+      Number.isFinite((item as Record<string, unknown>).price_cents as number) &&
+      ((item as Record<string, unknown>).price_cents as number) > 0,
+  );
+  if (candidates.length === 0) return null;
 
-  const priceCents = first.price_cents;
-  const unit = typeof first.unit === "string" ? first.unit.toLowerCase() : "";
+  const unitOf = (p: Record<string, unknown>) => (typeof p.unit === "string" ? p.unit.toLowerCase() : "");
+  const priceOf = (p: Record<string, unknown>) => p.price_cents as number;
+
+  // Prefer genuine per-image/megapixel API rates (1..25 cents), then credit packs, then monthly plans, then other low-cent rates.
+  const chosen =
+    candidates.find((p) => {
+      const u = unitOf(p);
+      const c = priceOf(p);
+      return (u === "image" || u === "megapixel") && c >= 1 && c <= 25;
+    }) ??
+    candidates.find((p) => typeof p.units_included === "number" && (p.units_included as number) > 0) ??
+    candidates.find((p) => {
+      const u = unitOf(p);
+      const bp = typeof p.billing_period === "string" ? p.billing_period : "";
+      const c = priceOf(p);
+      return (bp === "month" || u === "month") && c >= 300 && c <= 10_000;
+    }) ??
+    candidates.find((p) => priceOf(p) >= 1 && priceOf(p) <= 25) ??
+    candidates[0];
+
+  if (!chosen) return null;
+
+  const priceCents = priceOf(chosen);
+  const unit = unitOf(chosen);
   const unitsIncluded =
-    typeof first.units_included === "number" && first.units_included > 0 ? first.units_included : null;
-  const billingPeriod = typeof first.billing_period === "string" ? first.billing_period : null;
+    typeof chosen.units_included === "number" && (chosen.units_included as number) > 0
+      ? (chosen.units_included as number)
+      : null;
+  const billingPeriod = typeof chosen.billing_period === "string" ? chosen.billing_period : null;
 
-  // Shape 1: Monthly plan (e.g. Recraft Oct 9 Pro Monthly 2000 cents/month)
+  // Shape 1: Monthly plan (e.g. Ideogram Plus 1500 cents/month)
   if (billingPeriod === "month" || unit === "month") {
     const impliedQuota = unitsIncluded ?? 350;
     return {
@@ -156,7 +191,7 @@ function extractPlanPrice(record: MarketRecord): ParsedPlanPrice | null {
     };
   }
 
-  // Shape 2: Credit pack (e.g. NovaPulse 450 cents / 100 images -> €0.045/img)
+  // Shape 2: Credit pack (e.g. 450 cents / 100 images -> €0.045/img)
   if (unitsIncluded !== null) {
     return {
       pricePerImg: Math.max(0.01, Math.min(0.1, priceCents / 100 / unitsIncluded)),
@@ -276,10 +311,26 @@ export const DEFAULT_LIVE_COMPETITORS: CompetitorSpec[] = [
   },
 ];
 
-/** Converts a live `/api/snapshot` response into map-ready CompetitorSpec[] with history trails. */
-export function buildCompetitorsFromSnapshot(snapshot: MarketSnapshotResponse): CompetitorSpec[] {
+/** Returns false for controlled-demo or mock competitor entries that must never appear in Market DB mode. */
+export function isRealMarketCompetitor(comp: Pick<Competitor, "id" | "name">): boolean {
+  if (comp.id === "cmp_novapulse") return false;
+  if (/\b(controlled\s+demo|demo|mock|fixture)\b/i.test(comp.name)) return false;
+  return true;
+}
+
+/**
+ * Converts a live `/api/snapshot` response into map-ready CompetitorSpec[] with history trails.
+ * When `realOnly` is true (default for Market DB mode), excludes controlled-demo competitors
+ * (e.g. NovaPulse AI) and all `source === "fixture"` records so only live Keenable data renders.
+ */
+export function buildCompetitorsFromSnapshot(
+  snapshot: MarketSnapshotResponse,
+  options: { realOnly?: boolean } = {},
+): CompetitorSpec[] {
+  const realOnly = options.realOnly ?? true;
   const byComp = new Map<string, MarketRecord[]>();
   for (const rec of snapshot.records) {
+    if (realOnly && rec.source === "fixture") continue;
     const list = byComp.get(rec.competitor_id) ?? [];
     list.push(rec);
     byComp.set(rec.competitor_id, list);
@@ -288,6 +339,12 @@ export function buildCompetitorsFromSnapshot(snapshot: MarketSnapshotResponse): 
   const specs: CompetitorSpec[] = [];
 
   for (const comp of snapshot.competitors) {
+    if (realOnly && !isRealMarketCompetitor(comp)) continue;
+    const records = (byComp.get(comp.id) ?? []).sort(
+      (a, b) => Date.parse(a.observed_at) - Date.parse(b.observed_at),
+    );
+    if (realOnly && records.length === 0) continue;
+
     const preset = LIVE_LAYOUT_PRESETS[comp.id] ?? {
       shortName: comp.name.replace(/\s*\(Controlled Demo\)\s*/i, ""),
       packImages: 160,
@@ -297,10 +354,6 @@ export function buildCompetitorsFromSnapshot(snapshot: MarketSnapshotResponse): 
       defaultEnterDay: 0,
       fallbackPricePerImg: 0.05,
     };
-
-    const records = (byComp.get(comp.id) ?? []).sort(
-      (a, b) => Date.parse(a.observed_at) - Date.parse(b.observed_at),
-    );
 
     const history: Array<{ day: number; pricePerImg: number; packImages: number }> = [];
     let qualityBoost = 0;
@@ -323,8 +376,8 @@ export function buildCompetitorsFromSnapshot(snapshot: MarketSnapshotResponse): 
       });
     }
 
-    // Apply live demo_competitor state override for NovaPulse AI so live triggers move it immediately
-    if (comp.id === "cmp_novapulse" && snapshot.demo_competitor) {
+    // Apply live demo_competitor state override for NovaPulse AI only when controlled demo entries are enabled
+    if (!realOnly && comp.id === "cmp_novapulse" && snapshot.demo_competitor) {
       const dc = snapshot.demo_competitor;
       const liveUnit = dc.price_cents / 100 / Math.max(1, dc.units_included);
       const baselineUnit = 0.045;
@@ -348,6 +401,7 @@ export function buildCompetitorsFromSnapshot(snapshot: MarketSnapshotResponse): 
     }
 
     if (history.length === 0) {
+      if (realOnly) continue;
       history.push({
         day: preset.defaultEnterDay,
         pricePerImg: preset.fallbackPricePerImg,

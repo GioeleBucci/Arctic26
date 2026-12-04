@@ -92,6 +92,9 @@ export interface SharedSwarmState {
   verifiedRevenueCents: number;
   activeExperiment: Experiment | null;
   selectedRuns: AgentRun[];
+  /** Strictly non-fixture AgentRun rows from live swarm D1 storage (empty if swarm is in fixture mode). */
+  realRuns: AgentRun[];
+  swarmFixtureMode: boolean;
   runsLoading: boolean;
   isRunning: boolean;
   analytics: ExperimentAnalytics;
@@ -125,6 +128,8 @@ export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
   const [verifiedRevenueCents, setVerifiedRevenueCents] = useState<number>(0);
 
   const [activeExperiment, setActiveExperiment] = useState<Experiment | null>(null);
+  const [swarmFixtureMode, setSwarmFixtureMode] = useState<boolean>(false);
+  const [runsFixtureMode, setRunsFixtureMode] = useState<boolean>(false);
   const [selectedRuns, setSelectedRuns] = useState<AgentRun[]>([]);
   const [runsLoading, setRunsLoading] = useState<boolean>(false);
 
@@ -167,6 +172,8 @@ export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
   const loadScopedRunData = useCallback(async () => {
     if (!active || !swarmExperimentId) {
       setActiveExperiment(null);
+      setSwarmFixtureMode(false);
+      setRunsFixtureMode(false);
       setSelectedRuns([]);
       setPurchases([]);
       setVerifiedRevenueCents(0);
@@ -183,8 +190,14 @@ export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
       setPurchases(purchRes.purchases);
       setVerifiedRevenueCents(purchRes.verified_revenue_cents);
       setD1DbLive(purchRes.db_live);
-      if (expRes) setActiveExperiment(expRes.experiment);
-      if (runsRes) setSelectedRuns(runsRes.runs);
+      if (expRes) {
+        setSwarmFixtureMode(expRes.fixture_mode);
+        setActiveExperiment(expRes.fixture_mode ? null : expRes.experiment);
+      }
+      if (runsRes) {
+        setRunsFixtureMode(runsRes.fixture_mode);
+        setSelectedRuns(runsRes.fixture_mode ? [] : runsRes.runs);
+      }
     } finally {
       setRunsLoading(false);
     }
@@ -201,10 +214,16 @@ export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
 
     const timer = window.setInterval(() => {
       void fetchSwarmExperimentById(swarmBase, swarmExperimentId)
-        .then((res) => setActiveExperiment(res.experiment))
+        .then((res) => {
+          setSwarmFixtureMode(res.fixture_mode);
+          setActiveExperiment(res.fixture_mode ? null : res.experiment);
+        })
         .catch(() => {});
       void fetchSwarmRunsForExperiment(swarmBase, swarmExperimentId)
-        .then((res) => setSelectedRuns(res.runs))
+        .then((res) => {
+          setRunsFixtureMode(res.fixture_mode);
+          setSelectedRuns(res.fixture_mode ? [] : res.runs);
+        })
         .catch(() => {});
       void fetchActiveRunPurchases()
         .then((res) => {
@@ -278,6 +297,11 @@ export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
     return (preflight?.default_models ?? FALLBACK_VERDA_MODELS).map((m) => m.id);
   }, [preflight]);
 
+  const realRuns = useMemo(
+    () => (swarmFixtureMode || runsFixtureMode ? [] : selectedRuns),
+    [swarmFixtureMode, runsFixtureMode, selectedRuns],
+  );
+
   return {
     swarmBase,
     setSwarmBase,
@@ -290,6 +314,8 @@ export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
     verifiedRevenueCents,
     activeExperiment,
     selectedRuns,
+    realRuns,
+    swarmFixtureMode: swarmFixtureMode || runsFixtureMode,
     runsLoading,
     isRunning: active && activeExperiment?.status === "running",
     analytics,

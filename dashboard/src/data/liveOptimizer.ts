@@ -3,6 +3,7 @@ import {
   type CompetitorSpec,
   computeMarketCut,
   computeOptimizationTrajectory,
+  isDisplayableAgentRun,
   type MapScaleConfig,
   type OfferPosition,
   truncateQuote,
@@ -121,7 +122,62 @@ export function buildLiveTelemetry(
   empiricalBias: number,
   realRuns: AgentRun[],
   isConfirmed = false,
+  realOnly = false,
+  verifiedOrdersCount = 0,
 ): LiveTelemetry {
+  if (realOnly) {
+    const sortedReal = realRuns
+      .filter(isDisplayableAgentRun)
+      .sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const boughtTarget = sortedReal.filter((r) => r.outcome === "bought_target").length;
+    const boughtCompetitor = sortedReal.filter((r) => r.outcome === "bought_competitor").length;
+    const inFlight = sortedReal.filter((r) => r.outcome === null).length;
+    const otherDecided = sortedReal.filter(
+      (r) => r.outcome === "built_it_myself" || r.outcome === "gave_up" || r.outcome === "error",
+    ).length;
+    const settledAgents = sortedReal.filter((r) => r.outcome !== null).length;
+    const totalTokensUsed = sortedReal.reduce((sum, r) => sum + r.tokens_in + r.tokens_out, 0);
+    const confirmedCount = boughtTarget;
+
+    const tickets: LiveAgentTicket[] = sortedReal.slice(0, 8).map((r) => {
+      const phase: CheckoutPhase =
+        r.outcome === "bought_target" ? "confirmed" : r.outcome === null ? "comparing" : "considering";
+      return {
+        id: r.id.replace(/^run_/, ""),
+        model: r.agent.model.split("/").pop() ?? r.agent.model,
+        persona: r.agent.persona_label,
+        phase,
+        vendor: r.chosen_vendor ?? (r.outcome === "bought_target" ? "LumenFrame" : "Comparing"),
+        pricePerImg: offer.pricePerImg,
+        creditsBought: 0,
+        tokensUsed: r.tokens_in + r.tokens_out,
+        reason: truncateQuote(r.reason || r.mission, 180),
+        isRealRun: true,
+      };
+    });
+
+    return {
+      iteration,
+      phaseCounts: {
+        searching: 0,
+        comparing: inFlight,
+        considering: otherDecided,
+        buying: 0,
+        confirmed: confirmedCount,
+        rebuying: 0,
+      },
+      rivalDiverted: boughtCompetitor,
+      activeAgents: sortedReal.length,
+      settledAgents,
+      decisionRatePerMin: 0,
+      totalCreditsBought: confirmedCount * Math.max(1, offer.packImages),
+      totalTokensUsed,
+      creemCheckouts: verifiedOrdersCount,
+      rebuyCount: 0,
+      recentTickets: tickets,
+    };
+  }
+
   const cut = computeMarketCut(offer, day, competitors, scale, empiricalBias);
   const winRatio = cut.youPct / 100;
 
@@ -185,7 +241,7 @@ export function buildLiveTelemetry(
 
   // Keyed to `iteration` (NOT `tick`), so buyer feed stays calm and freezes cleanly when done
   const tickets: LiveAgentTicket[] = [];
-  for (const r of realRuns.slice(0, 5)) {
+  for (const r of realRuns.filter(isDisplayableAgentRun).slice(0, 5)) {
     const phase: CheckoutPhase =
       r.outcome === "bought_target" ? "confirmed" : r.outcome === null ? "comparing" : "considering";
     tickets.push({

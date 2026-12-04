@@ -10,6 +10,7 @@ interface SwarmVisualizationsProps {
   isRunning: boolean;
   isConverged: boolean;
   swarmOnline: boolean;
+  realOnly?: boolean;
   boatNote: string | null;
   onLaunchBoatBatch: () => void;
 }
@@ -268,6 +269,7 @@ export function SwarmVisualizations({
   isRunning,
   isConverged,
   swarmOnline,
+  realOnly = false,
   boatNote,
   onLaunchBoatBatch,
 }: SwarmVisualizationsProps) {
@@ -454,10 +456,17 @@ export function SwarmVisualizations({
             <span className="kl-k">AGENTS SETTLED</span>
             <strong className="kl-v">
               {fmtCompact(telemetry.settledAgents)}
-              <span className="kl-dim"> / {fmtCompact(agentTarget)}</span>
+              <span className="kl-dim">
+                {" "}
+                / {fmtCompact(realOnly ? Math.max(telemetry.activeAgents, agentTarget) : agentTarget)}
+              </span>
             </strong>
             <span className="kl-sub">
-              {isRunning ? `${telemetry.decisionRatePerMin} decisions / min` : "Run complete"}
+              {realOnly
+                ? `${telemetry.activeAgents} real runs recorded`
+                : isRunning
+                  ? `${telemetry.decisionRatePerMin} decisions / min`
+                  : "Run complete"}
             </span>
           </div>
 
@@ -513,25 +522,38 @@ export function SwarmVisualizations({
           <div className="viz-card">
             <div className="viz-head mono">
               <strong>BUYER FEED</strong>
-              <span>{isRunning ? "UPDATING PER STEP" : "FINAL SETTLED SAMPLE"}</span>
+              <span>
+                {realOnly
+                  ? "REAL BOAT / VERDA RUNS ONLY"
+                  : isRunning
+                    ? "UPDATING PER STEP"
+                    : "FINAL SETTLED SAMPLE"}
+              </span>
             </div>
 
             <div className="feed-list">
-              {telemetry.recentTickets.slice(0, 5).map((t) => (
-                <div key={`${t.id}_${t.phase}`} className={`feed-row phase-rule-${t.phase}`}>
-                  <div className="feed-top mono">
-                    <span className="feed-phase">{t.phase.toUpperCase()}</span>
-                    <span className="feed-id">
-                      {t.isRealRun ? <span className="feed-live">BOAT</span> : null}
-                      {t.id} · {t.model}
-                    </span>
-                    <span className="feed-unit">
-                      {t.creditsBought > 0 ? `+${t.creditsBought} img` : `${fmtCompact(t.tokensUsed)} tok`}
-                    </span>
-                  </div>
-                  <div className="feed-quote">“{t.reason}”</div>
+              {telemetry.recentTickets.length === 0 ? (
+                <div className="feed-empty mono">
+                  No real buyer agent runs completed yet — launch a Boat batch or wait for active VMs to
+                  report back.
                 </div>
-              ))}
+              ) : (
+                telemetry.recentTickets.slice(0, realOnly ? 8 : 5).map((t) => (
+                  <div key={`${t.id}_${t.phase}`} className={`feed-row phase-rule-${t.phase}`}>
+                    <div className="feed-top mono">
+                      <span className="feed-phase">{t.phase.toUpperCase()}</span>
+                      <span className="feed-id">
+                        {t.isRealRun ? <span className="feed-live">BOAT</span> : null}
+                        {t.id} · {t.model}
+                      </span>
+                      <span className="feed-unit">
+                        {t.creditsBought > 0 ? `+${t.creditsBought} img` : `${fmtCompact(t.tokensUsed)} tok`}
+                      </span>
+                    </div>
+                    <div className="feed-quote">“{t.reason}”</div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

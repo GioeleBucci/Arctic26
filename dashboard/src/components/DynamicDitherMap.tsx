@@ -23,6 +23,8 @@ interface DynamicDitherMapProps {
   isOptimizing: boolean;
   /** When true, the Atkinson dither shifts to confirmed Nordic pine green! */
   isConfirmed?: boolean;
+  /** When true (Market DB mode), render only real AgentRun particles with zero synthetic agents. */
+  realOnly?: boolean;
   liveRuns?: AgentRun[];
   empiricalBias?: number;
   hoveredCompetitorId?: string | null;
@@ -181,6 +183,7 @@ export function DynamicDitherMap({
   stepVector,
   isOptimizing,
   isConfirmed = false,
+  realOnly = false,
   liveRuns = [],
   empiricalBias = 0,
   hoveredCompetitorId = null,
@@ -223,6 +226,7 @@ export function DynamicDitherMap({
     liveRuns,
     empiricalBias,
     isConfirmed,
+    realOnly,
   });
   stateRef.current = {
     day,
@@ -233,6 +237,7 @@ export function DynamicDitherMap({
     liveRuns,
     empiricalBias,
     isConfirmed,
+    realOnly,
   };
 
   // Smooth wheel & trackpad-pinch zoom anchored at the cursor
@@ -430,6 +435,7 @@ export function DynamicDitherMap({
         liveRuns: curRuns,
         empiricalBias: curBias,
         isConfirmed: curConfirmed,
+        realOnly: curRealOnly,
       } = stateRef.current;
       const particles = particlesRef.current;
       if (!particles) return;
@@ -442,8 +448,9 @@ export function DynamicDitherMap({
       const spanV = vMaxV - vMinV;
 
       const resolvedComps = curComps.map((c) => getCompetitorAtDay(c, curDay));
+      const activeCount = curRealOnly ? Math.min(particles.length, curRuns.length) : particles.length;
 
-      for (let i = 0; i < particles.length; i++) {
+      for (let i = 0; i < activeCount; i++) {
         const pt = particles[i];
         const seed = AGENT_SEEDS[i];
         if (!pt || !seed) continue;
@@ -498,8 +505,9 @@ export function DynamicDitherMap({
       coarse.fill(0);
       const radX = 8;
       const radY = 7;
+      const splatWeight = curRealOnly ? 0.055 * Math.min(4.2, 100 / Math.max(8, activeCount)) : 0.055;
 
-      for (let i = 0; i < particles.length; i++) {
+      for (let i = 0; i < activeCount; i++) {
         const pt = particles[i];
         if (!pt) continue;
         const gx = ((pt.price - vMinP) / spanP) * (COARSE_W - 1);
@@ -518,7 +526,7 @@ export function DynamicDitherMap({
             const dx = (cx - gx) / 4.8;
             const d2 = dx * dx + dy2;
             if (d2 < 3.4) {
-              coarse[rowOff + cx] = (coarse[rowOff + cx] ?? 0) + Math.exp(-d2 * 1.1) * 0.055;
+              coarse[rowOff + cx] = (coarse[rowOff + cx] ?? 0) + Math.exp(-d2 * 1.1) * splatWeight;
             }
           }
         }
@@ -552,7 +560,7 @@ export function DynamicDitherMap({
           const otherColor = curConfirmed ? "#144D41" : "#0B1220";
           const otherTrail = curConfirmed ? "rgba(11, 110, 91, 0.28)" : "rgba(11, 18, 32, 0.34)";
 
-          for (let i = 0; i < particles.length; i++) {
+          for (let i = 0; i < activeCount; i++) {
             const pt = particles[i];
             if (!pt) continue;
             const x = ((pt.price - vMinP) / spanP) * rw;
