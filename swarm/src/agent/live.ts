@@ -42,6 +42,7 @@ export interface LiveAgentState {
   cites_agent_ready: boolean;
   outcome: AgentOutcome | null;
   chosen_vendor: string | null;
+  tokens_used?: number;
 }
 
 export type LiveStatePatch = Partial<
@@ -211,6 +212,17 @@ export function describeToolCall(
   }
 }
 
+/**
+ * Payment processors and hosted checkouts. They sell nothing themselves: an agent on a Creem page is
+ * paying the merchant that sent it there, so they never count as a vendor.
+ */
+export const PAYMENT_PROVIDER_RE =
+  /\b(creem|stripe|paddle|paypal|lemon ?squeezy|gumroad|fastspring|chargebee|braintree|adyen)\b/i;
+
+export function isPaymentProvider(vendor: string | null | undefined): boolean {
+  return Boolean(vendor && PAYMENT_PROVIDER_RE.test(vendor));
+}
+
 /** Mentions of an agent-ready checkout in the agent's own words. */
 export const AGENT_READY_RE =
   /\bagent[- ]?(ready|native|friendly)\b|\bllms\.txt\b|\b(api|programmatic|one[- ]call|direct) checkout\b|checkout api|without (an )?account/i;
@@ -233,7 +245,7 @@ const JUDGE_TOOL: ChatToolDefinition = {
         leaning_vendor: {
           type: "string",
           description:
-            "Vendor name the buyer currently prefers, exactly as the buyer names it. Empty if none yet.",
+            "Vendor name the buyer currently prefers, exactly as the buyer names it. Empty if none yet. Never a payment processor.",
         },
         conviction: {
           type: "number",
@@ -258,6 +270,8 @@ const JUDGE_TOOL: ChatToolDefinition = {
 const JUDGE_SYSTEM = [
   "You read the working notes of a software buyer who is choosing an online service.",
   "Report the vendor the buyer leans toward right now and how convinced the buyer is.",
+  "Payment processors and hosted checkout pages (Creem, Stripe, Paddle, PayPal) are not vendors.",
+  "When the buyer pays on one, report the merchant the buyer is paying.",
   "Judge only from the notes. Do not pick a vendor yourself. Call record_assessment once.",
 ].join(" ");
 
@@ -281,17 +295,18 @@ export async function judgeLeaning(
     const call = res.toolCalls.find((c) => c.function.name === "record_assessment");
     if (!call) return null;
     const args = JSON.parse(call.function.arguments) as Record<string, unknown>;
-    const vendor =
+    const named =
       typeof args.leaning_vendor === "string" && args.leaning_vendor.trim()
         ? args.leaning_vendor.trim()
         : null;
+    const vendor = isPaymentProvider(named) ? null : named;
     const rawConviction = typeof args.conviction === "number" ? args.conviction : 0;
     return {
       leaning_vendor: vendor,
       conviction: Math.max(0, Math.min(1, rawConviction > 1 ? rawConviction / 100 : rawConviction)),
       considering: Array.isArray(args.considering)
         ? args.considering
-            .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+            .filter((v): v is string => typeof v === "string" && v.trim().length > 0 && !isPaymentProvider(v))
             .slice(0, 6)
         : [],
       cites_agent_ready: args.cites_agent_ready === true,

@@ -4,7 +4,7 @@ import { runBuyerAgent } from "../src/agent/runner.ts";
 import { BrowserAgentToolchain } from "../src/agent/tools.ts";
 import { BoatClient, type BoatLimits, type BoatVmType, type FetchLike } from "../src/boat/client.ts";
 import { buildGoldenSnapshot } from "../src/boat/snapshot.ts";
-import { attachLiveReporting, groupRunsByVm } from "../src/orchestrator/live.ts";
+import { attachLiveReporting, groupRunsByVm, settleLiveRun } from "../src/orchestrator/live.ts";
 import {
   checkMockHealth,
   createMockSession,
@@ -28,6 +28,8 @@ export interface SwarmWorkerEnv {
   DB: D1Database;
   MOCK_SERVICE?: Fetcher;
   SELF_SERVICE?: Fetcher;
+  /** Same-account route to arctic26-realtime; a plain fetch to its workers.dev URL fails with 1042. */
+  REALTIME_SERVICE?: Fetcher;
   VERDA_API_KEY?: string;
   VERDA_BASE_URL?: string;
   BOAT_API_KEY?: string;
@@ -52,7 +54,13 @@ export function createServiceAwareFetch(
   mockOrigin: string,
   selfOrigin: string,
   baseFetch: FetchLike,
+  realtimeOrigin = "",
 ): FetchLike {
+  const routes: Array<[string, Fetcher | undefined]> = [
+    [mockOrigin, env.MOCK_SERVICE],
+    [selfOrigin, env.SELF_SERVICE],
+    [realtimeOrigin, env.REALTIME_SERVICE],
+  ];
   return (input, init) => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     let origin = "";
@@ -61,29 +69,15 @@ export function createServiceAwareFetch(
     } catch {
       origin = "";
     }
-    if (origin && origin === mockOrigin && env.MOCK_SERVICE) {
+    const binding = origin ? routes.find(([o, b]) => o && b && o === origin)?.[1] : undefined;
+    if (binding) {
       if (input instanceof Request) {
         const req = init ? new Request(input, init) : input;
-        return env.MOCK_SERVICE.fetch(
+        return binding.fetch(
           req as unknown as Parameters<Fetcher["fetch"]>[0],
         ) as unknown as Promise<Response>;
       }
-      return env.MOCK_SERVICE.fetch(
-        rawUrl,
-        init as Parameters<Fetcher["fetch"]>[1],
-      ) as unknown as Promise<Response>;
-    }
-    if (origin && origin === selfOrigin && env.SELF_SERVICE) {
-      if (input instanceof Request) {
-        const req = init ? new Request(input, init) : input;
-        return env.SELF_SERVICE.fetch(
-          req as unknown as Parameters<Fetcher["fetch"]>[0],
-        ) as unknown as Promise<Response>;
-      }
-      return env.SELF_SERVICE.fetch(
-        rawUrl,
-        init as Parameters<Fetcher["fetch"]>[1],
-      ) as unknown as Promise<Response>;
+      return binding.fetch(rawUrl, init as Parameters<Fetcher["fetch"]>[1]) as unknown as Promise<Response>;
     }
     return baseFetch(input, init);
   };
@@ -555,7 +549,23 @@ export async function handleSwarmWorkerRequest(
   const method = request.method.toUpperCase();
   const repo = new SwarmD1Repository(env.DB);
   const defaultMockOrigin = new URL(env.MOCK_API_URL?.trim() || DEFAULT_TARGET_ORIGIN).origin;
-  const fetchImpl = createServiceAwareFetch(env, defaultMockOrigin, url.origin, rawFetchImpl);
+  const realtimeOrigin = (() => {
+    try {
+      return new URL(env.REALTIME_URL?.trim() ?? "").origin;
+    } catch {
+      return "";
+    }
+  })();
+  const fetchImpl = createServiceAwareFetch(env, defaultMockOrigin, url.origin, rawFetchImpl, realtimeOrigin);
+  const liveOptions = {
+    realtimeUrl: env.REALTIME_URL?.trim() ?? "",
+    ingestKey: env.REALTIME_INGEST_KEY?.trim() ?? "",
+    fetchImpl,
+  };
+  const saveRun = async (run: AgentRun, trace: AgentTrace): Promise<void> => {
+    await repo.saveRunAndCheckCompletion(run, trace);
+    await settleLiveRun(run, liveOptions);
+  };
 
   try {
     if (method === "GET" && pathname === "/") {
@@ -803,7 +813,7 @@ export async function handleSwarmWorkerRequest(
             steps: [],
           };
 
-      await repo.saveRunAndCheckCompletion(parsedRun, trace);
+      await saveRun(parsedRun, trace);
 
       const sandboxId =
         typeof body.sandbox_id === "string" && body.sandbox_id.trim()
@@ -869,7 +879,7 @@ export async function handleSwarmWorkerRequest(
         return jsonResponse({ ok: true, launched: true, run_ids: runIds, sandbox_id: result.sandboxId }, 202);
       }
       for (const item of result.results) {
-        await repo.saveRunAndCheckCompletion(item.run, item.trace);
+        await saveRun(item.run, item.trace);
       }
       return jsonResponse({ ok: true, run_ids: runIds, outcomes: result.results.map((r) => r.run.outcome) });
     }
@@ -1088,12 +1098,7 @@ export async function handleSwarmWorkerRequest(
             ? 12
             : 8;
 
-      await attachLiveReporting(plans, runningExp, agentCount, {
-        realtimeUrl: env.REALTIME_URL?.trim() ?? "",
-        ingestKey: env.REALTIME_INGEST_KEY?.trim() ?? "",
-        verdaBaseUrl,
-        fetchImpl,
-      });
+      await attachLiveReporting(plans, runningExp, agentCount, { ...liveOptions, verdaBaseUrl });
       const vmGroups = groupRunsByVm(plans, agentCount);
       const traceUrlFor = (runId: string): string =>
         `${origin}${publicPrefix}/traces/${encodeURIComponent(runningExp.id)}/${encodeURIComponent(runId)}`;
@@ -1134,7 +1139,7 @@ export async function handleSwarmWorkerRequest(
               reason,
               traceUrlFor(plan.runId),
             );
-            await repo.saveRunAndCheckCompletion(errItem.run, errItem.trace);
+            await saveRun(errItem.run, errItem.trace);
           }
         };
 

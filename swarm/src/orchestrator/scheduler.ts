@@ -236,7 +236,8 @@ export function planAgentAssignments(
   const missions = options.missions && options.missions.length > 0 ? options.missions : DEFAULT_MISSIONS;
   const baseUrl = options.verdaBaseUrl ?? process.env.VERDA_BASE_URL ?? DEFAULT_VERDA_BASE_URL;
   const maxSteps = options.maxSteps ?? 15;
-  const timeoutMs = options.timeoutMs ?? (options.browserMode === "playwright" ? 360_000 : 240_000);
+  // A Creem checkout alone takes a buyer about 2 minutes, so browser runs get 9.
+  const timeoutMs = options.timeoutMs ?? (options.browserMode === "playwright" ? 540_000 : 240_000);
   const headless = options.headless ?? false;
 
   // Smooth weighted round-robin (Nginx SWRR) so every small wave interleaves across all

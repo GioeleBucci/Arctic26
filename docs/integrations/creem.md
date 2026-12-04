@@ -65,6 +65,11 @@ Ran live against `https://test-api.creem.io`:
     `mock_pricing_history` (`db/migrations/0007_mock_active_pricing.sql`), and immediately serves the new
     price on LumenFrame `/`, `/pricing`, `/llms.txt`, and `/checkout`.
 
+- Buyer agents pay live (2026-12-04): in `exp_536248olwKaC`, 17 of 17 agents that bought LumenFrame have
+  a Creem-verified paid purchase. Successful buyers spent a median of 113 s and 13 tool calls on the hosted
+  checkout; 11 of 33 failed runs in the last 3 experiments ran out of time on it. The agent now gets a
+  short form tip on Creem checkout pages, and browser runs get 9 minutes instead of 6.
+
 Remaining to verify live: ensure `CREEM_API_KEY` and `CREEM_WEBHOOK_SECRET` are set in GitHub
 Repository Secrets so `deploy-mock.yml` syncs them to Cloudflare Worker `generative`, complete one
 hosted checkout payment in a browser, and verify `Purchase.verified === true` on

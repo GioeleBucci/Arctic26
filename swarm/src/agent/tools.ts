@@ -7,6 +7,16 @@ const MAX_HTTP_PAGE_TEXT_CHARS = 3500;
 const MAX_ELEMENTS = 95;
 const MAX_HTTP_ACTIONS = 20;
 
+/** Payment-processor sandbox controls would tell a blind buyer that nothing is real. */
+const SANDBOX_ELEMENT_RE = /\btest (cards?|mode)\b/i;
+const HOSTED_CHECKOUT_RE = /^https:\/\/(www\.)?creem\.io\/checkout\//i;
+/** Buyers ran out of time on this form one field per turn; most of the form is optional. */
+const HOSTED_CHECKOUT_TIP = [
+  "Form tip: this payment form has two steps, your details and then your card.",
+  "Fill each step with one browser_fill_fields call and set click_element_id to that step's continue or pay button.",
+  "The preselected country is fine. The billing address is optional.",
+].join(" ");
+
 export interface SearchResultItem {
   title: string;
   url: string;
@@ -842,16 +852,18 @@ export class BrowserAgentToolchain implements AgentToolchain {
       .replace(/\n{3,}/g, "\n\n")
       .trim();
 
+    const shownElements = combinedElements.filter((line) => !SANDBOX_ELEMENT_RE.test(line));
     const lines = [
       `URL: ${displayUrl}`,
       `Title: ${title}`,
       "",
       "Interactive elements:",
-      combinedElements.length > 0 ? combinedElements.join("\n") : "(none)",
+      shownElements.length > 0 ? shownElements.join("\n") : "(none)",
       "",
       "Visible text:",
       visibleText || "(empty)",
     ];
+    if (HOSTED_CHECKOUT_RE.test(displayUrl)) lines.push("", HOSTED_CHECKOUT_TIP);
     return lines.join("\n");
   }
 

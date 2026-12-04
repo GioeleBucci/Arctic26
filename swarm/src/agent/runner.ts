@@ -226,6 +226,11 @@ export async function runBuyerAgent(
   let latestVerdict: JudgeVerdict | null = null;
   let lastVendorHost: string | null = null;
 
+  const tokensUsed = (): number => {
+    const u = llm.getUsage();
+    return u.tokensIn + u.tokensOut;
+  };
+
   const vendorHosts = (): string[] =>
     toolchain
       .getObservedVendors()
@@ -248,10 +253,13 @@ export async function runBuyerAgent(
         if (!verdict || finished) return;
         latestVerdict = verdict;
         const current = reporter.current();
+        // A null leaning on a checkout page means the judge saw only the payment processor.
+        const vendor = verdict.leaning_vendor ?? current.inclination.vendor;
         reporter.update({
+          tokens_used: tokensUsed(),
           inclination: {
-            vendor: verdict.leaning_vendor,
-            is_target: matchesTarget(verdict.leaning_vendor, config.target_matcher),
+            vendor,
+            is_target: matchesTarget(vendor, config.target_matcher),
             conviction: verdict.conviction,
             source: "judge",
           },
@@ -280,6 +288,7 @@ export async function runBuyerAgent(
       phase: described.phase,
       step: turn + 1,
       last_action: described.action,
+      tokens_used: tokensUsed(),
       considering: current.inclination.source === "judge" ? current.considering : vendorHosts(),
       checkout_path: toolchain.getCheckoutPath?.() ?? current.checkout_path,
     };
@@ -607,6 +616,7 @@ export async function runBuyerAgent(
     const decision = (finished as FinishMissionPayload | null)?.decision;
     reporter.update({
       phase: isDone ? "done" : "error",
+      tokens_used: run.tokens_in + run.tokens_out,
       outcome: run.outcome,
       chosen_vendor: run.chosen_vendor,
       inclination: isDone

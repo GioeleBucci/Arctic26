@@ -30,6 +30,10 @@
     {
       "binding": "SELF_SERVICE",
       "service": "arctic26-swarm"
+    },
+    {
+      "binding": "REALTIME_SERVICE",
+      "service": "arctic26-realtime"
     }
   ]
 }

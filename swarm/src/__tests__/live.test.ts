@@ -1,10 +1,10 @@
 import { AgentLiveState, AgentRun, LiveIngestMessage, signLiveToken } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
-import { describeToolCall, matchesTarget } from "../agent/live.ts";
+import { describeToolCall, isPaymentProvider, judgeLeaning, matchesTarget } from "../agent/live.ts";
 import type { ChatCompletionResponse, LlmClient } from "../agent/llm.ts";
 import { runBuyerAgent } from "../agent/runner.ts";
 import type { AgentToolchain } from "../agent/tools.ts";
-import { attachLiveReporting, groupRunsByVm, liveRoomUrl } from "../orchestrator/live.ts";
+import { attachLiveReporting, groupRunsByVm, liveRoomUrl, settleLiveRun } from "../orchestrator/live.ts";
 import { createExperiment, planAgentAssignments } from "../orchestrator/scheduler.ts";
 
 function scriptedLlm(turns: ChatCompletionResponse[]): LlmClient {
@@ -207,6 +207,100 @@ describe("live room wiring and VM reuse", () => {
     const plans = planAgentAssignments(exp, { agentCount: 1 });
     expect(await attachLiveReporting(plans, exp, 1, null)).toBe(false);
     expect(plans[0]?.config.live).toBeUndefined();
+  });
+
+  it("closes a run in the room when the agent died before its final state", async () => {
+    const exp = createExperiment({ name: "Settle", seed: 6 });
+    const runId = "run_settle1";
+    const stuck = AgentLiveState.parse({
+      run_id: runId,
+      experiment_id: exp.id,
+      variant_id: exp.variants[0]?.id,
+      sandbox_id: "sbx_1",
+      model: "glm-5-4",
+      persona_id: "agency_dev",
+      seq: 41,
+      updated_at: "2026-12-04T10:41:34.000Z",
+      phase: "checkout",
+      step: 23,
+      max_steps: 24,
+      inclination: { vendor: "LumenFrame", is_target: true, conviction: 0.8, source: "judge" },
+      considering: ["LumenFrame", "fal.ai"],
+      last_action: "Filled 4 checkout fields",
+      checkout_path: "browser",
+      cites_agent_ready: false,
+      outcome: null,
+      chosen_vendor: null,
+    });
+    const run = AgentRun.parse({
+      id: runId,
+      experiment_id: exp.id,
+      variant_id: exp.variants[0]?.id,
+      agent: {
+        persona_id: "agency_dev",
+        persona_label: "Agency dev",
+        prompt_variant: 0,
+        model: "glm-5-4",
+        budget_cents: 2000,
+      },
+      mission: "m",
+      sandbox_id: "sbx_1",
+      started_at: "2026-12-04T10:35:41.000Z",
+      ended_at: "2026-12-04T10:41:42.000Z",
+      outcome: "error",
+      chosen_vendor: null,
+      reason: "The operation was aborted due to timeout",
+      vendors_seen: [],
+      mentions_test: false,
+      tokens_in: 9000,
+      tokens_out: 1000,
+      cost_cents: 1,
+      trace_url: null,
+    });
+    const posts: unknown[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return new Response("{}");
+      }
+      return Response.json({ type: "room.snapshot", init: null, agents: [stuck] });
+    };
+    const options = { realtimeUrl: "https://rt.example.com", ingestKey: "k", fetchImpl };
+
+    expect(await settleLiveRun(run, options)).toBe(true);
+    const msg = LiveIngestMessage.parse(posts[0]);
+    if (msg.type !== "agent.state") throw new Error("expected agent.state");
+    expect(msg.state).toMatchObject({
+      phase: "error",
+      outcome: "error",
+      checkout_path: "browser",
+      considering: ["LumenFrame", "fal.ai"],
+      tokens_used: 10_000,
+    });
+    expect(msg.state.seq).toBeGreaterThan(stuck.seq);
+
+    const finished = { ...stuck, phase: "error" as const, outcome: "error" as const };
+    const quiet: typeof fetch = async () =>
+      Response.json({ type: "room.snapshot", init: null, agents: [finished] });
+    expect(await settleLiveRun(run, { ...options, fetchImpl: quiet })).toBe(false);
+  });
+
+  it("never reports a payment processor as the vendor", async () => {
+    const judge = scriptedLlm([
+      turn([
+        call("j", "record_assessment", {
+          leaning_vendor: "Creem",
+          conviction: 0.9,
+          considering: ["Creem", "LumenFrame", "Stripe"],
+          cites_agent_ready: false,
+        }),
+      ]),
+    ]);
+    const verdict = await judgeLeaning(judge, "[note] paying on the Creem checkout", 1);
+    expect(isPaymentProvider("Creem checkout")).toBe(true);
+    expect(isPaymentProvider("fal.ai")).toBe(false);
+    expect(verdict?.leaning_vendor).toBeNull();
+    expect(verdict?.considering).toEqual(["LumenFrame"]);
   });
 
   it("spreads runs over VM slots and keeps the launch stagger only on each VM's first run", () => {
