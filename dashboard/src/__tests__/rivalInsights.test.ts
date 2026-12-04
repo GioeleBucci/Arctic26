@@ -66,8 +66,8 @@ describe("rival insights", () => {
     });
     expect(rivals.map((r) => r.id)).toEqual([second.id, first.id]);
     expect(rivals[0]?.facts[0]?.label).toBe("NEW MODEL");
-    // A sale outranks a newer plan page.
-    expect(rivals[1]?.facts.map((f) => f.label)).toEqual(["SALE", "PLAN"]);
+    // Price and plan snapshots do not explain a choice, so only the sale is shown.
+    expect(rivals[1]?.facts.map((f) => f.label)).toEqual(["SALE"]);
     expect(rivals[1]?.reasons).toEqual(["sale price", "no signup"]);
     expect(rivals[1]?.agents).toBe(2);
     expect(rivals[1]?.facts[0]?.fromKeenable).toBe(true);

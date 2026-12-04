@@ -23,9 +23,11 @@ const RAMP_MS = 1500;
 const CALIBRATED_AT_MS = RAMP_DELAY_MS + RAMP_MS + 150;
 
 const W = 320;
-const H = 200;
+const H = 180;
 const CW = 96;
-const CH = 60;
+const CH = 54;
+/** Height over width of the 16:9 stage: herd offsets use it so clusters stay round. */
+const ASPECT = H / W;
 const HERD_SIZE = 110;
 
 interface HerdSpot {
@@ -70,7 +72,7 @@ function makeHerd(rivals: HerdTarget[]): HerdSpot[] {
     return {
       sx,
       sy,
-      tx: rival ? rival.x + Math.cos(angle) * near * 0.62 : 0.5 + Math.cos(angle) * radius * 0.62,
+      tx: rival ? rival.x + Math.cos(angle) * near * ASPECT : 0.5 + Math.cos(angle) * radius * ASPECT,
       ty: rival ? rival.y + Math.sin(angle) * near : 0.5 + Math.sin(angle) * radius,
       delay: seeded(i, 6) * 0.45,
       phase: seeded(i, 7) * Math.PI * 2,
@@ -191,10 +193,10 @@ function useRampedPrice(from: number, to: number): number {
   return value;
 }
 
-/** Rivals sit on an ellipse at the edge of the stage, partly cut off, so LumenFrame owns the centre. */
+/** Rivals sit on a wide ring near the stage edge, fully inside it, so LumenFrame owns the centre. */
 function rivalPosition(i: number, n: number): { x: number; y: number } {
   const angle = -Math.PI * 0.82 + (i / Math.max(1, n)) * Math.PI * 2;
-  return { x: 0.5 + Math.cos(angle) * 0.47, y: 0.5 + Math.sin(angle) * 0.45 };
+  return { x: 0.5 + Math.cos(angle) * 0.42, y: 0.5 + Math.sin(angle) * 0.37 };
 }
 
 function factDate(iso: string): string {
@@ -247,7 +249,7 @@ export function RunCompletePopup({
           {placed.length > 0 ? (
             <span className="rcp-keenable mono">
               <img src="/logos/keenable-mark.png" alt="" width={13} height={13} />
-              WHY RIVALS WIN · POWERED BY KEENABLE
+              POWERED BY KEENABLE
             </span>
           ) : null}
 
@@ -289,9 +291,7 @@ export function RunCompletePopup({
               <strong className="rcp-why-name">
                 {picked.name} · {formatPerUnit(picked.pricePerImg)}
               </strong>
-              <span className="rcp-why-sub mono">
-                {picked.sharePct}% of agents{picked.agents > 0 ? ` · ${picked.agents} in this run` : ""}
-              </span>
+              <span className="rcp-why-sub mono">{picked.sharePct}% of agents</span>
               {picked.facts.length > 0 ? (
                 <ul className="rcp-why-facts">
                   {picked.facts.map((f) => (

@@ -39,7 +39,10 @@ const KIND_LABEL: Record<MarketRecordKind, string> = {
   other: "NOTE",
 };
 
-/** Facts that explain a buying decision come first: a sale or an exclusive model beats a plan page. */
+/** A plain price or plan-page snapshot says what a rival costs, not why agents picked it. */
+const UNEXPLAINING_KINDS = new Set<MarketRecordKind>(["price", "plan"]);
+
+/** Facts that explain a buying decision come first: a sale or an exclusive model beats a launch post. */
 const KIND_WEIGHT: Partial<Record<MarketRecordKind, number>> = {
   promotion: 3,
   model_release: 3,
@@ -76,7 +79,7 @@ export function buildRivalInsights(input: {
     .slice(0, max)
     .map((c) => {
       const facts = input.records
-        .filter((r) => r.competitor_id === c.id)
+        .filter((r) => r.competitor_id === c.id && !UNEXPLAINING_KINDS.has(r.kind))
         .sort(
           (a, b) =>
             (KIND_WEIGHT[b.kind] ?? 0) - (KIND_WEIGHT[a.kind] ?? 0) ||
