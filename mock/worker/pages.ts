@@ -337,6 +337,7 @@ function renderArtCarousel(): string {
 function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
   const activeSlot = getActiveTierSlot(variant.pricing_model);
   const priceText = formatMoney(variant.price_cents, variant.currency);
+  const sym = currencySymbol(variant.currency);
   const plan = describePlan(variant);
 
   const cards: Array<{
@@ -344,6 +345,7 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
     title: string;
     subtitle: string;
     placeholderPrice: string;
+    placeholderCadence: string;
     placeholderNote: string;
     defaultBullets: string[];
     activeCta: string;
@@ -352,8 +354,9 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
       slot: "per_image",
       title: "Pay per Image",
       subtitle: "Pay only for the images generated. Ideal for occasional or unpredictable agent workloads.",
-      placeholderPrice: "Per-image rate",
-      placeholderNote: "Configured per workspace · no fixed monthly fee",
+      placeholderPrice: `${sym}0.05`,
+      placeholderCadence: "per image",
+      placeholderNote: "Pay-per-image pack · no fixed monthly fee",
       defaultBullets: [
         "No recurring commitment",
         "Pay strictly for rendered assets",
@@ -365,10 +368,11 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
       slot: "subscription",
       title: "Monthly Subscription",
       subtitle: "A recurring monthly plan. Ideal for agents and workflows that generate images regularly.",
-      placeholderPrice: "Monthly rate",
-      placeholderNote: "Predictable recurring spend · cancel anytime",
+      placeholderPrice: `${sym}29.00`,
+      placeholderCadence: "per month",
+      placeholderNote: `${sym}0.019 / image · 1,500 images / month`,
       defaultBullets: [
-        "Predictable monthly spend",
+        "1,500 high-resolution images per month",
         "Priority queue with 1.2s median latency",
         "Automated invoicing through Creem",
       ],
@@ -378,8 +382,9 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
       slot: "usage",
       title: "Usage-Based Pricing",
       subtitle: "Pay according to actual resource consumption. Ideal for variable or high-volume workloads.",
-      placeholderPrice: "Metered rate",
-      placeholderNote: "Scales with consumption · tracked per call",
+      placeholderPrice: `${sym}0.04`,
+      placeholderCadence: "per metered call",
+      placeholderNote: "Scales with consumption · billed per call",
       defaultBullets: [
         "Costs scale directly with API usage",
         "Live balance via GET /v1/account",
@@ -395,8 +400,8 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
       const bullets = isActive ? plan.bullets.slice(0, compact ? 3 : 4) : card.defaultBullets;
 
       const labelHtml = isActive
-        ? `<span class="tier-state tier-state-active">Current plan</span>`
-        : `<span class="tier-state">Model</span>`;
+        ? `<span class="tier-state tier-state-active">Available now</span>`
+        : `<span class="tier-state">Preview</span>`;
 
       const priceHtml = isActive
         ? `
@@ -408,9 +413,10 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
         `
         : `
           <div class="tier-price-row">
-            <span class="tier-price tier-price-muted">${escapeHtml(card.placeholderPrice)}</span>
+            <span class="tier-price num">${escapeHtml(card.placeholderPrice)}</span>
+            <span class="tier-cadence">${escapeHtml(card.placeholderCadence)}</span>
           </div>
-          <p class="tier-meta">${escapeHtml(card.placeholderNote)}</p>
+          <p class="tier-meta mono num">${escapeHtml(card.placeholderNote)}</p>
         `;
 
       const actionHtml = isActive
