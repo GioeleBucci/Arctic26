@@ -1,4 +1,4 @@
-import type { CorporateCard } from "../agent/config.ts";
+import type { CorporateCard, ReasoningEffort } from "../agent/config.ts";
 
 export interface PersonaTemplate {
   persona_id: string;
@@ -17,7 +17,7 @@ export interface VerdaModelSpec {
   temperature: number;
   price_per_1m_in_cents: number;
   price_per_1m_out_cents: number;
-  reasoning_effort?: "low" | "medium" | "high";
+  reasoning_effort?: ReasoningEffort;
   max_tokens?: number;
   /** Observed Verda tenant RPM quota used to weight primary assignment and failover order. */
   rpm_limit?: number;
@@ -110,8 +110,9 @@ export const DEFAULT_VERDA_MODELS: readonly VerdaModelSpec[] = [
     id: "deepseek-4-1-flash-1017",
     label: "DeepSeek 4.1 Flash (Verda)",
     temperature: 0.4,
-    reasoning_effort: "low",
-    max_tokens: 2048,
+    // DeepSeek V4.1 Flash defaults to reasoning off; keep it off for lowest latency.
+    reasoning_effort: "none",
+    max_tokens: 1024,
     rpm_limit: 100,
     price_per_1m_in_cents: 25,
     price_per_1m_out_cents: 100,
@@ -120,7 +121,7 @@ export const DEFAULT_VERDA_MODELS: readonly VerdaModelSpec[] = [
     id: "glm-5-4",
     label: "GLM 5.4 (Verda)",
     temperature: 0.4,
-    reasoning_effort: "low",
+    // GLM 5.4 has always-on high reasoning on Verda (does not support "none"); keep 2048 tokens for thinking + tool calls.
     max_tokens: 2048,
     rpm_limit: 80,
     price_per_1m_in_cents: 40,
@@ -130,8 +131,9 @@ export const DEFAULT_VERDA_MODELS: readonly VerdaModelSpec[] = [
     id: "kimi-k3-1-pro",
     label: "Kimi K3.1 Pro (Verda)",
     temperature: 0.4,
-    reasoning_effort: "low",
-    max_tokens: 2048,
+    // Kimi K3.1 Pro defaults to max reasoning; setting "none" disables thinking tokens for fast tool calls.
+    reasoning_effort: "none",
+    max_tokens: 1024,
     rpm_limit: 40,
     price_per_1m_in_cents: 60,
     price_per_1m_out_cents: 240,

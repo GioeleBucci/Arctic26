@@ -1,4 +1,9 @@
-import { type AgentFallbackModelConfig, type AgentLlmConfig, computeCostCents } from "./config.ts";
+import {
+  type AgentFallbackModelConfig,
+  type AgentLlmConfig,
+  computeCostCents,
+  type ReasoningEffort,
+} from "./config.ts";
 
 export interface ChatToolDefinition {
   type: "function";
@@ -21,11 +26,17 @@ export interface ChatToolCall {
 export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: ChatToolCall[] }
+  | {
+      role: "assistant";
+      content: string | null;
+      reasoning_content?: string | null;
+      tool_calls?: ChatToolCall[];
+    }
   | { role: "tool"; tool_call_id: string; name: string; content: string };
 
 export interface ChatCompletionResponse {
   content: string | null;
+  reasoningContent?: string | null;
   toolCalls: ChatToolCall[];
   tokensIn: number;
   tokensOut: number;
@@ -70,7 +81,7 @@ export interface VerdaClientOptions {
 interface CandidateModel {
   model: string;
   temperature: number;
-  reasoning_effort?: "low" | "medium" | "high";
+  reasoning_effort?: ReasoningEffort;
   max_tokens: number;
   price_per_1m_in_cents: number;
   price_per_1m_out_cents: number;
@@ -440,11 +451,16 @@ export class VerdaLlmClient implements LlmClient {
       this.lastModelUsed = candidate.model;
 
       const content = typeof firstChoice.message.content === "string" ? firstChoice.message.content : null;
+      const reasoningContent =
+        typeof firstChoice.message.reasoning_content === "string"
+          ? firstChoice.message.reasoning_content
+          : undefined;
       const toolCalls = parseToolCalls(firstChoice.message.tool_calls);
       const finishReason = typeof firstChoice.finish_reason === "string" ? firstChoice.finish_reason : null;
 
       return {
         content,
+        ...(reasoningContent !== undefined ? { reasoningContent } : {}),
         toolCalls,
         tokensIn: promptTokens,
         tokensOut: completionTokens,

@@ -311,9 +311,9 @@ export function planAgentAssignments(
     const runId = makeContractId("run", `${prng.nextAlnum(8)}${i + 1}`);
     // Seeded neutral organic search rank between positions 2 and 5 (0-indexed 1..4).
     const spliceRankIndex = 1 + prng.nextInt(4);
-    // Stagger large batches across short waves so 10-50 agents do not spike RPM in the same second.
+    // Light launch stagger across short waves so larger batches do not spike RPM at t=0.
     const startDelayMs =
-      options.agentCount > 4 ? Math.min(45_000, Math.floor(i / 4) * 3_500 + prng.nextInt(1_200)) : 0;
+      options.agentCount > 4 ? Math.min(20_000, Math.floor(i / 6) * 1_200 + prng.nextInt(500)) : 0;
 
     const extraHeadersByOrigin: Record<string, Record<string, string>> | undefined = normalizedTargetOrigin
       ? {

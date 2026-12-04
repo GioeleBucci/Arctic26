@@ -128,21 +128,29 @@ function resolveModels(rawModels: unknown): readonly VerdaModelSpec[] | undefine
           id: item.trim(),
           label: item.trim(),
           temperature: 0.4,
-          reasoning_effort: "low",
+          reasoning_effort: "none",
+          max_tokens: 1024,
           price_per_1m_in_cents: 50,
           price_per_1m_out_cents: 150,
         },
       );
     } else if (isRecord(item) && typeof item.id === "string" && item.id.trim()) {
+      const modelId = item.id.trim();
+      const preset = DEFAULT_VERDA_MODELS.find((m) => m.id === modelId);
       resolved.push({
-        id: item.id.trim(),
-        label: typeof item.label === "string" ? item.label : item.id.trim(),
-        temperature: typeof item.temperature === "number" ? item.temperature : 0.4,
-        reasoning_effort: "low",
+        id: modelId,
+        label: typeof item.label === "string" ? item.label : (preset?.label ?? modelId),
+        temperature: typeof item.temperature === "number" ? item.temperature : (preset?.temperature ?? 0.4),
+        reasoning_effort: preset ? preset.reasoning_effort : "none",
+        max_tokens: preset?.max_tokens ?? 1024,
         price_per_1m_in_cents:
-          typeof item.price_per_1m_in_cents === "number" ? Math.round(item.price_per_1m_in_cents) : 50,
+          typeof item.price_per_1m_in_cents === "number"
+            ? Math.round(item.price_per_1m_in_cents)
+            : (preset?.price_per_1m_in_cents ?? 50),
         price_per_1m_out_cents:
-          typeof item.price_per_1m_out_cents === "number" ? Math.round(item.price_per_1m_out_cents) : 150,
+          typeof item.price_per_1m_out_cents === "number"
+            ? Math.round(item.price_per_1m_out_cents)
+            : (preset?.price_per_1m_out_cents ?? 150),
       });
     }
   }

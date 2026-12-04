@@ -41,21 +41,12 @@ function defaultRunnerSleep(ms: number): Promise<void> {
 }
 
 /**
- * Keeps the system prompt, user mission, and the latest turns intact while compacting
- * older verbose tool dumps so 24-step browser runs never blow out input tokens or timeouts.
+ * Caps tool output once on insertion instead of mutating earlier turns,
+ * keeping the prompt prefix append-only so Verda's automatic KV prompt cache hits every turn.
  */
-function buildCompactedMessages(messages: ChatMessage[], recentKeepCount = 8): ChatMessage[] {
-  if (messages.length <= recentKeepCount + 2) return messages;
-  const cutoff = messages.length - recentKeepCount;
-  return messages.map((msg, idx) => {
-    if (idx < 2 || idx >= cutoff || msg.role !== "tool" || msg.content.length <= 700) {
-      return msg;
-    }
-    return {
-      ...msg,
-      content: `${msg.content.slice(0, 520)}\n...[earlier ${msg.name} output compacted]`,
-    };
-  });
+function capToolOutputForPrompt(output: string, maxChars = 4000): string {
+  if (output.length <= maxChars) return output;
+  return `${output.slice(0, maxChars)}\n...[output truncated]`;
 }
 
 export function buildAgentSystemPrompt(config: AgentRunConfig): string {
@@ -192,12 +183,11 @@ export async function runBuyerAgent(
 
       const isFinalTurn = turn === config.max_steps - 1;
       const callTimeoutMs = Math.max(1000, Math.min(120_000, remainingMs));
-      const requestMessages = buildCompactedMessages(messages);
       let response: ChatCompletionResponse;
       if (isFinalTurn) {
         try {
           response = await llm.complete({
-            messages: requestMessages,
+            messages,
             tools: AGENT_TOOL_DEFINITIONS,
             toolChoice: { type: "function", function: { name: "finish_mission" } },
             seed: config.seed + turn,
@@ -211,7 +201,7 @@ export async function runBuyerAgent(
               content: "This is your final step. Call finish_mission now with your decision and reasoning.",
             });
             response = await llm.complete({
-              messages: buildCompactedMessages(messages),
+              messages,
               tools: AGENT_TOOL_DEFINITIONS,
               toolChoice: "auto",
               seed: config.seed + turn,
@@ -223,7 +213,7 @@ export async function runBuyerAgent(
         }
       } else {
         response = await llm.complete({
-          messages: requestMessages,
+          messages,
           tools: AGENT_TOOL_DEFINITIONS,
           toolChoice: "auto",
           seed: config.seed + turn,
@@ -245,6 +235,7 @@ export async function runBuyerAgent(
       messages.push({
         role: "assistant",
         content: response.content,
+        ...(response.reasoningContent ? { reasoning_content: response.reasoningContent } : {}),
         tool_calls: response.toolCalls.length > 0 ? response.toolCalls : undefined,
       });
 
@@ -308,7 +299,7 @@ export async function runBuyerAgent(
               role: "tool",
               tool_call_id: item.call.id,
               name: item.call.function.name,
-              content: item.output,
+              content: capToolOutputForPrompt(item.output),
             });
           }
         }
@@ -353,7 +344,7 @@ export async function runBuyerAgent(
             role: "tool",
             tool_call_id: call.id,
             name: call.function.name,
-            content: resultOutput,
+            content: capToolOutputForPrompt(resultOutput),
           });
 
           if (finished) {

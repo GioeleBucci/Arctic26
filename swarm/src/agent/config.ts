@@ -18,10 +18,14 @@ export interface CorporateCard {
   country: string;
 }
 
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "max";
+
+const VALID_REASONING_EFFORTS = new Set<string>(["none", "low", "medium", "high", "max"]);
+
 export interface AgentFallbackModelConfig {
   model: string;
   temperature?: number;
-  reasoning_effort?: "low" | "medium" | "high";
+  reasoning_effort?: ReasoningEffort;
   max_tokens?: number;
   price_per_1m_in_cents: number;
   price_per_1m_out_cents: number;
@@ -31,7 +35,7 @@ export interface AgentLlmConfig {
   model: string;
   base_url: string;
   temperature: number;
-  reasoning_effort?: "low" | "medium" | "high";
+  reasoning_effort?: ReasoningEffort;
   max_tokens?: number;
   price_per_1m_in_cents: number;
   price_per_1m_out_cents: number;
@@ -223,15 +227,14 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
   ) {
     throw new Error("Invalid AgentRunConfig.llm.temperature: expected number in [0, 2].");
   }
-  const reasoningEffort = raw.llm.reasoning_effort;
+  const rawReasoningEffort = raw.llm.reasoning_effort;
   if (
-    reasoningEffort !== undefined &&
-    reasoningEffort !== "low" &&
-    reasoningEffort !== "medium" &&
-    reasoningEffort !== "high"
+    rawReasoningEffort !== undefined &&
+    (typeof rawReasoningEffort !== "string" || !VALID_REASONING_EFFORTS.has(rawReasoningEffort))
   ) {
-    throw new Error("Invalid AgentRunConfig.llm.reasoning_effort: expected low, medium, or high.");
+    throw new Error("Invalid AgentRunConfig.llm.reasoning_effort: expected none, low, medium, high, or max.");
   }
+  const reasoningEffort = rawReasoningEffort as ReasoningEffort | undefined;
   const maxTokens = raw.llm.max_tokens;
   if (
     maxTokens !== undefined &&
@@ -259,10 +262,14 @@ export function parseAgentRunConfig(raw: unknown): AgentRunConfig {
       ) {
         throw new Error(`Invalid AgentRunConfig.llm.fallback_models[${idx}].temperature.`);
       }
-      const fbEffort = item.reasoning_effort;
-      if (fbEffort !== undefined && fbEffort !== "low" && fbEffort !== "medium" && fbEffort !== "high") {
+      const rawFbEffort = item.reasoning_effort;
+      if (
+        rawFbEffort !== undefined &&
+        (typeof rawFbEffort !== "string" || !VALID_REASONING_EFFORTS.has(rawFbEffort))
+      ) {
         throw new Error(`Invalid AgentRunConfig.llm.fallback_models[${idx}].reasoning_effort.`);
       }
+      const fbEffort = rawFbEffort as ReasoningEffort | undefined;
       const fbMaxTokens = item.max_tokens;
       if (
         fbMaxTokens !== undefined &&
