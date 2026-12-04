@@ -32,6 +32,14 @@ run = ["bash scripts/supply-chain-scan.sh", "pnpm install", "bash scripts/supply
 description = "Start every app that has a dev script"
 run = "pnpm -r --parallel --if-present dev"
 
+[tasks.local]
+description = "Run the full stack locally: realtime rooms, swarm (1 local agent max), dashboard"
+run = "node scripts/local-dev.mjs"
+
+[tasks."local:agent"]
+description = "Run one local buyer agent and print its live state (needs `mise run local` running)"
+run = "node swarm/src/cli/local-agent.ts"
+
 [tasks.typecheck]
 run = "pnpm -r --if-present typecheck"
 
