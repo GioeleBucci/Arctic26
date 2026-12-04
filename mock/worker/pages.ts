@@ -1719,7 +1719,9 @@ export function renderAdminPage(params: {
       <div class="src">${
         params.dynamic
           ? "The live price is dynamic: it was set automatically from the latest pricing run."
-          : `The live price was set by hand${params.updatedBy ? ` (${escapeHtml(params.updatedBy)})` : ""}.`
+          : params.updatedBy === "admin"
+            ? "The live price was set by hand on this page."
+            : `The live price was last set by ${escapeHtml(params.updatedBy ?? "the default plan")}.`
       }</div>
     </div>
   </main>
