@@ -471,6 +471,7 @@ export function DynamicDitherMap({
     hoveredId: hovered?.id ?? null,
     triedHistory,
     isOptimizing,
+    insight,
   });
   stateRef.current = {
     day,
@@ -489,6 +490,7 @@ export function DynamicDitherMap({
     hoveredId: hovered?.id ?? null,
     triedHistory,
     isOptimizing,
+    insight,
   };
 
   // A new optimizer step sends a pulse down the LumenFrame trail.
@@ -598,6 +600,7 @@ export function DynamicDitherMap({
         hoveredId: curHovered,
         triedHistory: curHistory,
         isOptimizing: curOptimizing,
+        insight: curInsight,
       } = stateRef.current;
 
       const target = targetViewRef.current;
@@ -787,6 +790,20 @@ export function DynamicDitherMap({
           const selectedAgent = selectedIdx >= 0 ? curAgents[selectedIdx] : undefined;
           const selectedPt =
             selectedIdx >= 0 && selectedIdx < activeCount ? particles[selectedIdx] : undefined;
+          // In insight mode, every agent weighing LumenFrame shows its line to it, selected or not.
+          if (curInsight) {
+            const lx = toX(curOffer.pricePerImg);
+            const ly = toY(curOffer.packImages);
+            for (let i = 0; i < activeCount; i++) {
+              const agent = curAgents[i];
+              const pt = particles[i];
+              if (!agent || !pt || !isWeighingTarget(agent)) continue;
+              if (agent.run_id === curSelected && pipelinePhase(agent) === "comparing") continue;
+              if (curFilter && pipelinePhase(agent) !== curFilter) continue;
+              drawPixelLine(sctx, toX(pt.price), toY(pt.pack), lx, ly, cell, youTrail, elapsedSec);
+            }
+          }
+
           if (selectedAgent && selectedPt && pipelinePhase(selectedAgent) === "comparing") {
             const ax = toX(selectedPt.price);
             const ay = toY(selectedPt.pack);
@@ -1480,6 +1497,14 @@ function drawDitherTrail(
 }
 
 /** A marching dotted pixel line from an agent to a vendor it compares. */
+/** True while an agent compares or considers LumenFrame, by name or by its current leaning. */
+function isWeighingTarget(a: AgentLiveState): boolean {
+  const phase = pipelinePhase(a);
+  if (phase !== "comparing" && phase !== "considering") return false;
+  if (a.inclination.vendor && TARGET_NAME_RE.test(a.inclination.vendor)) return true;
+  return comparedVendors(a).some((v) => TARGET_NAME_RE.test(v));
+}
+
 function drawPixelLine(
   ctx: CanvasRenderingContext2D,
   ax: number,

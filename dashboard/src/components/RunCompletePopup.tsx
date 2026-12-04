@@ -322,7 +322,7 @@ export function RunCompletePopup({
               ) : null}
               <span className="rcp-why-src mono">
                 <img src="/logos/keenable-mark.png" alt="" width={12} height={12} />
-                Market history from Keenable
+                Market insights from Keenable
               </span>
             </aside>
           ) : null}
