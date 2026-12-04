@@ -516,8 +516,8 @@
       <div class="body">
         <h1>Two ice cream stands.<br /><em>Same beach.</em></h1>
         <div class="beach" data-scene="split">
-          <div class="stand-wrap a"><span class="tag">€4.50</span><svg viewBox="0 0 200 192" style="--awn:#4f6075"><use href="#stand" /></svg></div>
-          <div class="stand-wrap b"><span class="tag">€4.50</span><svg viewBox="0 0 200 192" style="--awn:#1d4ed8"><use href="#stand-b" /></svg></div>
+          <div class="stand-wrap a"><span class="tag">€4.50</span><svg aria-hidden="true" viewBox="0 0 200 192" style="--awn:#4f6075"><use href="#stand" /></svg></div>
+          <div class="stand-wrap b"><span class="tag">€4.50</span><svg aria-hidden="true" viewBox="0 0 200 192" style="--awn:#1d4ed8"><use href="#stand-b" /></svg></div>
         </div>
         <div class="tally">
           <div class="tally-row a"><span>STAND A · <b data-count="a">9</b> buyers</span><div class="bar"><i style="width:75%"></i></div></div>
@@ -533,8 +533,8 @@
       <div class="body">
         <h1>One of them <em class="shock">drops the price.</em></h1>
         <div class="beach" data-scene="split">
-          <div class="stand-wrap a"><span class="tag">€4.50</span><svg viewBox="0 0 200 192" style="--awn:#4f6075"><use href="#stand" /></svg></div>
-          <div class="stand-wrap b"><span class="tag cut pop"><span class="old">€4.50</span>€2.20</span><svg viewBox="0 0 200 192" style="--awn:#1d4ed8"><use href="#stand-b" /></svg></div>
+          <div class="stand-wrap a"><span class="tag">€4.50</span><svg aria-hidden="true" viewBox="0 0 200 192" style="--awn:#4f6075"><use href="#stand" /></svg></div>
+          <div class="stand-wrap b"><span class="tag cut pop"><span class="old">€4.50</span>€2.20</span><svg aria-hidden="true" viewBox="0 0 200 192" style="--awn:#1d4ed8"><use href="#stand-b" /></svg></div>
         </div>
         <div class="tally">
           <div class="tally-row a"><span>STAND A · <b>9</b> buyers</span><div class="bar"><i style="width:75%"></i></div></div>
@@ -550,8 +550,8 @@
       <div class="body">
         <h1>Everyone <em>walks over.</em></h1>
         <div class="beach" data-scene="walk">
-          <div class="stand-wrap a"><span class="tag">€4.50</span><svg viewBox="0 0 200 192" style="--awn:#4f6075"><use href="#stand" /></svg></div>
-          <div class="stand-wrap b"><span class="tag cut">€2.20</span><svg viewBox="0 0 200 192" style="--awn:#1d4ed8"><use href="#stand-b" /></svg></div>
+          <div class="stand-wrap a"><span class="tag">€4.50</span><svg aria-hidden="true" viewBox="0 0 200 192" style="--awn:#4f6075"><use href="#stand" /></svg></div>
+          <div class="stand-wrap b"><span class="tag cut">€2.20</span><svg aria-hidden="true" viewBox="0 0 200 192" style="--awn:#1d4ed8"><use href="#stand-b" /></svg></div>
         </div>
         <div class="tally walk-tally">
           <div class="tally-row a"><span>STAND A · <b data-count="a">9</b> buyers</span><div class="bar"><i style="width:75%" data-to="8%"></i></div></div>
@@ -580,7 +580,7 @@
         <h1>An agent can be simulated.<br /><em>Completely.</em></h1>
         <div class="meet">
           <div class="who sim">
-            <svg viewBox="0 0 24 40"><use href="#agent" /></svg>
+            <svg aria-hidden="true" viewBox="0 0 24 40"><use href="#agent" /></svg>
             <b>Simulated agent</b><span>our swarm</span>
           </div>
           <div class="link"><span>pays</span><div class="line"><i></i></div></div>
@@ -591,7 +591,7 @@
           </div>
           <div class="link rev" data-step="1"><span>pays</span><div class="line"><i></i></div></div>
           <div class="who" data-step="1">
-            <svg viewBox="0 0 24 40"><use href="#agent" /></svg>
+            <svg aria-hidden="true" viewBox="0 0 24 40"><use href="#agent" /></svg>
             <b>Real agent</b><span>your next customer</span>
           </div>
         </div>
@@ -676,7 +676,7 @@
       <div class="chart-wrap">
         <div class="chart">
           <span class="box-tag">Share of agent purchases · daily swarm · illustrative</span>
-          <svg viewBox="0 0 1000 380" preserveAspectRatio="none">
+          <svg viewBox="0 0 1000 380" preserveAspectRatio="none" role="img" aria-label="Share of agent purchases over time, falling from 70% to 40% after a competitor launch">
             <g stroke="#d6e0ec" stroke-width="1">
               <line x1="40" y1="20" x2="960" y2="20" /><line x1="40" y1="100" x2="960" y2="100" />
               <line x1="40" y1="180" x2="960" y2="180" /><line x1="40" y1="260" x2="960" y2="260" />
@@ -852,7 +852,9 @@
 
     function applySteps() {
       const s = slides[cur];
-      s.querySelectorAll("[data-step]").forEach((el) => el.classList.toggle("shown", Number(el.dataset.step) <= step));
+      s.querySelectorAll("[data-step]").forEach((el) => {
+        el.classList.toggle("shown", Number(el.dataset.step) <= step);
+      });
       for (let i = 1; i <= maxSteps(s); i++) s.classList.toggle(`s${i}`, i <= step);
       s.querySelectorAll("[data-phase]").forEach((el) => {
         const p = Number(el.dataset.phase);
@@ -866,7 +868,9 @@
     function go(idx, atEnd) {
       cur = Math.max(0, Math.min(slides.length - 1, idx));
       step = atEnd ? maxSteps(slides[cur]) : 0;
-      slides.forEach((s, i) => s.classList.toggle("active", i === cur));
+      slides.forEach((s, i) => {
+        s.classList.toggle("active", i === cur);
+      });
       applySteps();
       hudNote.textContent = slides[cur].dataset.note || "";
       runWalk(slides[cur]);
