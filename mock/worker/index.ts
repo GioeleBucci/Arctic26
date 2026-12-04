@@ -1,24 +1,22 @@
 import {
+  ACTIVE_PRODUCT,
   ActiveSitePrice,
   ApplyPriceRequest,
   ApplyPriceResponse,
   type CreemProductSummary,
   type CreemSyncAction,
   Experiment,
+  formatUnits,
   Id,
   type Variant,
 } from "@arctic/contracts";
 import { CreemClient, parseCreemWebhookEvent, verifyCreemWebhookSignature } from "./creem.ts";
 import { MockRepository, randomHex, type SessionRow } from "./db.ts";
 import { generateImageAsset } from "./generator.ts";
-import {
-  renderDocsPage,
-  renderHomePage,
-  renderLlmsTxt,
-  renderPricingPage,
-  renderSuccessPage,
-} from "./pages.ts";
+import { storefrontFor } from "./storefront.ts";
 import { buildGeneratedExperiment } from "./variants.ts";
+
+const storefront = storefrontFor();
 
 export interface Env {
   DB: D1Database;
@@ -217,9 +215,9 @@ function formatAppliedUnit(
     return billingPeriod === "year" ? "year" : "month";
   }
   if (pricingModel === "usage") {
-    return `${unitsIncluded} metered images`;
+    return `${unitsIncluded} metered ${ACTIVE_PRODUCT.product.unit.plural}`;
   }
-  return `${unitsIncluded} images`;
+  return `${unitsIncluded} ${ACTIVE_PRODUCT.product.unit.plural}`;
 }
 
 function formatAppliedLabel(input: {
@@ -243,7 +241,7 @@ function formatAppliedLabel(input: {
     case "one_time":
       return `Starter Pack, ${input.unit} for ${priceStr}`;
     case "subscription":
-      return `${input.billing_period === "year" ? "Annual" : "Monthly"}, ${priceStr}, ${input.units_included} images`;
+      return `${input.billing_period === "year" ? "Annual" : "Monthly"}, ${priceStr}, ${formatUnits(input.units_included)}`;
     case "usage":
       return `Pay-As-You-Go, ${priceStr}, ${input.unit}`;
   }
@@ -258,7 +256,7 @@ export async function handleMockRequest(
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method.toUpperCase();
   const baseUrl = url.origin;
-  const brandName = env.MOCK_BRAND_NAME?.trim() || "LumenFrame";
+  const brandName = env.MOCK_BRAND_NAME?.trim() || ACTIVE_PRODUCT.product.name;
   const repo = new MockRepository(env.DB);
   const creem = new CreemClient(env.CREEM_API_URL, env.CREEM_API_KEY, creemFetchImpl);
 
@@ -299,7 +297,7 @@ export async function handleMockRequest(
       if (!ctx) {
         return textResponse("Service is initializing.", 503);
       }
-      return htmlResponse(renderHomePage(brandName, baseUrl, ctx.variant));
+      return htmlResponse(storefront.home(brandName, baseUrl, ctx.variant));
     }
 
     if (method === "GET" && pathname === "/pricing") {
@@ -307,11 +305,11 @@ export async function handleMockRequest(
       if (!ctx) {
         return textResponse("Pricing is temporarily unavailable.", 503);
       }
-      return htmlResponse(renderPricingPage(brandName, ctx.variant));
+      return htmlResponse(storefront.pricing(brandName, ctx.variant));
     }
 
     if (method === "GET" && pathname === "/docs") {
-      return htmlResponse(renderDocsPage(brandName, baseUrl));
+      return htmlResponse(storefront.docs(brandName, baseUrl));
     }
 
     if (method === "GET" && pathname === "/llms.txt") {
@@ -319,7 +317,7 @@ export async function handleMockRequest(
       if (!ctx) {
         return textResponse("Service is initializing.", 503);
       }
-      return textResponse(renderLlmsTxt(brandName, baseUrl, ctx.variant));
+      return textResponse(storefront.llms(brandName, baseUrl, ctx.variant));
     }
 
     // --- Checkout creation (HTML redirect on /checkout, JSON on /api/checkout) ---
@@ -465,8 +463,8 @@ export async function handleMockRequest(
           order_id: purchase.id,
           status: purchase.status,
           api_key: key?.api_key ?? null,
-          images_included: key?.units_total ?? null,
-          next: key ? `Call POST ${baseUrl}/v1/images/generate with Authorization: Bearer <api_key>.` : null,
+          [storefront.includedField]: key?.units_total ?? null,
+          next: key ? storefront.nextStep(baseUrl) : null,
         },
         { headers: { "Cache-Control": "no-store" } },
       );
@@ -484,7 +482,7 @@ export async function handleMockRequest(
         : "We are waiting for payment confirmation from our payment processor.";
 
       return htmlResponse(
-        renderSuccessPage({
+        storefront.success({
           brandName,
           publicUrl: baseUrl,
           apiKey,

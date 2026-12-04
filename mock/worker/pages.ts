@@ -1,7 +1,7 @@
 import type { Variant } from "@arctic/contracts";
 import type { ApiKeyRow } from "./db.ts";
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -344,7 +344,24 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
   return `<div class="pricing-grid">${html}</div>`;
 }
 
-function layout(brandName: string, title: string, activeNav: string, ctaHref: string, body: string): string {
+export interface LayoutMeta {
+  description: string;
+  footer: string;
+  cta: string;
+}
+
+export function layout(
+  brandName: string,
+  title: string,
+  activeNav: string,
+  ctaHref: string,
+  body: string,
+  meta: LayoutMeta = {
+    description: `${brandName} is an agent-native AI image-generation marketplace and REST API for autonomous workflows.`,
+    footer: "Agent-native AI image generation · Commercial rights included · 99.95% uptime",
+    cta: "Try it out",
+  },
+): string {
   const safeBrand = escapeHtml(brandName);
   const safeTitle = escapeHtml(title);
   const navItem = (href: string, label: string, key: string) =>
@@ -356,7 +373,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaHref: st
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${safeTitle} — ${safeBrand}</title>
-  <meta name="description" content="${safeBrand} is an agent-native AI image-generation marketplace and REST API for autonomous workflows." />
+  <meta name="description" content="${escapeHtml(meta.description)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -1091,7 +1108,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaHref: st
         ${navItem("/docs", "Docs", "docs")}
         <a href="/llms.txt" class="nav-link mono">llms.txt</a>
       </nav>
-      <a href="${escapeHtml(ctaHref)}" class="btn btn-primary btn-sm nav-cta">Try it out</a>
+      <a href="${escapeHtml(ctaHref)}" class="btn btn-primary btn-sm nav-cta">${escapeHtml(meta.cta)}</a>
     </div>
   </header>
 
@@ -1099,7 +1116,7 @@ function layout(brandName: string, title: string, activeNav: string, ctaHref: st
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div><strong style="color:var(--ink);">${safeBrand}</strong> — Agent-native AI image generation · Commercial rights included · 99.95% uptime</div>
+      <div><strong style="color:var(--ink);">${safeBrand}</strong> — ${escapeHtml(meta.footer)}</div>
       <div class="nav-links">
         <a href="/pricing" class="nav-link">Pricing</a>
         <a href="/docs" class="nav-link">Docs</a>

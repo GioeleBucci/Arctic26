@@ -27,6 +27,13 @@ find, buy through Creem test mode, and use.
   `GET /api/internal/creem/history`) backed by `mock_active_pricing` and `mock_pricing_history`.
 - Hosting on Cloudflare Workers (`generative`, <https://generative.derewah.workers.dev>).
 
+## Product profile
+
+The brand, unit words, currency and storefront copy come from the active product profile
+(`ACTIVE_PRODUCT`, `profiles/`). `worker/storefront.ts` picks the pages: LumenFrame keeps its hand-built
+`pages.ts`; any other profile gets the generic pages, which sell through the same agent-ready checkout.
+The image API (`/v1/images/generate`) stays LumenFrame's.
+
 ## Runtime and deploy
 
 - One Cloudflare Worker named `generative`. It serves `public/` as static pages (`/`, `/pricing`,

@@ -1,4 +1,11 @@
-import { CreemProductSummary, type CreemSyncAction, type Variant } from "@arctic/contracts";
+import {
+  ACTIVE_PRODUCT,
+  CreemProductSummary,
+  type CreemSyncAction,
+  formatUnits,
+  type ProductProfile,
+  type Variant,
+} from "@arctic/contracts";
 
 export interface CreemProductResponse {
   id: string;
@@ -43,13 +50,22 @@ export function formatPlanTitle(variant: Variant): string {
   }
 }
 
-export function formatPlanDescription(variant: Variant): string {
+export function formatPlanDescription(variant: Variant, profile: ProductProfile = ACTIVE_PRODUCT): string {
+  if (profile.storefront.template === "lumenframe") {
+    const included =
+      variant.units_included !== null
+        ? `Includes ${variant.units_included.toLocaleString("en-US")} high-resolution API generations.`
+        : `Metered image generation billed per ${variant.unit}.`;
+    return `${included} Instant API key delivery with crisp vector and raster output.`;
+  }
   const included =
     variant.units_included !== null
-      ? `Includes ${variant.units_included.toLocaleString("en-US")} high-resolution API generations.`
-      : `Metered image generation billed per ${variant.unit}.`;
-  return `${included} Instant API key delivery with crisp vector and raster output.`;
+      ? `Includes ${formatUnits(variant.units_included, profile.product.unit)}.`
+      : `Billed per ${variant.unit}.`;
+  return `${included} ${profile.storefront.delivery}`;
 }
+
+const USER_AGENT = `${ACTIVE_PRODUCT.slug}-api/1.0`;
 
 function buildCreemProductPayload(brandName: string, variant: Variant): Record<string, unknown> {
   const isRecurring = variant.pricing_model === "subscription";
@@ -92,7 +108,7 @@ function normalizeCreemProductSummary(raw: unknown): CreemProductSummary | null 
   const currencyRaw =
     typeof rec.currency === "string" && /^[A-Za-z]{3}$/.test(rec.currency.trim())
       ? rec.currency.trim().toUpperCase()
-      : "EUR";
+      : ACTIVE_PRODUCT.product.currency;
   const parsed = CreemProductSummary.safeParse({
     id: rec.id.trim(),
     name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : rec.id.trim(),
@@ -155,7 +171,7 @@ export class CreemClient {
       headers: {
         "x-api-key": this.apiKey,
         accept: "application/json",
-        "user-agent": "lumenframe-api/1.0",
+        "user-agent": USER_AGENT,
       },
     });
 
@@ -192,7 +208,7 @@ export class CreemClient {
     const headers = {
       "x-api-key": this.apiKey,
       accept: "application/json",
-      "user-agent": "lumenframe-api/1.0",
+      "user-agent": USER_AGENT,
     };
 
     const byQuery = await this.fetchImpl(
@@ -229,7 +245,7 @@ export class CreemClient {
       headers: {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
-        "user-agent": "lumenframe-api/1.0",
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify(payload),
     });
@@ -278,7 +294,7 @@ export class CreemClient {
       headers: {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
-        "user-agent": "lumenframe-api/1.0",
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify(payload),
     });
@@ -364,7 +380,7 @@ export class CreemClient {
       headers: {
         "content-type": "application/json",
         "x-api-key": this.apiKey,
-        "user-agent": "lumenframe-api/1.0",
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify({
         product_id: params.productId,

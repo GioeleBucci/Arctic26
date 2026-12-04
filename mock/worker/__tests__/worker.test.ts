@@ -1,7 +1,10 @@
-import { ActiveSitePrice, ApplyPriceResponse, Experiment, Purchase } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, ActiveSitePrice, ApplyPriceResponse, Experiment, Purchase } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import { CreemClient, verifyCreemWebhookSignature } from "../creem.ts";
 import worker, { type Env, handleMockRequest } from "../index.ts";
+
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
 
 interface MockTableStore {
   experiments: Array<Record<string, unknown>>;
@@ -402,90 +405,93 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(body.db).toBe(true);
   });
 
-  it("isolates variants cleanly via opaque session header and exposes zero test hints", async () => {
-    const env = makeEnv();
+  it.runIf(LUMENFRAME)(
+    "isolates variants cleanly via opaque session header and exposes zero test hints",
+    async () => {
+      const env = makeEnv();
 
-    const s1Res = await worker.fetch(
-      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          experiment_id: "exp_live01",
-          variant_id: "var_credits390",
-          run_id: "run_agent1",
-        }),
-      }),
-      env,
-    );
-    expect(s1Res.status).toBe(201);
-    const s1 = (await s1Res.json()) as { header_name: string; header_value: string };
-
-    const s2Res = await worker.fetch(
-      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          experiment_id: "exp_live01",
-          variant_id: "var_sub1200",
-          run_id: "run_agent2",
-        }),
-      }),
-      env,
-    );
-    const s2 = (await s2Res.json()) as { header_name: string; header_value: string };
-
-    const pricing1 = await (
-      await worker.fetch(
-        new Request("https://generative.derewah.workers.dev/pricing", {
-          headers: { [s1.header_name]: s1.header_value },
+      const s1Res = await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            experiment_id: "exp_live01",
+            variant_id: "var_credits390",
+            run_id: "run_agent1",
+          }),
         }),
         env,
-      )
-    ).text();
-    const pricing2 = await (
-      await worker.fetch(
-        new Request("https://generative.derewah.workers.dev/pricing", {
-          headers: { [s2.header_name]: s2.header_value },
+      );
+      expect(s1Res.status).toBe(201);
+      const s1 = (await s1Res.json()) as { header_name: string; header_value: string };
+
+      const s2Res = await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            experiment_id: "exp_live01",
+            variant_id: "var_sub1200",
+            run_id: "run_agent2",
+          }),
         }),
         env,
-      )
-    ).text();
-    const llms1 = await (
-      await worker.fetch(
-        new Request("https://generative.derewah.workers.dev/llms.txt", {
-          headers: { [s1.header_name]: s1.header_value },
-        }),
-        env,
-      )
-    ).text();
+      );
+      const s2 = (await s2Res.json()) as { header_name: string; header_value: string };
 
-    const home1 = await (
-      await worker.fetch(
-        new Request("https://generative.derewah.workers.dev/", {
-          headers: { [s1.header_name]: s1.header_value },
-        }),
-        env,
-      )
-    ).text();
-    const docs1 = await (
-      await worker.fetch(new Request("https://generative.derewah.workers.dev/docs"), env)
-    ).text();
+      const pricing1 = await (
+        await worker.fetch(
+          new Request("https://generative.derewah.workers.dev/pricing", {
+            headers: { [s1.header_name]: s1.header_value },
+          }),
+          env,
+        )
+      ).text();
+      const pricing2 = await (
+        await worker.fetch(
+          new Request("https://generative.derewah.workers.dev/pricing", {
+            headers: { [s2.header_name]: s2.header_value },
+          }),
+          env,
+        )
+      ).text();
+      const llms1 = await (
+        await worker.fetch(
+          new Request("https://generative.derewah.workers.dev/llms.txt", {
+            headers: { [s1.header_name]: s1.header_value },
+          }),
+          env,
+        )
+      ).text();
 
-    expect(pricing1).toContain("€3.90");
-    expect(pricing1).toContain("€0.026 / image");
-    expect(pricing1).not.toContain("€12.00");
-    expect(pricing2).toContain("€12.00");
-    expect(pricing2).toContain("€0.020 / image");
-    expect(pricing2).not.toContain("€3.90");
-    expect(llms1).toContain("€3.90");
+      const home1 = await (
+        await worker.fetch(
+          new Request("https://generative.derewah.workers.dev/", {
+            headers: { [s1.header_name]: s1.header_value },
+          }),
+          env,
+        )
+      ).text();
+      const docs1 = await (
+        await worker.fetch(new Request("https://generative.derewah.workers.dev/docs"), env)
+      ).text();
 
-    const forbidden = /\b(test|demo|mock|simulation|experiment|variant|shadow market|arctic26)\b/i;
-    expect(home1).not.toMatch(forbidden);
-    expect(pricing1).not.toMatch(forbidden);
-    expect(pricing2).not.toMatch(forbidden);
-    expect(docs1).not.toMatch(forbidden);
-    expect(llms1).not.toMatch(forbidden);
-  });
+      expect(pricing1).toContain("€3.90");
+      expect(pricing1).toContain("€0.026 / image");
+      expect(pricing1).not.toContain("€12.00");
+      expect(pricing2).toContain("€12.00");
+      expect(pricing2).toContain("€0.020 / image");
+      expect(pricing2).not.toContain("€3.90");
+      expect(llms1).toContain("€3.90");
+
+      const forbidden = /\b(test|demo|mock|simulation|experiment|variant|shadow market|arctic26)\b/i;
+      expect(home1).not.toMatch(forbidden);
+      expect(pricing1).not.toMatch(forbidden);
+      expect(pricing2).not.toMatch(forbidden);
+      expect(docs1).not.toMatch(forbidden);
+      expect(llms1).not.toMatch(forbidden);
+    },
+  );
 
   it("verifies Creem webhook signatures, enforces idempotency, stores verified Purchase, and unlocks image API", async () => {
     const secret = "whsec_unit_secret_123";
@@ -632,94 +638,100 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(p.status).toBe("paid");
   });
 
-  it("documents an agent-ready checkout and serves order status with the API key once paid", async () => {
-    const env = makeEnv();
-    const llms = await (
-      await worker.fetch(new Request("https://generative.derewah.workers.dev/llms.txt"), env)
-    ).text();
-    expect(llms).toContain("## Agent-Ready Checkout (Creem)");
-    expect(llms).toContain("/api/orders/{order_id}");
+  it.runIf(LUMENFRAME)(
+    "documents an agent-ready checkout and serves order status with the API key once paid",
+    async () => {
+      const env = makeEnv();
+      const llms = await (
+        await worker.fetch(new Request("https://generative.derewah.workers.dev/llms.txt"), env)
+      ).text();
+      expect(llms).toContain("## Agent-Ready Checkout (Creem)");
+      expect(llms).toContain("/api/orders/{order_id}");
 
-    const checkout = (await (
-      await worker.fetch(
-        new Request("https://generative.derewah.workers.dev/api/checkout", {
+      const checkout = (await (
+        await worker.fetch(
+          new Request("https://generative.derewah.workers.dev/api/checkout", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ customer_email: "buyer@example.com" }),
+          }),
+          env,
+        )
+      ).json()) as { order_id: string; order_status_url: string };
+      expect(checkout.order_status_url).toBe(
+        `https://generative.derewah.workers.dev/api/orders/${encodeURIComponent(checkout.order_id)}`,
+      );
+
+      const order = (await (await worker.fetch(new Request(checkout.order_status_url), env)).json()) as {
+        status: string;
+        api_key: string | null;
+      };
+      expect(order.status).toBe("paid");
+      expect(order.api_key).toBeTruthy();
+
+      const missing = await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/api/orders/pur_nope"),
+        env,
+      );
+      expect(missing.status).toBe(404);
+    },
+  );
+
+  it.runIf(LUMENFRAME)(
+    "dynamically generates multi-model price-grid experiments for swarms and serves every variant",
+    async () => {
+      const env = makeEnv();
+      const genRes = await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/api/internal/experiments/generate", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ customer_email: "buyer@example.com" }),
+          body: JSON.stringify({
+            name: "Swarm Round 2 Matrix",
+            seed: 202,
+            parent_experiment_id: "exp_live01",
+            currency: "EUR",
+            models: ["one_time", "credits", "subscription", "usage"],
+            price_points_cents: [190, 490],
+          }),
         }),
         env,
-      )
-    ).json()) as { order_id: string; order_status_url: string };
-    expect(checkout.order_status_url).toBe(
-      `https://generative.derewah.workers.dev/api/orders/${encodeURIComponent(checkout.order_id)}`,
-    );
+      );
+      expect(genRes.status).toBe(201);
+      const created = Experiment.parse(await genRes.json());
+      expect(created.variants).toHaveLength(8);
+      expect(created.parent_experiment_id).toBe("exp_live01");
 
-    const order = (await (await worker.fetch(new Request(checkout.order_status_url), env)).json()) as {
-      status: string;
-      api_key: string | null;
-    };
-    expect(order.status).toBe("paid");
-    expect(order.api_key).toBeTruthy();
+      // Pick a generated usage variant at €4.90 and verify session rendering
+      const usageVar = created.variants.find((v) => v.pricing_model === "usage" && v.price_cents === 490);
+      expect(usageVar).toBeDefined();
 
-    const missing = await worker.fetch(
-      new Request("https://generative.derewah.workers.dev/api/orders/pur_nope"),
-      env,
-    );
-    expect(missing.status).toBe(404);
-  });
-
-  it("dynamically generates multi-model price-grid experiments for swarms and serves every variant", async () => {
-    const env = makeEnv();
-    const genRes = await worker.fetch(
-      new Request("https://generative.derewah.workers.dev/api/internal/experiments/generate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: "Swarm Round 2 Matrix",
-          seed: 202,
-          parent_experiment_id: "exp_live01",
-          currency: "EUR",
-          models: ["one_time", "credits", "subscription", "usage"],
-          price_points_cents: [190, 490],
-        }),
-      }),
-      env,
-    );
-    expect(genRes.status).toBe(201);
-    const created = Experiment.parse(await genRes.json());
-    expect(created.variants).toHaveLength(8);
-    expect(created.parent_experiment_id).toBe("exp_live01");
-
-    // Pick a generated usage variant at €4.90 and verify session rendering
-    const usageVar = created.variants.find((v) => v.pricing_model === "usage" && v.price_cents === 490);
-    expect(usageVar).toBeDefined();
-
-    const sessRes = await worker.fetch(
-      new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          experiment_id: created.id,
-          variant_id: usageVar?.id,
-          run_id: "run_swarm99",
-        }),
-      }),
-      env,
-    );
-    expect(sessRes.status).toBe(201);
-    const sess = (await sessRes.json()) as { header_name: string; header_value: string };
-
-    const pricingHtml = await (
-      await worker.fetch(
-        new Request("https://generative.derewah.workers.dev/pricing", {
-          headers: { [sess.header_name]: sess.header_value },
+      const sessRes = await worker.fetch(
+        new Request("https://generative.derewah.workers.dev/api/internal/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            experiment_id: created.id,
+            variant_id: usageVar?.id,
+            run_id: "run_swarm99",
+          }),
         }),
         env,
-      )
-    ).text();
-    expect(pricingHtml).toContain("€4.90");
-    expect(pricingHtml).toContain("Pay-As-You-Go Meter");
-  });
+      );
+      expect(sessRes.status).toBe(201);
+      const sess = (await sessRes.json()) as { header_name: string; header_value: string };
+
+      const pricingHtml = await (
+        await worker.fetch(
+          new Request("https://generative.derewah.workers.dev/pricing", {
+            headers: { [sess.header_name]: sess.header_value },
+          }),
+          env,
+        )
+      ).text();
+      expect(pricingHtml).toContain("€4.90");
+      expect(pricingHtml).toContain("Pay-As-You-Go Meter");
+    },
+  );
 
   it("enforces Creem test mode strictly and rejects production URLs or keys", () => {
     expect(() => new CreemClient("https://api.creem.io", "creem_test_abc")).toThrow();
@@ -764,122 +776,125 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(p.amount_cents).toBe(190);
   });
 
-  it("reads active Creem price and applies DeepSeek pricing updates live to Creem and LumenFrame pages", async () => {
-    const creemCalls: Array<{ method: string; url: string; body: string | null }> = [];
-    const mockCreemFetch: typeof fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const method = (init?.method ?? "GET").toUpperCase();
-      const body = typeof init?.body === "string" ? init.body : null;
-      creemCalls.push({ method, url, body });
+  it.runIf(LUMENFRAME)(
+    "reads active Creem price and applies DeepSeek pricing updates live to Creem and LumenFrame pages",
+    async () => {
+      const creemCalls: Array<{ method: string; url: string; body: string | null }> = [];
+      const mockCreemFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = typeof init?.body === "string" ? init.body : null;
+        creemCalls.push({ method, url, body });
 
-      if (method === "GET" && url.includes("/v1/products/search")) {
-        return Response.json({
-          items: [
-            {
-              id: "prod_2ejwy6AlXZzhHQ7gGgncim",
-              name: "LumenFrame - 150 images Credit Pack",
-              price: 390,
-              currency: "EUR",
-              billing_type: "onetime",
-              billing_period: null,
-              status: "active",
-              description: "Includes 150 high-resolution API generations.",
-            },
-          ],
-        });
-      }
+        if (method === "GET" && url.includes("/v1/products/search")) {
+          return Response.json({
+            items: [
+              {
+                id: "prod_2ejwy6AlXZzhHQ7gGgncim",
+                name: "LumenFrame - 150 images Credit Pack",
+                price: 390,
+                currency: "EUR",
+                billing_type: "onetime",
+                billing_period: null,
+                status: "active",
+                description: "Includes 150 high-resolution API generations.",
+              },
+            ],
+          });
+        }
 
-      if (method === "PATCH" && url.includes("/v1/products/prod_2ejwy6AlXZzhHQ7gGgncim")) {
-        // Simulate Creem rejecting PATCH when switching billing_type -> triggers POST /v1/products fallback.
-        return new Response("billing_type immutable", { status: 400 });
-      }
+        if (method === "PATCH" && url.includes("/v1/products/prod_2ejwy6AlXZzhHQ7gGgncim")) {
+          // Simulate Creem rejecting PATCH when switching billing_type -> triggers POST /v1/products fallback.
+          return new Response("billing_type immutable", { status: 400 });
+        }
 
-      if (method === "POST" && url.endsWith("/v1/products")) {
-        const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {};
-        return Response.json({
-          id: "prod_new_usage_320",
-          name: parsed.name,
-          price: parsed.price,
-          currency: parsed.currency,
-          billing_type: parsed.billing_type,
-          billing_period: parsed.billing_period ?? null,
-          status: "active",
-          description: parsed.description,
-        });
-      }
+        if (method === "POST" && url.endsWith("/v1/products")) {
+          const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+          return Response.json({
+            id: "prod_new_usage_320",
+            name: parsed.name,
+            price: parsed.price,
+            currency: parsed.currency,
+            billing_type: parsed.billing_type,
+            billing_period: parsed.billing_period ?? null,
+            status: "active",
+            description: parsed.description,
+          });
+        }
 
-      return new Response("not found", { status: 404 });
-    };
+        return new Response("not found", { status: 404 });
+      };
 
-    const env = makeEnv({ CREEM_API_KEY: "creem_test_unit_key" });
+      const env = makeEnv({ CREEM_API_KEY: "creem_test_unit_key" });
 
-    // 1. Hook GET /api/internal/creem/active-price reads D1 + live Creem test store.
-    const activeRes = await handleMockRequest(
-      new Request("https://generative.derewah.workers.dev/api/internal/creem/active-price"),
-      env,
-      mockCreemFetch,
-    );
-    expect(activeRes.status).toBe(200);
-    const activeData = ActiveSitePrice.parse(await activeRes.json());
-    expect(activeData.active_variant.id).toBe("var_credits390");
-    expect(activeData.active_variant.price_cents).toBe(390);
-    expect(activeData.creem_configured).toBe(true);
-    expect(activeData.creem_active_product?.id).toBe("prod_2ejwy6AlXZzhHQ7gGgncim");
-    expect(activeData.creem_products).toHaveLength(1);
-
-    // 2. Hook POST /api/internal/creem/apply-price updates Creem (PATCH -> POST fallback) & LumenFrame D1.
-    const applyRes = await handleMockRequest(
-      new Request("https://generative.derewah.workers.dev/api/internal/creem/apply-price", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          pricing_model: "usage",
-          price_cents: 320,
-          currency: "EUR",
-          units_included: 120,
-          unit: "120 metered images",
-          billing_period: null,
-          rationale: "Swarm preferred usage pricing after fal.ai cut to €0.03/img.",
-          updated_by: "verda:deepseek-4-1-flash-1017",
-          creem_strategy: "auto",
-        }),
-      }),
-      env,
-      mockCreemFetch,
-    );
-    expect(applyRes.status).toBe(200);
-    const applied = ApplyPriceResponse.parse(await applyRes.json());
-    expect(applied.creem_action).toBe("created");
-    expect(applied.active_variant.price_cents).toBe(320);
-    expect(applied.active_variant.pricing_model).toBe("usage");
-    expect(applied.active_variant.creem_product_id).toBe("prod_new_usage_320");
-    expect(creemCalls.some((c) => c.method === "PATCH")).toBe(true);
-    expect(creemCalls.some((c) => c.method === "POST" && c.url.endsWith("/v1/products"))).toBe(true);
-
-    // 3. LumenFrame public /pricing & /llms.txt immediately reflect the newly applied active price!
-    const livePricingHtml = await (
-      await handleMockRequest(
-        new Request("https://generative.derewah.workers.dev/pricing"),
+      // 1. Hook GET /api/internal/creem/active-price reads D1 + live Creem test store.
+      const activeRes = await handleMockRequest(
+        new Request("https://generative.derewah.workers.dev/api/internal/creem/active-price"),
         env,
         mockCreemFetch,
-      )
-    ).text();
-    expect(livePricingHtml).toContain("€3.20");
-    expect(livePricingHtml).toContain("Pay-As-You-Go Meter");
-    expect(livePricingHtml).not.toContain("€3.90");
-    expect(livePricingHtml).toContain("Dynamic price");
-    expect(livePricingHtml).toMatch(/class="dyn-value num">€0\.\d{3}</);
+      );
+      expect(activeRes.status).toBe(200);
+      const activeData = ActiveSitePrice.parse(await activeRes.json());
+      expect(activeData.active_variant.id).toBe("var_credits390");
+      expect(activeData.active_variant.price_cents).toBe(390);
+      expect(activeData.creem_configured).toBe(true);
+      expect(activeData.creem_active_product?.id).toBe("prod_2ejwy6AlXZzhHQ7gGgncim");
+      expect(activeData.creem_products).toHaveLength(1);
 
-    // 4. History endpoint returns the audit record.
-    const histRes = await handleMockRequest(
-      new Request("https://generative.derewah.workers.dev/api/internal/creem/history"),
-      env,
-      mockCreemFetch,
-    );
-    expect(histRes.status).toBe(200);
-    const histJson = (await histRes.json()) as { history: Array<{ id: string; new_price_cents: number }> };
-    expect(histJson.history).toHaveLength(1);
-    expect(histJson.history[0]?.id).toBe(applied.history_id);
-    expect(histJson.history[0]?.new_price_cents).toBe(320);
-  });
+      // 2. Hook POST /api/internal/creem/apply-price updates Creem (PATCH -> POST fallback) & LumenFrame D1.
+      const applyRes = await handleMockRequest(
+        new Request("https://generative.derewah.workers.dev/api/internal/creem/apply-price", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            pricing_model: "usage",
+            price_cents: 320,
+            currency: "EUR",
+            units_included: 120,
+            unit: "120 metered images",
+            billing_period: null,
+            rationale: "Swarm preferred usage pricing after fal.ai cut to €0.03/img.",
+            updated_by: "verda:deepseek-4-1-flash-1017",
+            creem_strategy: "auto",
+          }),
+        }),
+        env,
+        mockCreemFetch,
+      );
+      expect(applyRes.status).toBe(200);
+      const applied = ApplyPriceResponse.parse(await applyRes.json());
+      expect(applied.creem_action).toBe("created");
+      expect(applied.active_variant.price_cents).toBe(320);
+      expect(applied.active_variant.pricing_model).toBe("usage");
+      expect(applied.active_variant.creem_product_id).toBe("prod_new_usage_320");
+      expect(creemCalls.some((c) => c.method === "PATCH")).toBe(true);
+      expect(creemCalls.some((c) => c.method === "POST" && c.url.endsWith("/v1/products"))).toBe(true);
+
+      // 3. LumenFrame public /pricing & /llms.txt immediately reflect the newly applied active price!
+      const livePricingHtml = await (
+        await handleMockRequest(
+          new Request("https://generative.derewah.workers.dev/pricing"),
+          env,
+          mockCreemFetch,
+        )
+      ).text();
+      expect(livePricingHtml).toContain("€3.20");
+      expect(livePricingHtml).toContain("Pay-As-You-Go Meter");
+      expect(livePricingHtml).not.toContain("€3.90");
+      expect(livePricingHtml).toContain("Dynamic price");
+      expect(livePricingHtml).toMatch(/class="dyn-value num">€0\.\d{3}</);
+
+      // 4. History endpoint returns the audit record.
+      const histRes = await handleMockRequest(
+        new Request("https://generative.derewah.workers.dev/api/internal/creem/history"),
+        env,
+        mockCreemFetch,
+      );
+      expect(histRes.status).toBe(200);
+      const histJson = (await histRes.json()) as { history: Array<{ id: string; new_price_cents: number }> };
+      expect(histJson.history).toHaveLength(1);
+      expect(histJson.history[0]?.id).toBe(applied.history_id);
+      expect(histJson.history[0]?.new_price_cents).toBe(320);
+    },
+  );
 });
