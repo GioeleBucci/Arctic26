@@ -63,6 +63,16 @@ interface SwarmRunRow {
   tokens_out: number | null;
 }
 
+function experimentVariants(payloadJson: string | undefined): unknown[] {
+  if (!payloadJson) return [];
+  try {
+    const parsed = JSON.parse(payloadJson) as { variants?: unknown };
+    return Array.isArray(parsed.variants) ? parsed.variants : [];
+  } catch {
+    return [];
+  }
+}
+
 async function fetchRoom(
   env: EstimateEnv,
   experimentId: string,
@@ -102,9 +112,9 @@ export async function loadRunEstimate(
   const [room, expRow, variantRows, purchaseRows, runRows] = await Promise.all([
     fetchRoom(env, experimentId, fetchImpl),
     db
-      .prepare("SELECT status, expected_runs FROM swarm_experiments WHERE id = ?")
+      .prepare("SELECT status, expected_runs, payload_json FROM swarm_experiments WHERE id = ?")
       .bind(experimentId)
-      .first<{ status: string; expected_runs: number }>()
+      .first<{ status: string; expected_runs: number; payload_json: string }>()
       .catch(() => null),
     db
       .prepare("SELECT * FROM mock_variants WHERE experiment_id = ?")
@@ -131,10 +141,18 @@ export async function loadRunEstimate(
       .catch(() => [] as SwarmRunRow[]),
   ]);
 
+  // The swarm's experiment record is the source of truth. Variant ids repeat across experiments, so a
+  // later experiment re-registers them in mock_variants under its own id.
   const variants: Variant[] = [];
-  for (const row of variantRows) {
-    const parsed = Variant.safeParse(row);
+  for (const raw of experimentVariants(expRow?.payload_json)) {
+    const parsed = Variant.safeParse(raw);
     if (parsed.success) variants.push(parsed.data);
+  }
+  if (variants.length === 0) {
+    for (const row of variantRows) {
+      const parsed = Variant.safeParse(row);
+      if (parsed.success) variants.push(parsed.data);
+    }
   }
   if (variants.length === 0 && room?.init) variants.push(...room.init.variants);
   if (variants.length === 0) return null;
