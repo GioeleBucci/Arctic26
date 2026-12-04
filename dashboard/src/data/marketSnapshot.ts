@@ -1,4 +1,4 @@
-import { Competitor, MarketRecord, type PricingModel } from "@arctic/contracts";
+import { type AgentRun, Competitor, MarketRecord, type PricingModel } from "@arctic/contracts";
 import type { CompetitorSpec, TimeMilestone } from "./marketField.ts";
 
 export const MARKET_API_BASE = "https://arctic26-market.derewah.workers.dev";
@@ -469,4 +469,76 @@ export async function triggerControlledPriceCut(reset = false): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(reset ? { reset: true } : {}),
   });
+}
+
+export interface KeenableVendorInsight {
+  vendor_name: string;
+  competitor: Competitor | null;
+  discovered_now: boolean;
+  chosen_count: number;
+  seen_count: number;
+  share_of_runs_pct: number;
+  latest_pricing: {
+    currency: string;
+    plan_name: string;
+    price_cents: number;
+    unit: string;
+    source: MarketRecord["source"];
+    observed_at: string;
+    source_url: string | null;
+  } | null;
+  recent_events: Array<{
+    id: string;
+    kind: MarketRecord["kind"];
+    title: string;
+    observed_at: string;
+    source: MarketRecord["source"];
+    source_url: string | null;
+  }>;
+  agent_reasons: string[];
+  explanation: string;
+}
+
+export interface KeenableEnrichResponse {
+  ok: boolean;
+  experiment_ids: string[];
+  summary: {
+    total_runs: number;
+    bought_target: number;
+    bought_competitor: number;
+    built_it_myself: number;
+    gave_up: number;
+    target_share_pct: number;
+    unique_competitors_seen: number;
+    new_competitors_discovered: number;
+    new_records_written: number;
+  };
+  insights: KeenableVendorInsight[];
+  errors: string[];
+}
+
+/**
+ * Sends completed post-simulation `AgentRun[]` records to `arctic26-market` (`POST /api/enrich-from-runs`)
+ * so Keenable discovers any new rivals surfaced by the swarm and returns causal justifications.
+ */
+export async function enrichMarketFromRuns(
+  runs: AgentRun[],
+  options?: { maxNewVendors?: number; includeTimeMachine?: boolean },
+): Promise<KeenableEnrichResponse> {
+  const res = await fetch(`${MARKET_API_BASE}/api/enrich-from-runs`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      runs,
+      max_new_vendors: options?.maxNewVendors ?? 4,
+      include_time_machine: options?.includeTimeMachine ?? true,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`market enrich HTTP ${res.status}`);
+  }
+  return (await res.json()) as KeenableEnrichResponse;
 }

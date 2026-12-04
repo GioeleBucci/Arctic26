@@ -1,4 +1,5 @@
 import type { LiveTelemetry, TriedPricePoint } from "../data/liveOptimizer.ts";
+import type { KeenableEnrichResponse } from "../data/marketSnapshot.ts";
 
 interface SwarmVisualizationsProps {
   telemetry: LiveTelemetry;
@@ -12,6 +13,11 @@ interface SwarmVisualizationsProps {
   realOnly?: boolean;
   boatNote: string | null;
   onLaunchBoatBatch: () => void;
+  keenableEnrich?: KeenableEnrichResponse | null;
+  keenableEnrichLoading?: boolean;
+  keenableEnrichError?: string | null;
+  completedRunsCount?: number;
+  onRefreshKeenableEnrich?: () => void;
 }
 
 function fmtCompact(n: number): string {
@@ -32,6 +38,11 @@ export function SwarmVisualizations({
   realOnly = false,
   boatNote,
   onLaunchBoatBatch,
+  keenableEnrich = null,
+  keenableEnrichLoading = false,
+  keenableEnrichError = null,
+  completedRunsCount = 0,
+  onRefreshKeenableEnrich,
 }: SwarmVisualizationsProps) {
   const accent = isConverged ? "#0B6E5B" : "#1D4ED8";
 
@@ -171,6 +182,91 @@ export function SwarmVisualizations({
               )}
             </div>
           </div>
+        </div>
+
+        {/* 04 · POST-SIMULATION KEENABLE MARKET JUSTIFICATION */}
+        <div className="viz-card keenable-justify-card">
+          <div className="viz-head mono">
+            <strong>KEENABLE MARKET JUSTIFICATION</strong>
+            <div className="kj-head-actions">
+              <span>
+                {keenableEnrichLoading
+                  ? "ANALYZING AGENT RUNS WITH KEENABLE…"
+                  : keenableEnrich
+                    ? `${keenableEnrich.summary.unique_competitors_seen} RIVALS PROFILED · +${keenableEnrich.summary.new_competitors_discovered} NEWLY DISCOVERED`
+                    : "POST-RUN CAUSAL ATTRIBUTION"}
+              </span>
+              {onRefreshKeenableEnrich && completedRunsCount > 0 ? (
+                <button
+                  type="button"
+                  className="kj-refresh-btn mono"
+                  disabled={keenableEnrichLoading}
+                  onClick={onRefreshKeenableEnrich}
+                >
+                  {keenableEnrichLoading ? "Syncing…" : "Re-justify →"}
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {keenableEnrichError ? (
+            <div className="kj-empty mono">Keenable enrichment unavailable: {keenableEnrichError}</div>
+          ) : !keenableEnrich || keenableEnrich.insights.length === 0 ? (
+            <div className="kj-empty mono">
+              {keenableEnrichLoading
+                ? "Profiling rivals discovered by buyer agents via Keenable Search, Fetch & Time Machine…"
+                : "Awaiting completed Boat/Verda AgentRun[] results — once agents settle, Keenable profiles every rival they chose and justifies why market share moved."}
+            </div>
+          ) : (
+            <div className="kj-body">
+              <div className="kj-summary mono">
+                <span>
+                  TARGET SHARE: <strong>{keenableEnrich.summary.target_share_pct}%</strong> (
+                  {keenableEnrich.summary.bought_target}/{keenableEnrich.summary.total_runs})
+                </span>
+                <span>
+                  BOUGHT RIVAL: <strong>{keenableEnrich.summary.bought_competitor}</strong>
+                </span>
+                <span>
+                  NEW RIVALS INDEXED: <strong>{keenableEnrich.summary.new_competitors_discovered}</strong>
+                </span>
+              </div>
+
+              <div className="kj-grid">
+                {keenableEnrich.insights.map((ins) => (
+                  <div key={ins.vendor_name} className="kj-item">
+                    <div className="kj-item-top mono">
+                      <div className="kj-vendor">
+                        <strong>{ins.vendor_name}</strong>
+                        {ins.discovered_now ? <span className="kj-badge-new">NEW VIA SWARM</span> : null}
+                      </div>
+                      <span className="kj-share">
+                        {ins.chosen_count > 0
+                          ? `${ins.chosen_count} bought (${ins.share_of_runs_pct}%)`
+                          : `${ins.seen_count} compared`}
+                      </span>
+                    </div>
+
+                    <p className="kj-explain">{ins.explanation}</p>
+
+                    {ins.latest_pricing ? (
+                      <div className="kj-price mono">
+                        <span>
+                          {ins.latest_pricing.plan_name}: {(ins.latest_pricing.price_cents / 100).toFixed(2)}{" "}
+                          {ins.latest_pricing.currency}/{ins.latest_pricing.unit}
+                        </span>
+                        <span className="kj-src">{ins.latest_pricing.source}</span>
+                      </div>
+                    ) : null}
+
+                    {ins.agent_reasons.length > 0 ? (
+                      <div className="kj-quote">“{ins.agent_reasons[0]}”</div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>

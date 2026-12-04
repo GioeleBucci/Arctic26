@@ -28,7 +28,9 @@ import {
 } from "./data/marketField.ts";
 import {
   buildCompetitorsFromSnapshot,
+  enrichMarketFromRuns,
   fetchMarketSnapshot,
+  type KeenableEnrichResponse,
   LIVE_START_UTC,
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
@@ -125,6 +127,10 @@ export function App() {
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState<string | null>(null);
   const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [keenableEnrich, setKeenableEnrich] = useState<KeenableEnrichResponse | null>(null);
+  const [keenableEnrichLoading, setKeenableEnrichLoading] = useState<boolean>(false);
+  const [keenableEnrichError, setKeenableEnrichError] = useState<string | null>(null);
+  const lastEnrichedSigRef = useRef<string>("");
 
   const glideRafRef = useRef<number>(0);
   const kickoffTimeoutRef = useRef<number>(0);
@@ -783,7 +789,39 @@ export function App() {
   );
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
+  const completedRuns = useMemo(() => displayableRuns.filter((r) => r.outcome !== null), [displayableRuns]);
   const liveBoatCompleted = swarm.selectedRuns.filter((r) => r.outcome !== null).length;
+
+  const triggerKeenableJustification = useCallback(
+    async (runsToEnrich: typeof completedRuns, force = false) => {
+      if (runsToEnrich.length === 0) return;
+      const sig = runsToEnrich.map((r) => `${r.id}:${r.outcome ?? ""}:${r.chosen_vendor ?? ""}`).join("|");
+      if (!force && sig === lastEnrichedSigRef.current) return;
+      lastEnrichedSigRef.current = sig;
+      setKeenableEnrichLoading(true);
+      setKeenableEnrichError(null);
+      try {
+        const res = await enrichMarketFromRuns(runsToEnrich, {
+          maxNewVendors: 4,
+          includeTimeMachine: true,
+        });
+        setKeenableEnrich(res);
+        if (res.summary.new_competitors_discovered > 0 || res.summary.new_records_written > 0) {
+          void refreshMarket();
+        }
+      } catch (err) {
+        setKeenableEnrichError(err instanceof Error ? err.message : "Keenable justification failed");
+      } finally {
+        setKeenableEnrichLoading(false);
+      }
+    },
+    [refreshMarket],
+  );
+
+  useEffect(() => {
+    if (!isMarket || completedRuns.length === 0) return;
+    void triggerKeenableJustification(completedRuns, false);
+  }, [isMarket, completedRuns, triggerKeenableJustification]);
 
   const boatStatusSummary = useMemo(() => {
     const runState = persistent.run;
@@ -1260,6 +1298,11 @@ export function App() {
           realOnly={isMarket}
           boatNote={boatLaunchNote}
           onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
+          keenableEnrich={keenableEnrich}
+          keenableEnrichLoading={keenableEnrichLoading}
+          keenableEnrichError={keenableEnrichError}
+          completedRunsCount={completedRuns.length}
+          onRefreshKeenableEnrich={() => void triggerKeenableJustification(completedRuns, true)}
         />
       ) : null}
     </div>

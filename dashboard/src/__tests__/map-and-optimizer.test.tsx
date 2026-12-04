@@ -370,3 +370,83 @@ describe("Break-even cost floor", () => {
     }
   });
 });
+
+describe("SwarmVisualizations Keenable post-run justification", () => {
+  it("renders causal rival insights, newly discovered swarm badges, and live Keenable pricing", () => {
+    const telemetry = buildLiveTelemetry(
+      1,
+      1,
+      25,
+      { pricePerImg: 0.026, packImages: 150, billingMode: "credits" },
+      63,
+      MOCK_COMPETITORS,
+      LIVE_SCALE,
+      0,
+      [],
+      true,
+      true,
+      1,
+    );
+    const html = renderToStaticMarkup(
+      <SwarmVisualizations
+        telemetry={telemetry}
+        triedHistory={[]}
+        agentTarget={25}
+        youPct={60}
+        verifiedOrdersCount={1}
+        isRunning={false}
+        isConverged={true}
+        swarmOnline={true}
+        realOnly={true}
+        boatNote={null}
+        onLaunchBoatBatch={() => {}}
+        completedRunsCount={3}
+        keenableEnrich={{
+          ok: true,
+          experiment_ids: ["exp_live01"],
+          summary: {
+            total_runs: 3,
+            bought_target: 1,
+            bought_competitor: 2,
+            built_it_myself: 0,
+            gave_up: 0,
+            target_share_pct: 33,
+            unique_competitors_seen: 1,
+            new_competitors_discovered: 1,
+            new_records_written: 2,
+          },
+          insights: [
+            {
+              vendor_name: "Together AI",
+              competitor: null,
+              discovered_now: true,
+              chosen_count: 2,
+              seen_count: 2,
+              share_of_runs_pct: 67,
+              latest_pricing: {
+                currency: "USD",
+                plan_name: "FLUX.1 API",
+                price_cents: 2,
+                unit: "image",
+                source: "keenable_fetch",
+                observed_at: "2026-12-04T09:00:00Z",
+                source_url: "https://www.together.ai/pricing",
+              },
+              recent_events: [],
+              agent_reasons: ["Together AI charges $0.02/image with no monthly subscription."],
+              explanation:
+                "2 of 3 buyer agents (67%) chose Together AI. Keenable (keenable_fetch) records FLUX.1 API at 0.02 USD/image.",
+            },
+          ],
+          errors: [],
+        }}
+      />,
+    );
+
+    expect(html).toContain("KEENABLE MARKET JUSTIFICATION");
+    expect(html).toContain("Together AI");
+    expect(html).toContain("NEW VIA SWARM");
+    expect(html).toContain("keenable_fetch");
+    expect(html).toContain("0.02 USD/image");
+  });
+});

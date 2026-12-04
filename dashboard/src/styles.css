@@ -2002,3 +2002,137 @@ button {
   font-size: 11px;
   color: var(--slate);
 }
+
+/* 04 · Post-Simulation Keenable Market Justification */
+.keenable-justify-card {
+  margin-top: 18px;
+}
+
+.kj-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kj-refresh-btn {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  color: var(--cobalt);
+  border-radius: 4px;
+}
+
+.kj-refresh-btn:hover:not(:disabled) {
+  border-color: var(--cobalt);
+  background: var(--snow);
+}
+
+.kj-refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.kj-empty {
+  padding: 18px 20px;
+  font-size: 11.5px;
+  color: var(--slate);
+  line-height: 1.5;
+}
+
+.kj-body {
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kj-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  font-size: 11px;
+  color: var(--slate);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.kj-summary strong {
+  color: var(--fjord);
+}
+
+.kj-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.kj-item {
+  border: 1px solid var(--line);
+  background: var(--snow);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kj-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.kj-vendor {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fjord);
+}
+
+.kj-badge-new {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  background: var(--cobalt);
+  color: var(--white);
+  letter-spacing: 0.06em;
+}
+
+.kj-share {
+  color: var(--cobalt);
+  font-weight: 600;
+}
+
+.kj-explain {
+  font-size: 12.5px;
+  color: var(--fjord);
+  line-height: 1.45;
+}
+
+.kj-price {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  padding: 6px 8px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  color: var(--slate);
+}
+
+.kj-src {
+  color: var(--pine);
+  font-weight: 600;
+}
+
+.kj-quote {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--slate);
+  line-height: 1.4;
+}
