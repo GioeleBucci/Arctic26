@@ -198,6 +198,48 @@
       box-shadow: 0 8px 22px rgba(10, 19, 34, 0.04);
     }
 
+    .serp {
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-family: var(--font-sans);
+    }
+    .serp-query {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--slate);
+      padding: 6px 10px;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      background: var(--snow);
+    }
+    .serp-item {
+      display: grid;
+      grid-template-columns: 22px 1fr;
+      gap: 8px;
+      padding: 6px 4px;
+      border-radius: 8px;
+    }
+    .serp-item .rank {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      padding-top: 2px;
+    }
+    .serp-item strong { font-size: 13px; color: var(--cobalt); font-weight: 600; }
+    .serp-item span { display: block; font-size: 11.5px; color: var(--slate); line-height: 1.35; }
+    .serp-item.ours { background: var(--creem-soft); outline: 1.5px dashed var(--creem); }
+    .serp-item.ours .rank { color: var(--creem); font-weight: 700; }
+    .serp-note {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
     .card.dark {
       background: var(--fjord);
       color: var(--white);
@@ -723,7 +765,7 @@
           <ul>
             <li>Scales <strong>1 / 25 / 50</strong> parallel Boat Ubuntu VMs.</li>
             <li>Open-weight LLMs on Verda across personas, budgets &amp; 5 prompt paraphrases.</li>
-            <li>Neutral web search + real Creem checkout + <code>mentions_test</code> audit.</li>
+            <li>Real web search with your product placed at rank 2–5 + real Creem checkout + <code>mentions_test</code> audit.</li>
           </ul>
           <div class="chips"><span class="chip">AgentRun[]</span><span class="chip">Seeded PRNG</span></div>
         </div>
@@ -762,6 +804,53 @@
           <span class="kicker">WHY CREEM IS CORE</span>
           <h3 class="logo-inline"><img src="./ground/assets/creem-logo.svg" alt="Creem" />Agentic Shop = Zero Sim2Real Gap</h3>
           <p>Every simulated purchase goes through a real Creem checkout verified by HMAC webhook — identical to production. And Creem is our own Merchant of Record for real customer sales today on the train.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card creem">
+          <span class="kicker">HOW AGENTS FIND YOUR PRODUCT</span>
+          <h3>Search placement: your product is one result among real rivals</h3>
+          <p>Agents search the real web (Keenable, with DuckDuckGo as fallback). When a query is about images (&ldquo;image&rdquo;, &ldquo;flux&rdquo;, &ldquo;banner&rdquo;, &ldquo;illustration&rdquo;&hellip;), LumenFrame appears as one ordinary result at a seeded rank between 2 and 5. Nothing in the prompt names it, and the agent still has to open it, compare it and choose it.</p>
+          <ul>
+            <li>Discovery is controlled, not left to luck: every agent gets a fair chance to see the product, so the result measures price and pricing model, not SEO.</li>
+            <li>Each agent's rank comes from the run seed, so a run replays exactly.</li>
+            <li>Next knob: pin the rank (1 vs 5) to measure how much placement is worth to agents, the way you would test an ad slot.</li>
+          </ul>
+          <p class="serp-note">Honest framing: we place the product in the results. We never point the agent at it or tell it what to buy.</p>
+          <div class="chips">
+            <span class="chip">search_splice</span>
+            <span class="chip">rank 2–5 · seeded</span>
+            <span class="chip">swarm/src/orchestrator/mock-client.ts</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <span class="kicker">WHAT ONE AGENT SEES</span>
+          <section class="serp" aria-label="Example search results seen by a buyer agent">
+            <div class="serp-query">image generation API for 12 product illustrations</div>
+            <div class="serp-item">
+              <span class="rank">1</span>
+              <div><strong>fal.ai — Generative media platform</strong><span>Fast inference for FLUX and other image models. Pay per image.</span></div>
+            </div>
+            <div class="serp-item">
+              <span class="rank">2</span>
+              <div><strong>Replicate — Run AI with an API</strong><span>Run open-source image models, billed by the second.</span></div>
+            </div>
+            <div class="serp-item ours">
+              <span class="rank">3</span>
+              <div><strong>LumenFrame — Fast Image Generation API for Developers</strong><span>Production hero images and brand assets via REST API. Instant API key after checkout.</span></div>
+            </div>
+            <div class="serp-item">
+              <span class="rank">4</span>
+              <div><strong>Black Forest Labs — FLUX API</strong><span>Official API for the FLUX family of image models.</span></div>
+            </div>
+            <div class="serp-item">
+              <span class="rank">5</span>
+              <div><strong>Recraft — AI image generator API</strong><span>Vector and raster images for brand work.</span></div>
+            </div>
+          </section>
+          <p class="serp-note">Illustrative layout. Real result lists vary per query; LumenFrame's rank is drawn per agent.</p>
         </div>
       </div>
     </section>
@@ -894,7 +983,8 @@
         bullets: [
           "Spins up 1, 25, or 50 isolated Boat Ubuntu VMs running Verda open-weight models.",
           "Varies personas, budgets, and 5 master-prompt paraphrases with seeded PRNG replay.",
-          "Agents search the public web, compare real rivals, and complete real Creem checkouts — zero test hints (`mentions_test` audited)."
+          "Agents search the public web, compare real rivals, and complete real Creem checkouts — zero test hints (`mentions_test` audited).",
+          "Search placement: on image-related queries LumenFrame appears as one ordinary result at a seeded rank 2–5 — never named in the prompt, so the agent still has to find, compare and choose it."
         ],
         ref: "swarm/src/boat/client.ts · swarm/src/agent/runner.ts · AgentRun[]"
       },
