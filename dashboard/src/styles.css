@@ -249,26 +249,20 @@ button {
   transform: translateY(-1px);
 }
 
-/* "Run on your product": opens the visitor's coding agent with the setup prompt (RunOnYourProduct.tsx). */
+/* "Calibrate your product": a hero button that opens a popup of coding agents (RunOnYourProduct.tsx). */
 .ryp {
   position: relative;
   margin-top: 18px;
 }
 
-.ryp-split {
-  display: inline-flex;
-  border: 1.5px solid var(--fjord);
-  background: rgba(255, 255, 255, 0.96);
-}
-
-.ryp-main,
-.ryp-caret {
+.ryp-open {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  height: 36px;
-  border: none;
-  background: transparent;
+  gap: 10px;
+  height: 38px;
+  padding: 0 16px;
+  border: 1.5px solid var(--fjord);
+  background: rgba(255, 255, 255, 0.96);
   color: var(--fjord);
   font-size: 12px;
   font-weight: 600;
@@ -279,99 +273,198 @@ button {
     color 140ms ease;
 }
 
-.ryp-main {
-  padding: 0 14px;
-}
-
-.ryp-caret {
-  padding: 0 10px;
-  border-left: 1.5px solid var(--fjord);
-}
-
-.ryp-caret-icon {
-  transition: transform 200ms ease;
-}
-
-.ryp.is-open .ryp-caret-icon {
-  transform: rotate(180deg);
-}
-
-.ryp-main:hover,
-.ryp-caret:hover,
-.ryp.is-open .ryp-caret {
+.ryp-open:hover {
   background: var(--fjord);
   color: var(--white);
 }
 
-.ryp-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 40;
-  width: 280px;
-  padding: 10px 0 6px;
+.ryp-open-mark {
+  image-rendering: pixelated;
+}
+
+.ryp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(10, 19, 34, 0.38);
+  backdrop-filter: blur(3px);
+  animation: ryp-fade 200ms ease both;
+}
+
+.ryp-modal {
+  position: relative;
+  width: min(620px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 28px 28px 24px;
   background: var(--white);
-  border: 1px solid var(--line-strong);
-  box-shadow: 0 14px 40px rgba(10, 19, 34, 0.14);
+  border: 1.5px solid var(--fjord);
+  box-shadow: 0 30px 80px rgba(10, 19, 34, 0.28);
   text-align: left;
+  animation: ryp-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.ryp-menu-heading {
-  padding: 0 14px 4px;
-  font-size: 10.5px;
-  letter-spacing: 0.1em;
-  color: var(--fjord);
-  font-weight: 600;
+@keyframes ryp-fade {
+  from {
+    opacity: 0;
+  }
 }
 
-.ryp-menu-note {
-  padding: 0 14px 10px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--slate);
+@keyframes ryp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
 }
 
-.ryp-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 14px;
+.ryp-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
   border: none;
   background: transparent;
-  color: var(--fjord);
-  font-size: 13px;
-  text-align: left;
+  color: var(--slate);
+  font-size: 22px;
+  line-height: 1;
   cursor: pointer;
 }
 
-.ryp-item:hover {
-  background: var(--ice);
+.ryp-close:hover {
+  color: var(--fjord);
 }
 
-.ryp-item-mark {
-  flex-shrink: 0;
-  color: var(--slate);
-}
-
-.ryp-item-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-}
-
-.ryp-item-hint {
-  font-size: 11px;
+.ryp-kicker {
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
   color: var(--muted);
 }
 
-.ryp-item-check {
+.ryp-title {
+  margin: 6px 0 8px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fjord);
+}
+
+.ryp-note {
+  margin: 0 0 20px;
+  max-width: 50ch;
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--slate);
-  font-size: 12px;
+}
+
+.ryp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ryp-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  color: var(--fjord);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.ryp-tile:hover {
+  border-color: var(--fjord);
+  background: var(--ice);
+  transform: translateY(-1px);
+}
+
+.ryp-tile.is-last {
+  border-color: var(--fjord);
+  box-shadow: inset 0 0 0 1px var(--fjord);
+}
+
+.ryp-tile-mark {
+  flex-shrink: 0;
+}
+
+.ryp-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ryp-tile-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ryp-tile-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ryp-tile-tag {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--slate);
+}
+
+.ryp-prompt {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  background: var(--ice);
+}
+
+.ryp-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.ryp-copy {
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  color: var(--fjord);
+  font-size: 10.5px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.ryp-copy:hover {
+  border-color: var(--fjord);
+}
+
+.ryp-prompt-body {
+  margin: 0;
+  max-height: 120px;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--slate);
+  white-space: pre-wrap;
 }
 
 @media (max-width: 760px) {
