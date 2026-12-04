@@ -592,6 +592,10 @@ function createPersistentRunStubDb(purchases: Array<Record<string, unknown>> = [
                 stopped_at: String(boundArgs[1]),
               };
             }
+          } else if (sql.includes("UPDATE dashboard_run") && sql.includes("SET phase = 'confirmed'")) {
+            if (row && row.active === 1) {
+              row = { ...row, phase: "confirmed", boat_status: "done", updated_at: String(boundArgs[0]) };
+            }
           } else if (sql.includes("UPDATE dashboard_run") && sql.includes("WHERE id = ? AND active = 1")) {
             if (row && row.active === 1) {
               row = {
@@ -636,6 +640,36 @@ function createPersistentRunStubDb(purchases: Array<Record<string, unknown>> = [
 }
 
 describe("arctic26-dashboard single persistent run API", () => {
+  it("stops a running swarm into a confirmed run that stays open to show its results", async () => {
+    const env: Env = { DB: createPersistentRunStubDb([]) };
+    const origin = "https://arctic26-dashboard.derewah.workers.dev";
+    const before = await handleDashboardRequest(
+      new Request(`${origin}/api/run/finish`, { method: "POST" }),
+      env,
+    );
+    expect(before.status).toBe(409);
+
+    await handleDashboardRequest(
+      new Request(`${origin}/api/run/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataMode: "mock", agentTarget: 25, boatStatus: "running" }),
+      }),
+      env,
+    );
+    const finishRes = await handleDashboardRequest(
+      new Request(`${origin}/api/run/finish`, { method: "POST" }),
+      env,
+    );
+    expect(finishRes.status).toBe(200);
+    const finished = (await finishRes.json()) as {
+      run: { active: boolean; phase: string; boatStatus: string };
+    };
+    expect(finished.run.active).toBe(true);
+    expect(finished.run.phase).toBe("confirmed");
+    expect(finished.run.boatStatus).toBe("done");
+  });
+
   it("tracks one persistent run lifecycle (inactive -> active -> patched -> stopped) and blocks duplicate starts", async () => {
     const db = createPersistentRunStubDb([
       {

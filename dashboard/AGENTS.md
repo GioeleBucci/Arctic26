@@ -26,6 +26,9 @@ TypeScript.
   mode) and the storefront, then posts it to the profile's `offer.price_hook_url` when one is set
   (`runHooks` and `notifyPriceHook` in `worker/index.ts`). With "recalibrate hourly" on, the cron in
   `wrangler.jsonc` starts a new run every hour, so the price stays calibrated without anyone watching.
+- Stop run: while a live swarm runs, "Stop run" calls `POST /api/run/finish`. The run is confirmed
+  with the results so far, exactly like a natural finish (replay saved, price calibrated), and the
+  calibration popup opens. A confirmed run's price is frozen. Every page load starts on the hero.
 - The run estimate: `GET /api/run` returns the backend's price, progress, credits and tokens for a live run
   (`worker/estimate.ts`, `src/data/runEstimate.ts`). The client never computes the live price itself.
 - The live view: in Market DB mode the herd and pipeline follow the live room

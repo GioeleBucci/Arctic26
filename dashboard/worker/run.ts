@@ -267,6 +267,8 @@ async function syncRunFromEstimate(
   row: DashboardRunDbRow,
   estimate: RunEstimate,
 ): Promise<DashboardRunDbRow> {
+  // A confirmed run keeps its result: agents still finishing in their VMs cannot move the price.
+  if (row.phase === "confirmed") return row;
   const offer = estimate.offer;
   const priceMilli = offer ? Math.max(1, Math.round(offer.pricePerImg * 1000)) : row.price_per_img_milli_eur;
   const packImages = offer?.packImages ?? row.pack_images;
@@ -334,6 +336,30 @@ async function syncRunFromEstimate(
     )
     .run();
   return (await readPrimaryRow(db)) ?? row;
+}
+
+/**
+ * Applies a fresh estimate to the run row. On the step into "confirmed" it saves the replay and runs
+ * the confirm hooks (price calibration) once; nobody has to press a button.
+ */
+async function settleRun(
+  env: EstimateEnv,
+  row: DashboardRunDbRow,
+  estimate: RunEstimate,
+  hooks: RunHooks,
+  fetchImpl: typeof fetch,
+): Promise<DashboardRunDbRow> {
+  const wasConfirmed = row.phase === "confirmed";
+  const next = await syncRunFromEstimate(env.DB, row, estimate);
+  if (!wasConfirmed && next.phase === "confirmed" && next.swarm_experiment_id) {
+    await autoSaveReplay(env, next, fetchImpl);
+    try {
+      await hooks.onRunConfirmed?.(next.swarm_experiment_id, estimate);
+    } catch {
+      // The run stays confirmed; the price can be calibrated by the next run.
+    }
+  }
+  return next;
 }
 
 /** Saves the run's replay unless it already has one. A failed save never blocks the run itself. */
@@ -413,24 +439,35 @@ export async function handlePersistentRunRequest(
     if (row?.active === 1 && row.data_mode === "market" && row.swarm_experiment_id) {
       try {
         estimate = await loadRunEstimate(env, row.swarm_experiment_id, unitCostOf(row), fetchImpl);
-        if (estimate) {
-          const wasConfirmed = row.phase === "confirmed";
-          row = await syncRunFromEstimate(db, row, estimate);
-          // A finished run saves its own replay once; nobody has to press a button.
-          if (!wasConfirmed && row.phase === "confirmed" && row.swarm_experiment_id) {
-            await autoSaveReplay(env, row, fetchImpl);
-            try {
-              await hooks.onRunConfirmed?.(row.swarm_experiment_id, estimate);
-            } catch {
-              // The run stays confirmed; the price can be calibrated by the next run.
-            }
-          }
-        }
+        if (estimate) row = await settleRun(env, row, estimate, hooks, fetchImpl);
       } catch {
         estimate = null;
       }
     }
     return jsonNoStore({ run: row ? rowToRunState(row) : createIdleRunState(), estimate, db_live: true });
+  }
+
+  // Stop a live run early: confirm it now with the results so far, exactly like a natural finish
+  // (replay saved, price calibrated). Agents still running in their VMs no longer change the result.
+  if (method === "POST" && url.pathname === "/api/run/finish") {
+    let row = await readPrimaryRow(db);
+    if (row?.active !== 1)
+      return jsonNoStore({ error: "run_not_active", message: "No active run to stop." }, 409);
+    let estimate: RunEstimate | null = null;
+    if (row.data_mode === "market" && row.swarm_experiment_id && row.phase !== "confirmed") {
+      estimate = await loadRunEstimate(env, row.swarm_experiment_id, unitCostOf(row), fetchImpl);
+      if (estimate) row = await settleRun(env, row, { ...estimate, confirmed: true }, hooks, fetchImpl);
+    }
+    if (row.phase !== "confirmed") {
+      await db
+        .prepare(
+          "UPDATE dashboard_run SET phase = 'confirmed', boat_status = 'done', updated_at = ? WHERE id = ? AND active = 1",
+        )
+        .bind(new Date().toISOString(), PRIMARY_RUN_ID)
+        .run();
+      row = (await readPrimaryRow(db)) ?? row;
+    }
+    return jsonNoStore({ run: rowToRunState(row), estimate });
   }
 
   // Read-only estimate for any experiment, for checking a past run. Never writes.

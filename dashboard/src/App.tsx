@@ -347,15 +347,12 @@ export function App() {
     [cancelActiveMotion],
   );
 
-  // On initial load, automatically restore the persistent run if it is currently active.
+  // Every page load starts on the hero. From there you open the active run, watch it, or start a new one.
   useEffect(() => {
     if (persistent.loading || initialSyncedRef.current) return;
     initialSyncedRef.current = true;
     wasActiveRef.current = persistent.run.active;
-    if (persistent.run.active) {
-      hydrateActiveRun(persistent.run);
-    }
-  }, [persistent.loading, persistent.run, hydrateActiveRun]);
+  }, [persistent.loading, persistent.run.active]);
 
   // If the persistent run is stopped externally (e.g. another tab), cleanly return to idle Hero.
   useEffect(() => {
@@ -949,6 +946,28 @@ export function App() {
       const message = err instanceof Error ? err.message : "Failed to activate run.";
       setBoatLaunchNote(message);
       return { ok: false, error: message };
+    }
+  }
+
+  /**
+   * "Stop run" while the swarm is still running: end it like a natural finish, so the calibration
+   * popup shows the results so far (and the price is calibrated), instead of leaving the run.
+   */
+  async function handleFinishRun() {
+    if (persistent.busy) return;
+    if (!liveMode || isReplay) {
+      setIsOptimizing(false);
+      setIsConfirmed(true);
+      setPopupDismissed(false);
+      setStepVector(null);
+      void persistent.patchRun({ phase: "confirmed" });
+      return;
+    }
+    try {
+      await persistent.finishRun();
+      setPopupDismissed(false);
+    } catch (err) {
+      setBoatLaunchNote(err instanceof Error ? err.message : "Could not stop the run.");
     }
   }
 
@@ -1631,7 +1650,7 @@ export function App() {
               type="button"
               className="stop-run-btn compact"
               disabled={persistent.busy}
-              onClick={() => void handleStopRun()}
+              onClick={() => (isConfirmed ? void handleNewRunFromPopup() : void handleFinishRun())}
             >
               {persistent.busy ? "Stopping…" : isConfirmed ? "New run" : "Stop run"}
             </button>

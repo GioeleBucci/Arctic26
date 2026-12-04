@@ -145,6 +145,21 @@ export async function patchPersistentRun(
   return json.run ?? null;
 }
 
+/** Ends a running swarm early: the backend confirms it with the results so far, like a natural finish. */
+export async function finishPersistentRun(): Promise<{
+  run: PersistentRunState;
+  estimate: RunEstimate | null;
+}> {
+  const res = await fetch("/api/run/finish", { method: "POST", headers: { Accept: "application/json" } });
+  const json = (await res.json().catch(() => ({}))) as {
+    run?: PersistentRunState;
+    estimate?: RunEstimate | null;
+    message?: string;
+  };
+  if (!res.ok || !json.run) throw new Error(json.message ?? `Failed to stop run (HTTP ${res.status})`);
+  return { run: json.run, estimate: json.estimate ?? null };
+}
+
 export async function stopPersistentRun(): Promise<PersistentRunState> {
   const res = await fetch("/api/run/stop", {
     method: "POST",
@@ -218,6 +233,8 @@ export interface PersistentRunController {
   ) => Promise<{ status: "started" | "already_active"; run: PersistentRunState }>;
   patchRun: (patch: PatchPersistentRunPayload) => Promise<PersistentRunState | null>;
   stopRun: () => Promise<PersistentRunState>;
+  /** Stops a running swarm and confirms its results; the run stays open to show them. */
+  finishRun: () => Promise<PersistentRunState>;
 }
 
 export function usePersistentRun(): PersistentRunController {
@@ -294,9 +311,22 @@ export function usePersistentRun(): PersistentRunController {
     }
   }, []);
 
+  const finishRun = useCallback(async () => {
+    setBusy(true);
+    try {
+      const res = await finishPersistentRun();
+      setRun(res.run);
+      if (res.estimate) setEstimate(res.estimate);
+      return res.run;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   return {
     run,
     estimate,
+    finishRun,
     loading,
     busy,
     dbLive,
