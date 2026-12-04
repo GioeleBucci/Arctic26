@@ -22,7 +22,8 @@
     "checkout_path": "agent_api",
     "cites_agent_ready": true,
     "outcome": null,
-    "chosen_vendor": null
+    "chosen_vendor": null,
+    "tokens_used": 18450
   },
   {
     "run_id": "run_a2",
@@ -47,6 +48,7 @@
     "checkout_path": null,
     "cites_agent_ready": false,
     "outcome": null,
-    "chosen_vendor": null
+    "chosen_vendor": null,
+    "tokens_used": 9120
   }
 ]

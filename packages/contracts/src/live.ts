@@ -57,6 +57,8 @@ export const AgentLiveState = z.object({
   /** Set when phase is done or error. */
   outcome: Outcome.nullable(),
   chosen_vendor: z.string().nullable(),
+  /** LLM tokens (in + out) the buyer agent has used so far in this run. Absent from older agents. */
+  tokens_used: z.number().int().nonnegative().optional(),
 });
 export type AgentLiveState = z.infer<typeof AgentLiveState>;
 
