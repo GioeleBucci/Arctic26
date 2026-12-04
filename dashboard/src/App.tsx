@@ -11,6 +11,7 @@ import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
 import { ReplayBar, ReplayPickerModal, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
 import { Spinner } from "./components/Spinner.tsx";
+import { SwarmCompletionPopup } from "./components/SwarmCompletionPopup.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import { aggregateLive, liveStateAsRun, matchCompetitorId, telemetryFromLive } from "./data/liveAggregate.ts";
 import {
@@ -46,6 +47,7 @@ import {
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
 } from "./data/marketSnapshot.ts";
+import { buildOptimizationSummary } from "./data/optimizationSummary.ts";
 import {
   type BoatRunStatus,
   formatRunElapsed,
@@ -161,10 +163,13 @@ export function App() {
   const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [keenableEnrich, setKeenableEnrich] = useState<KeenableEnrichResponse | null>(null);
+  const keenableEnrichRef = useRef<KeenableEnrichResponse | null>(null);
+  keenableEnrichRef.current = keenableEnrich;
   const [keenableEnrichLoading, setKeenableEnrichLoading] = useState<boolean>(false);
   const lastPostRunSigRef = useRef<string>("");
+  const postRunInFlightRef = useRef<boolean>(false);
+  const wasRunFinishedRef = useRef<boolean>(false);
   const [activeSitePrice, setActiveSitePrice] = useState<ActiveSitePrice | null>(null);
-  const [activeSitePriceLoading, setActiveSitePriceLoading] = useState<boolean>(false);
   const [activeSitePriceError, setActiveSitePriceError] = useState<string | null>(null);
   const [pricingDecision, setPricingDecision] = useState<PricingAgentDecisionResponse | null>(null);
   const [pricingDecisionLoading, setPricingDecisionLoading] = useState<boolean>(false);
@@ -362,6 +367,9 @@ export function App() {
       setIsConfirmed(false);
       setStepVector(null);
       setBoatLaunchNote(null);
+      lastPostRunSigRef.current = "";
+      postRunInFlightRef.current = false;
+      wasRunFinishedRef.current = false;
     }
     wasActiveRef.current = persistent.run.active;
   }, [persistent.run.active, cancelActiveMotion]);
@@ -923,6 +931,8 @@ export function App() {
     triedHistoryRef.current = [];
     setBoatLaunchNote(null);
     lastPostRunSigRef.current = "";
+    postRunInFlightRef.current = false;
+    wasRunFinishedRef.current = false;
     setKeenableEnrich(null);
     setPricingDecision(null);
     setPricingDecisionError(null);
@@ -1188,22 +1198,91 @@ export function App() {
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
   const completedRuns = useMemo(() => displayableRuns.filter((r) => r.outcome !== null), [displayableRuns]);
   const liveBoatCompleted = swarm.selectedRuns.filter((r) => r.outcome !== null).length;
+  const plannedSwarmRuns = estimate?.planned_runs ?? Math.max(agentTarget, 1);
   const swarmFinished =
     completedRuns.length > 0 &&
     (swarm.activeExperiment?.status === "done" ||
       persistent.run.boatStatus === "done" ||
-      completedRuns.length >= agentTarget);
+      Boolean(estimate?.confirmed) ||
+      completedRuns.length >= plannedSwarmRuns);
+  const runFinished = isReplay ? isConfirmed : isMarket ? isConfirmed || swarmFinished : isConfirmed;
+
+  // Automatically open the completion popup on the price map whenever a swarm run transitions to finished.
+  useEffect(() => {
+    if (phase !== "running") {
+      wasRunFinishedRef.current = false;
+      return;
+    }
+    if (runFinished && !wasRunFinishedRef.current) {
+      setPopupDismissed(false);
+    }
+    wasRunFinishedRef.current = runFinished;
+  }, [phase, runFinished]);
+
+  useEffect(() => {
+    if (!runFinished || popupDismissed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPopupDismissed(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [runFinished, popupDismissed]);
+
+  const optimizationSummary = useMemo(() => {
+    if (!runFinished) return null;
+    const liveEvents = isReplay ? (replayRecording?.events ?? []) : liveRoom.getRecordedEvents();
+    return buildOptimizationSummary({
+      isReplay,
+      isMarket,
+      liveMode,
+      offer,
+      unitCostEur,
+      day: clampedDay,
+      competitors,
+      scale,
+      empiricalBias,
+      youPct: stats.youPct,
+      rivalCounts: stats.rivalCounts,
+      triedHistory,
+      completedRuns,
+      liveEvents,
+      activeAgents,
+      estimate,
+      activeSitePrice,
+      pricingDecision,
+      pricingApplyResult,
+    });
+  }, [
+    runFinished,
+    isReplay,
+    replayRecording,
+    liveRoom,
+    isMarket,
+    liveMode,
+    offer,
+    unitCostEur,
+    clampedDay,
+    competitors,
+    scale,
+    empiricalBias,
+    stats.youPct,
+    stats.rivalCounts,
+    triedHistory,
+    completedRuns,
+    activeAgents,
+    estimate,
+    activeSitePrice,
+    pricingDecision,
+    pricingApplyResult,
+  ]);
 
   const refreshActiveSitePrice = useCallback(async () => {
-    setActiveSitePriceLoading(true);
     setActiveSitePriceError(null);
     try {
       const livePrice = await fetchActiveSitePrice();
       setActiveSitePrice(livePrice);
     } catch (err) {
       setActiveSitePriceError(err instanceof Error ? err.message : "Failed to read active Creem price");
-    } finally {
-      setActiveSitePriceLoading(false);
     }
   }, []);
 
@@ -1219,55 +1298,68 @@ export function App() {
    */
   const runAutonomousPostSwarmUpdate = useCallback(
     async (runsToProcess: typeof completedRuns, force = false) => {
-      const sig = `${swarm.activeExperiment?.id ?? "exp"}:${runsToProcess.map((r) => `${r.id}:${r.outcome ?? ""}:${r.chosen_vendor ?? ""}`).join("|")}`;
+      if (postRunInFlightRef.current) return;
+      const expKey = swarm.activeExperiment?.id ?? persistent.run.swarmExperimentId ?? "exp";
+      const sig = `${expKey}:${runsToProcess.length}`;
       if (!force && sig === lastPostRunSigRef.current) return;
       lastPostRunSigRef.current = sig;
+      postRunInFlightRef.current = true;
 
-      let enrichContext: KeenableEnrichResponse | null = keenableEnrich;
-      if (runsToProcess.length > 0) {
-        setKeenableEnrichLoading(true);
-        try {
-          const enriched = await enrichMarketFromRuns(runsToProcess, {
-            maxNewVendors: 4,
-            includeTimeMachine: true,
-          });
-          enrichContext = enriched;
-          setKeenableEnrich(enriched);
-          if (enriched.summary.new_competitors_discovered > 0 || enriched.summary.new_records_written > 0) {
-            void refreshMarket();
-          }
-        } catch {
-          // Proceed with pricing decision even if Keenable enrichment is temporarily unreachable.
-        } finally {
-          setKeenableEnrichLoading(false);
-        }
-      }
-
-      setPricingDecisionLoading(true);
-      setPricingDecisionError(null);
-      setPricingApplyResult(null);
       try {
-        const res = await requestPricingDecision({
-          experiment: swarm.activeExperiment,
-          runs: runsToProcess,
-          keenable_enrich: enrichContext,
-          unit_cost_eur: unitCostEur,
-          auto_apply: true,
-          creem_strategy: "auto",
-        });
-        setPricingDecision(res);
-        setActiveSitePrice(res.active_price_before);
-        if (res.applied) {
-          setPricingApplyResult(res.applied);
-          void refreshActiveSitePrice();
+        let enrichContext: KeenableEnrichResponse | null = keenableEnrichRef.current;
+        if (runsToProcess.length > 0) {
+          setKeenableEnrichLoading(true);
+          try {
+            const enriched = await enrichMarketFromRuns(runsToProcess, {
+              maxNewVendors: 4,
+              includeTimeMachine: true,
+            });
+            enrichContext = enriched;
+            setKeenableEnrich(enriched);
+            if (enriched.summary.new_competitors_discovered > 0 || enriched.summary.new_records_written > 0) {
+              void refreshMarket();
+            }
+          } catch {
+            // Proceed with pricing decision even if Keenable enrichment is temporarily unreachable.
+          } finally {
+            setKeenableEnrichLoading(false);
+          }
         }
-      } catch (err) {
-        setPricingDecisionError(err instanceof Error ? err.message : "DeepSeek pricing agent failed");
+
+        setPricingDecisionLoading(true);
+        setPricingDecisionError(null);
+        setPricingApplyResult(null);
+        try {
+          const res = await requestPricingDecision({
+            experiment: swarm.activeExperiment,
+            runs: runsToProcess,
+            keenable_enrich: enrichContext,
+            unit_cost_eur: unitCostEur,
+            auto_apply: true,
+            creem_strategy: "auto",
+          });
+          setPricingDecision(res);
+          setActiveSitePrice(res.active_price_before);
+          if (res.applied) {
+            setPricingApplyResult(res.applied);
+            void refreshActiveSitePrice();
+          }
+        } catch (err) {
+          setPricingDecisionError(err instanceof Error ? err.message : "DeepSeek pricing agent failed");
+        } finally {
+          setPricingDecisionLoading(false);
+        }
       } finally {
-        setPricingDecisionLoading(false);
+        postRunInFlightRef.current = false;
       }
     },
-    [swarm.activeExperiment, keenableEnrich, unitCostEur, refreshMarket, refreshActiveSitePrice],
+    [
+      swarm.activeExperiment,
+      persistent.run.swarmExperimentId,
+      unitCostEur,
+      refreshMarket,
+      refreshActiveSitePrice,
+    ],
   );
 
   useEffect(() => {
@@ -1751,7 +1843,16 @@ export function App() {
               costEditable={phase === "setup"}
               insight={insight}
               onToggleInsight={
-                phase === "running" ? () => (insight ? closeInsight() : setInsight(true)) : undefined
+                phase === "running"
+                  ? () => {
+                      if (insight) {
+                        closeInsight();
+                      } else {
+                        setPopupDismissed(true);
+                        setInsight(true);
+                      }
+                    }
+                  : undefined
               }
               liveAgents={liveMode ? activeAgents : []}
               variants={activeInit?.variants ?? []}
@@ -1777,39 +1878,40 @@ export function App() {
             ) : null}
             {phase === "loading" ? <LoadingPanel agentTarget={agentTarget} durationMs={LOADING_MS} /> : null}
 
-            {isConfirmed && !popupDismissed ? (
-              <div className="confirm-popup" role="status" aria-live="polite">
-                <div className="cp-top mono">
-                  <span className="cp-badge">● CLEARING PRICE CONFIRMED</span>
-                  <button
-                    type="button"
-                    className="cp-close"
-                    onClick={() => setPopupDismissed(true)}
-                    aria-label="Dismiss confirmation"
-                  >
-                    ×
-                  </button>
-                </div>
-                <div className="cp-main">
-                  <strong className="mono">€{offer.pricePerImg.toFixed(3)}/img</strong>
-                  <span className="mono">
-                    {offer.packImages} images · {formatOfferHeadline(offer)} · {stats.youPct}% cut
-                  </span>
-                </div>
-                <div className="cp-actions mono">
-                  <button
-                    type="button"
-                    className="cp-rerun-btn"
-                    disabled={persistent.busy}
-                    onClick={() => void handleStopRun()}
-                  >
-                    Stop run
-                  </button>
-                  <a href="#telemetry" className="cp-inspect-link">
-                    Inspect breakdown ↓
-                  </a>
-                </div>
-              </div>
+            {phase === "running" && runFinished && optimizationSummary && !popupDismissed ? (
+              <SwarmCompletionPopup
+                summary={optimizationSummary}
+                isMarket={isMarket}
+                isReplay={isReplay}
+                keenableContextLoading={keenableEnrichLoading}
+                keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
+                activeSitePrice={activeSitePrice}
+                activeSitePriceError={activeSitePriceError}
+                pricingDecision={pricingDecision}
+                pricingDecisionLoading={pricingDecisionLoading}
+                pricingDecisionError={pricingDecisionError}
+                pricingApplyResult={pricingApplyResult}
+                stopBusy={persistent.busy}
+                onDismiss={() => setPopupDismissed(true)}
+                onStopRun={() => void handleStopRun()}
+                onTriggerAutoPricing={() => void runAutonomousPostSwarmUpdate(completedRuns, true)}
+              />
+            ) : null}
+
+            {phase === "running" && runFinished && popupDismissed ? (
+              <button
+                type="button"
+                className="scp-reopen-pill mono"
+                onClick={() => {
+                  closeInsight();
+                  setPopupDismissed(false);
+                }}
+              >
+                <span className="dot-confirmed" aria-hidden="true" />
+                {(pricingApplyResult ?? pricingDecision?.applied)
+                  ? "Creem updated live · Open summary ↗"
+                  : "Optimization complete · Open summary ↗"}
+              </button>
             ) : null}
           </div>
         </div>
@@ -1840,17 +1942,6 @@ export function App() {
               ? boatLaunchNote
               : null
           }
-          keenableContextLoading={keenableEnrichLoading}
-          keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
-          activeSitePrice={activeSitePrice}
-          activeSitePriceLoading={activeSitePriceLoading}
-          activeSitePriceError={activeSitePriceError}
-          pricingDecision={pricingDecision}
-          pricingDecisionLoading={pricingDecisionLoading}
-          pricingDecisionError={pricingDecisionError}
-          pricingApplyResult={pricingApplyResult}
-          onRefreshActiveSitePrice={() => void refreshActiveSitePrice()}
-          onTriggerAutoPricing={() => void runAutonomousPostSwarmUpdate(completedRuns, true)}
         />
       ) : null}
 

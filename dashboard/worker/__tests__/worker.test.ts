@@ -1043,4 +1043,104 @@ describe("arctic26-dashboard DeepSeek pricing decision agent & Creem hooks", () 
       mockCalls.some((c) => c.method === "POST" && c.url.endsWith("/api/internal/creem/apply-price")),
     ).toBe(true);
   });
+
+  it("auto-applies to Creem even if DeepSeek sets action=keep while changing recommended_pricing", async () => {
+    const { fetcher: mockService, calls: mockCalls } = createMockFetcher((call) => {
+      if (call.method === "GET" && call.url.endsWith("/api/internal/creem/active-price")) {
+        return Response.json(sampleActivePrice);
+      }
+      if (call.method === "POST" && call.url.endsWith("/api/internal/creem/apply-price")) {
+        const parsed = JSON.parse(call.bodyText) as {
+          pricing_model: string;
+          price_cents: number;
+          currency: string;
+          units_included: number;
+        };
+        return Response.json({
+          ok: true,
+          history_id: "chg_auto1234",
+          previous_variant: sampleActivePrice.active_variant,
+          active_variant: {
+            id: "var_cred290abc",
+            experiment_id: "exp_liveactive",
+            label: "Credit Pack, 150 images for 2.90 EUR",
+            pricing_model: parsed.pricing_model,
+            price_cents: parsed.price_cents,
+            currency: parsed.currency,
+            unit: "150 images",
+            units_included: parsed.units_included,
+            billing_period: null,
+            creem_product_id: "prod_creem_auto_290",
+          },
+          creem_mode: "test",
+          creem_action: "patched",
+          creem_product: null,
+          site_url: "https://generative.derewah.workers.dev",
+          updated_at: "2026-12-04T11:35:00Z",
+        });
+      }
+      return Response.json({ error: "unexpected" }, { status: 404 });
+    });
+
+    const mockVerdaFetch: typeof fetch = async () =>
+      Response.json({
+        model: "deepseek-4-1-flash-1017",
+        usage: { prompt_tokens: 300, completion_tokens: 90 },
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call_decide_keep_diff",
+                  type: "function",
+                  function: {
+                    name: "submit_pricing_decision",
+                    arguments: JSON.stringify({
+                      action: "keep",
+                      confidence: "high",
+                      summary: "Move to €2.90 for 150 images.",
+                      reasoning: ["Wins more agents while staying profitable."],
+                      expected_impact: "Higher agent conversion.",
+                      config_changes: [],
+                      recommended_pricing: {
+                        pricing_model: "credits",
+                        price_cents: 290,
+                        currency: "EUR",
+                        units_included: 150,
+                        unit: "150 images",
+                        billing_period: null,
+                        label: "Credit Pack, 150 images for 2.90 EUR",
+                      },
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+    const res = await handleDashboardRequest(
+      new Request("https://arctic26-dashboard.derewah.workers.dev/api/pricing-agent/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auto_apply: true, unit_cost_eur: 0.01 }),
+      }),
+      { DB: createStubDb(), MOCK_SERVICE: mockService, VERDA_API_KEY: "verda_test_secret" },
+      mockVerdaFetch,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      decision: { action: string };
+      applied: { active_variant: { price_cents: number; creem_product_id: string } } | null;
+    };
+    expect(body.decision.action).toBe("update");
+    expect(body.applied?.active_variant.price_cents).toBe(290);
+    expect(body.applied?.active_variant.creem_product_id).toBe("prod_creem_auto_290");
+    expect(
+      mockCalls.some((c) => c.method === "POST" && c.url.endsWith("/api/internal/creem/apply-price")),
+    ).toBe(true);
+  });
 });

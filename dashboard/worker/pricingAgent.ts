@@ -704,7 +704,7 @@ export async function runPricingDecisionAgent(params: {
     autoApply
       ? "4. If you decide to update the price, call `apply_creem_price` to update Creem & LumenFrame live, and call `submit_pricing_decision` with the full structured rationale and config_changes."
       : "4. Call `submit_pricing_decision` with your structured verdict, reasoning, expected_impact, config_changes, and recommended_pricing.",
-    "Rules: always store prices in integer minor units (cents >= 100); keep reasoning concrete, concise, and grounded in numbers from the swarm and Keenable.",
+    "Rules: always store prices in integer minor units (cents >= 100); keep summary to 1-2 crisp sentences and reasoning to 3 concise, high-signal bullets grounded in exact numbers from the swarm and Keenable.",
   ].join("\n");
 
   const messages: ChatMessage[] = [
@@ -998,8 +998,22 @@ export async function runPricingDecisionAgent(params: {
     throw new Error("Verda DeepSeek completed without returning a structured pricing decision.");
   }
 
-  // If auto_apply was requested and DeepSeek recommended an update without calling apply_creem_price directly, execute the Creem apply hook now.
-  if (autoApply && recommendation.action === "update" && !appliedResponse) {
+  const recommendedDiffers =
+    recommendation.recommended_pricing.price_cents !== activeBefore.active_variant.price_cents ||
+    recommendation.recommended_pricing.pricing_model !== activeBefore.active_variant.pricing_model ||
+    recommendation.recommended_pricing.units_included !==
+      (activeBefore.active_variant.units_included ?? null) ||
+    recommendation.recommended_pricing.currency !== activeBefore.active_variant.currency;
+
+  if (recommendedDiffers && recommendation.action === "keep") {
+    recommendation = {
+      ...recommendation,
+      action: "update",
+    };
+  }
+
+  // If auto_apply was requested and the recommended price differs (or action is update) without apply_creem_price called yet, execute the Creem apply hook automatically now.
+  if (autoApply && (recommendation.action === "update" || recommendedDiffers) && !appliedResponse) {
     const rec = recommendation.recommended_pricing;
     appliedResponse = await applyCreemPrice({
       payload: ApplyPriceRequest.parse({
