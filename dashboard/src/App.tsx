@@ -1653,7 +1653,7 @@ export function App() {
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section
-        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""} ${insight ? "is-insight" : ""}`}
+        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""} ${insight ? "is-insight" : ""} ${phase === "running" && runFinished ? "is-rail-hidden" : ""}`}
         aria-label="Live price optimization map"
       >
         <aside className="left-rail">
@@ -1858,10 +1858,6 @@ export function App() {
             ) : null}
             {phase === "loading" ? <LoadingPanel agentTarget={agentTarget} durationMs={LOADING_MS} /> : null}
 
-            {phase === "running" && runFinished && !popupDismissed
-              ? renderCompletePopup(() => setPopupDismissed(true))
-              : null}
-
             {phase === "running" && runFinished && popupDismissed ? (
               <button
                 type="button"
@@ -1908,6 +1904,10 @@ export function App() {
           }
         />
       ) : null}
+
+      {phase === "running" && runFinished && !popupDismissed
+        ? renderCompletePopup(() => setPopupDismissed(true))
+        : null}
 
       {curtain ? (
         <DitherTransition

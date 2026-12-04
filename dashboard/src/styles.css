@@ -1554,7 +1554,8 @@ button {
   .rail-top {
     width: auto;
   }
-  .map-viewport.is-collapsed .left-rail {
+  .map-viewport.is-collapsed .left-rail,
+  .map-viewport.is-rail-hidden .left-rail {
     display: none;
   }
   .dither-map {
@@ -2420,16 +2421,19 @@ button {
   flex-shrink: 0;
 }
 
-/* Insight mode: the rail slides away, the pipeline shrinks, the map can be explored */
-.map-viewport.is-insight {
+/* Insight mode and end-of-run: the left rail slides away so the map spans full width */
+.map-viewport.is-insight,
+.map-viewport.is-rail-hidden {
   grid-template-columns: 0 1fr;
 }
 
-.map-viewport.is-insight .left-rail {
+.map-viewport.is-insight .left-rail,
+.map-viewport.is-rail-hidden .left-rail {
   border-right-color: transparent;
 }
 
-.map-viewport.is-insight .rail-top {
+.map-viewport.is-insight .rail-top,
+.map-viewport.is-rail-hidden .rail-top {
   transform: translateX(-60px);
   opacity: 0;
   transition:
@@ -3200,11 +3204,11 @@ button {
   z-index: 250;
 }
 
-/* Run complete popup: the herd converges on LumenFrame while the price calibrates */
+/* Run complete popup: centered over the full viewport */
 .rcp-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 26;
+  z-index: 120;
   display: grid;
   place-items: center;
   padding: 16px;
