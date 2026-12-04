@@ -80,6 +80,31 @@ const START_MOCK_OFFER: OfferPosition = {
 };
 
 const AGENT_COUNTS = [1, 25, 50] as const;
+/** Dev tools only exist in `vite dev`; production builds strip them. */
+const DEV_TOOLS = import.meta.env.DEV;
+
+/** A believable six-step price walk for previewing the completion popup without a finished run. */
+function devPreviewHistory(): TriedPricePoint[] {
+  const steps: Array<[number, number, number]> = [
+    [0.068, 260, 18],
+    [0.052, 220, 27],
+    [0.041, 180, 38],
+    [0.034, 160, 49],
+    [0.029, 150, 57],
+    [0.026, 150, 62],
+  ];
+  return steps
+    .map(([pricePerImg, packImages, youPct], i) => ({
+      step: i + 1,
+      pricePerImg,
+      packImages,
+      youPct,
+      profitPerAgentEur: Math.round(youPct * 1.7) / 100,
+      noiseDelta: 0,
+      timestamp: `14:0${i}:00`,
+    }))
+    .reverse();
+}
 const MAX_BOAT_AGENTS = 50;
 const RIVAL_ROW_H = 44;
 /** The live market DB can list dozens of discovered vendors; the rail shows the leaders. */
@@ -1167,6 +1192,64 @@ export function App() {
     pricingApplyResult,
   ]);
 
+  // DEV ONLY: open the completion popup on demand (button bottom left, or ?popup in the URL).
+  const [devPopupOpen, setDevPopupOpen] = useState<boolean>(
+    () => DEV_TOOLS && new URLSearchParams(window.location.search).has("popup"),
+  );
+  const devPopupSummary = useMemo(() => {
+    if (!DEV_TOOLS || !devPopupOpen) return null;
+    if (optimizationSummary) return optimizationSummary;
+    const hasRunData = triedHistory.length > 1 || activeAgents.length > 0;
+    const previewHistory = hasRunData ? triedHistory : devPreviewHistory();
+    const previewOffer = hasRunData
+      ? offer
+      : { pricePerImg: 0.026, packImages: 150, billingMode: "credits" as const };
+    return buildOptimizationSummary({
+      isReplay,
+      isMarket: hasRunData ? isMarket : false,
+      liveMode: hasRunData ? liveMode : false,
+      offer: previewOffer,
+      unitCostEur,
+      day: clampedDay,
+      competitors: competitors.length > 0 ? competitors : MOCK_COMPETITORS,
+      scale: competitors.length > 0 ? scale : MOCK_SCALE,
+      empiricalBias,
+      youPct: hasRunData ? stats.youPct : 62,
+      rivalCounts: stats.rivalCounts,
+      triedHistory: previewHistory,
+      completedRuns,
+      liveEvents: isReplay ? (replayRecording?.events ?? []) : liveRoom.getRecordedEvents(),
+      activeAgents,
+      estimate,
+      activeSitePrice,
+      pricingDecision,
+      pricingApplyResult,
+    });
+  }, [
+    devPopupOpen,
+    optimizationSummary,
+    triedHistory,
+    activeAgents,
+    offer,
+    isReplay,
+    isMarket,
+    liveMode,
+    unitCostEur,
+    clampedDay,
+    competitors,
+    scale,
+    empiricalBias,
+    stats.youPct,
+    stats.rivalCounts,
+    completedRuns,
+    replayRecording,
+    liveRoom,
+    estimate,
+    activeSitePrice,
+    pricingDecision,
+    pricingApplyResult,
+  ]);
+
   const refreshActiveSitePrice = useCallback(async () => {
     setActiveSitePriceError(null);
     try {
@@ -1294,12 +1377,41 @@ export function App() {
     if (phase === "landing" && persistent.run.active) changeView(() => hydrateActiveRun(persistent.run));
   }
 
+  const devTools = DEV_TOOLS ? (
+    <>
+      <button type="button" className="dev-popup-btn mono" onClick={() => setDevPopupOpen((v) => !v)}>
+        DEV · {devPopupOpen ? "Close final popup" : "Final popup"}
+      </button>
+      {devPopupOpen && devPopupSummary ? (
+        <div className="dev-popup-stage">
+          <SwarmCompletionPopup
+            summary={devPopupSummary}
+            isMarket={isMarket}
+            isReplay={isReplay}
+            keenableContextLoading={keenableEnrichLoading}
+            keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
+            activeSitePrice={activeSitePrice}
+            activeSitePriceError={activeSitePriceError}
+            pricingDecision={pricingDecision}
+            pricingDecisionLoading={pricingDecisionLoading}
+            pricingDecisionError={pricingDecisionError}
+            pricingApplyResult={pricingApplyResult}
+            stopBusy={false}
+            onDismiss={() => setDevPopupOpen(false)}
+            onStopRun={() => setDevPopupOpen(false)}
+          />
+        </div>
+      ) : null}
+    </>
+  ) : null;
+
   if (phase === "landing" || phase === "leaving") {
     const runActive = persistent.run.active;
 
     return (
       <div className={`hero-landing ${phase === "leaving" ? "is-leaving" : ""}`}>
         <HeroShaderCanvas leaving={phase === "leaving"} />
+        {devTools}
 
         <header className="hero-topbar">
           <div className="brand hero-brand">
@@ -1416,6 +1528,7 @@ export function App() {
 
   return (
     <div className={`unified-page phase-${phase}`}>
+      {devTools}
       <header className="topbar">
         <div className="brand-left">
           <button type="button" className="brand" onClick={isReplay ? exitReplay : returnToLanding}>
