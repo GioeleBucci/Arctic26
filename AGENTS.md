@@ -117,6 +117,7 @@ Read `docs/demo.md` for the script. The rules:
 | `swarm/`             | Workstream 2. See `swarm/AGENTS.md`.                             |
 | `market/`            | Workstream 3. See `market/AGENTS.md`.                            |
 | `dashboard/`         | Workstream 4. See `dashboard/AGENTS.md`.                         |
+| `pitch/`             | The demo video: brief, script and look. See `pitch/AGENTS.md`.   |
 | `realtime/`          | Workstream 5. See `realtime/AGENTS.md`.                          |
 | `packages/contracts` | Shared zod schemas and fictional fixtures. The only shared code. |
 | `db/`                | Shared D1 migrations. Each workstream owns its table prefix.     |
