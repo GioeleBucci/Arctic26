@@ -1362,12 +1362,14 @@ export function DynamicDitherMap({
           className={`lens-btn ${insight ? "is-on" : ""}`}
           onClick={onToggleInsight}
           aria-pressed={insight}
-          aria-label={insight ? "Leave insight mode" : "Inspect the agents"}
-          title={insight ? "Leave insight mode (Esc)" : "Inspect the agents"}
+          aria-label={insight ? "Leave insight mode" : "Inspect the agents (search powered by Keenable)"}
+          title={insight ? "Leave insight mode (Esc)" : "Inspect the agents · search powered by Keenable"}
         >
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="6.8" cy="6.8" r="4.6" stroke="currentColor" strokeWidth="1.6" />
-            <path d="M10.3 10.3 L14 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
+          {/* A magnifier with the Keenable mark in its glass: the agents search the web with Keenable. */}
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.6" fill="#ffffff" stroke="currentColor" strokeWidth="1.8" />
+            <image href="/logos/keenable-mark.png" x="4.6" y="4.6" width="10.8" height="10.8" />
+            <path d="M15.6 15.6 L21.5 21.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="square" />
           </svg>
         </button>
       ) : null}

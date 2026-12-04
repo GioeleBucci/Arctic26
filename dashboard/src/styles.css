@@ -2505,8 +2505,8 @@ button {
   top: 14px;
   right: 14px;
   z-index: 12;
-  width: 30px;
-  height: 30px;
+  width: 38px;
+  height: 38px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -3512,4 +3512,33 @@ button {
   .rcp-orbit-path {
     animation: none;
   }
+}
+
+.ai-powered {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 4px 8px 4px 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--snow);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--slate);
+  text-decoration: none;
+}
+
+.ai-powered img {
+  display: block;
+}
+
+.ai-powered strong {
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: #1450f5;
+}
+
+.ai-powered:hover {
+  border-color: #1450f5;
 }

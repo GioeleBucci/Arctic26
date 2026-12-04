@@ -195,6 +195,11 @@ export function AgentInsightPanel({
 
         {thought && phase !== "searching" ? <blockquote className="ai-thought">{thought}</blockquote> : null}
         {agent.last_action ? <div className="ai-action mono">{agent.last_action}</div> : null}
+        <a className="ai-powered mono" href="https://keenable.ai" target="_blank" rel="noreferrer">
+          <span>SEARCH POWERED BY</span>
+          <img src="/logos/keenable-mark.png" alt="" width={14} height={14} />
+          <strong>Keenable</strong>
+        </a>
       </div>
     </aside>
   );
