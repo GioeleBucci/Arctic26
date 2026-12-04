@@ -367,11 +367,18 @@ export function App() {
     const exp = swarm.activeExperiment;
     if (!runState.active || !exp || runState.swarmExperimentId !== exp.id) return;
     if (exp.status === "done" && runState.boatStatus !== "done") {
-      const doneNote = `Boat batch complete (${swarm.selectedRuns.length}/${runState.agentTarget} agents settled · ${swarm.verifiedOrders.length} Creem webhooks verified · ${exp.id}).`;
+      const expectedRuns = estimate?.planned_runs || runState.agentTarget;
+      const doneNote = `Boat batch complete (${swarm.selectedRuns.length}/${expectedRuns} agents settled · ${swarm.verifiedOrders.length} Creem webhooks verified · ${exp.id}).`;
       setBoatLaunchNote(doneNote);
       void persistent.patchRun({ boatStatus: "done", boatNote: doneNote });
     }
-  }, [persistent, swarm.activeExperiment, swarm.selectedRuns.length, swarm.verifiedOrders.length]);
+  }, [
+    persistent,
+    estimate?.planned_runs,
+    swarm.activeExperiment,
+    swarm.selectedRuns.length,
+    swarm.verifiedOrders.length,
+  ]);
 
   // 1s live heartbeat — STOPS cleanly once optimization finishes!
   useEffect(() => {
@@ -756,8 +763,8 @@ export function App() {
         boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
         vm_type: "small",
         agent_count: boatCount,
-        // Each VM buys, then starts a fresh run: 2 runs per VM doubles the sample without more VMs.
-        runs_per_vm: boatCount > 1 ? 2 : 1,
+        // Run one buyer per Boat VM so selecting X agents launches exactly X runs.
+        runs_per_vm: 1,
         max_concurrency: Math.min(10, boatCount),
         seed: freshSeed,
         max_steps: 30,
@@ -1272,16 +1279,17 @@ export function App() {
       return `Launching ${runState.agentTarget} Boat VMs…`;
     }
     if (runState.boatStatus === "running") {
-      return `Boat VMs live · ${liveBoatCompleted}/${runState.agentTarget} agents · ${swarm.verifiedOrders.length} Creem webhooks${runState.swarmExperimentId ? ` · ${runState.swarmExperimentId}` : ""}`;
+      return `Boat VMs live · ${liveBoatCompleted}/${plannedSwarmRuns} agents · ${swarm.verifiedOrders.length} Creem webhooks${runState.swarmExperimentId ? ` · ${runState.swarmExperimentId}` : ""}`;
     }
     if (runState.boatStatus === "done") {
-      return `Boat complete · ${swarm.selectedRuns.length || runState.agentTarget} agents · ${swarm.verifiedOrders.length} Creem webhooks${runState.swarmExperimentId ? ` · ${runState.swarmExperimentId}` : ""}`;
+      return `Boat complete · ${swarm.selectedRuns.length || plannedSwarmRuns} agents · ${swarm.verifiedOrders.length} Creem webhooks${runState.swarmExperimentId ? ` · ${runState.swarmExperimentId}` : ""}`;
     }
     return formatBoatBadge(runState.boatStatus, runState.swarmExperimentId);
   }, [
     persistent.run,
     swarm.swarmOnline,
     liveBoatCompleted,
+    plannedSwarmRuns,
     swarm.verifiedOrders.length,
     swarm.selectedRuns.length,
   ]);

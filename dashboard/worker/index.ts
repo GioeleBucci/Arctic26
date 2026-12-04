@@ -616,7 +616,7 @@ export async function runHourlyTick(env: Env, fetchImpl: typeof fetch = fetch): 
         boat_snapshot: "shadow-market-buyer-v1",
         vm_type: "small",
         agent_count: agentCount,
-        runs_per_vm: agentCount > 1 ? 2 : 1,
+        runs_per_vm: 1,
         max_concurrency: Math.min(10, agentCount),
         seed: Math.floor(Date.now() % 1_000_000),
         max_steps: 30,
