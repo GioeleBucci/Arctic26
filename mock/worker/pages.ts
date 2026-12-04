@@ -1684,7 +1684,7 @@ export function adminPlanModel(slot: string, current: Variant | null): Variant["
 /**
  * /admin: the owner's view of the pricing page. The same three plan cards, editable: pick the live plan,
  * set its price per image and pack size, publish. Open on purpose and kept out of search results.
- * A price published here is never shown as a dynamic price.
+ * A price published here is plain by default, or dynamic when the dynamic checkbox is ticked.
  */
 export function renderAdminPage(params: {
   brandName: string;
@@ -1729,7 +1729,9 @@ export function renderAdminPage(params: {
   }).join("");
 
   const status = params.dynamic
-    ? "Dynamic: set automatically from the latest pricing run."
+    ? params.updatedBy === "admin"
+      ? "Dynamic: set on this page."
+      : "Dynamic: set automatically from the latest pricing run."
     : params.updatedBy === "admin"
       ? "Set by hand on this page."
       : `Last set by ${escapeHtml(params.updatedBy ?? "the default plan")}.`;
@@ -1749,7 +1751,9 @@ export function renderAdminPage(params: {
       .admin-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 22px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
       .admin-bar p { margin: 0; font-size: 14px; color: var(--ink-secondary); }
       .admin-bar strong { color: var(--ink); }
-      .admin-actions { display: flex; align-items: center; gap: 12px; }
+      .admin-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .admin-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--ink); cursor: pointer; margin-right: 4px; }
+      .admin-check input { width: 16px; height: 16px; accent-color: var(--ink); }
       .admin-note { margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
       .admin-note.ok { background: #eaf7ef; color: #1d6b3d; }
       .admin-note.err { background: #fdecea; color: #a12a1e; }
@@ -1780,6 +1784,10 @@ export function renderAdminPage(params: {
               ${v ? ` · ${escapeHtml(v.label)}` : ""}<br />${status}
             </p>
             <div class="admin-actions">
+              <label class="admin-check">
+                <input type="checkbox" name="dynamic" value="1"${params.dynamic ? " checked" : ""} />
+                <span>Show as dynamic price</span>
+              </label>
               <a href="/pricing" class="btn btn-outline">View pricing page ↗</a>
               <button type="submit" class="btn btn-primary">Publish price</button>
             </div>

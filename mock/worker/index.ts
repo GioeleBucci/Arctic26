@@ -413,6 +413,8 @@ export async function handleMockRequest(
       const pricingModel = PricingModel.safeParse(adminPlanModel(slot, current?.variant ?? null));
       const perImage = Number(String(form.get(`price_per_image_${slot}`) ?? "").replace(",", "."));
       const units = Math.round(Number(form.get(`units_${slot}`) ?? 0));
+      const dynamicRaw = form.get("dynamic");
+      const dynamic = dynamicRaw === "1" || dynamicRaw === "true" || dynamicRaw === "on";
       if (!pricingModel.success || !(perImage > 0) || !(units > 0) || units > 100_000) {
         return Response.redirect(
           `${baseUrl}/admin?error=${encodeURIComponent("Enter a price above 0 and a pack size.")}`,
@@ -434,7 +436,7 @@ export async function handleMockRequest(
           units_included: units,
           rationale: "Set by hand on /admin.",
           updated_by: "admin",
-          dynamic: false,
+          dynamic,
         }),
       );
       return Response.redirect(`${baseUrl}/admin?saved=1`, 303);

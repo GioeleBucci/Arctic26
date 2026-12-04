@@ -951,6 +951,29 @@ describe("Pricing admin and dynamic price", () => {
     );
   });
 
+  it("sets a dynamic price by hand on /admin when the dynamic checkbox is ticked", async () => {
+    const env = makeEnv();
+    const initial = await (await handleMockRequest(new Request(`${site}/admin`), env)).text();
+    expect(initial).toContain('type="checkbox" name="dynamic" value="1"');
+
+    const form = new FormData();
+    form.set("plan", "per_image");
+    form.set("price_per_image_per_image", "0.029");
+    form.set("units_per_image", "100");
+    form.set("dynamic", "1");
+    const saved = await handleMockRequest(new Request(`${site}/admin`, { method: "POST", body: form }), env);
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get("location")).toBe(`${site}/admin?saved=1`);
+
+    const pricingHtml = await (await handleMockRequest(new Request(`${site}/pricing`), env)).text();
+    expect(pricingHtml).toContain("Dynamic price");
+    expect(pricingHtml).toContain('class="dyn-value num">€0.029<');
+
+    const adminAfter = await (await handleMockRequest(new Request(`${site}/admin`), env)).text();
+    expect(adminAfter).toContain('name="dynamic" value="1" checked');
+    expect(adminAfter).toContain("Dynamic: set on this page.");
+  });
+
   it("rejects a pack that would cost less than 1.00", async () => {
     const env = makeEnv();
     const form = new FormData();
