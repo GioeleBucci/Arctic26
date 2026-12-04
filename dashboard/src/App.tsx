@@ -1,6 +1,7 @@
 import type {
   ActiveSitePrice,
   ApplyPriceResponse,
+  MarketRecord,
   PricingAgentDecisionResponse,
   PricingModel,
 } from "@arctic/contracts";
@@ -58,6 +59,7 @@ import {
 } from "./data/persistentRun.ts";
 import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
 import { evaluateReplayAt, fetchReplayById, type RunRecording } from "./data/replayPlayer.ts";
+import { buildRivalInsights } from "./data/rivalInsights.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -131,6 +133,8 @@ export function App() {
   );
 
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>([]);
+  /** Keenable market history, for the "why rivals win" view in the calibration popup. */
+  const [marketRecords, setMarketRecords] = useState<MarketRecord[]>([]);
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
 
@@ -235,6 +239,7 @@ export function App() {
       const snap = await fetchMarketSnapshot();
       const built = buildCompetitorsFromSnapshot(snap, { realOnly: true });
       setLiveCompetitors(built);
+      setMarketRecords(snap.records);
       if (snap.demo_competitor) setDemoPriceCents(snap.demo_competitor.price_cents);
     } catch {}
   }, []);
@@ -1166,12 +1171,24 @@ export function App() {
     });
   }
 
+  const popupRivals = useMemo(
+    () =>
+      buildRivalInsights({
+        competitors: activeCompetitors,
+        shares: stats.rivalCounts,
+        records: marketRecords,
+        agents: activeAgents,
+      }),
+    [activeCompetitors, stats.rivalCounts, marketRecords, activeAgents],
+  );
+
   /** `previewFinal` stands in for the optimized offer in the dev preview when no run has finished. */
   const renderCompletePopup = (onDismiss: () => void, previewFinal?: OfferPosition) => (
     <RunCompletePopup
       startPricePerImg={popupStartOffer.pricePerImg}
       finalOffer={previewFinal ?? popupFinalOffer}
       marketCutPct={stats.youPct}
+      rivals={popupRivals}
       siteUrl={activeSitePrice?.site_url ?? DEFAULT_MOCK_TARGET_URL}
       isReplay={isReplay}
       runHourly={runHourly}

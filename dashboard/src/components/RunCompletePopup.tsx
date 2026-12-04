@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { OfferPosition } from "../data/marketField.ts";
+import type { RivalInsight } from "../data/rivalInsights.ts";
 
 interface RunCompletePopupProps {
   startPricePerImg: number;
   finalOffer: OfferPosition;
   marketCutPct: number;
+  /** Rivals around the edge with their own herds; click one to see why agents chose it. */
+  rivals: RivalInsight[];
   siteUrl: string;
   isReplay: boolean;
   runHourly: boolean;
@@ -38,9 +41,22 @@ function seeded(i: number, k: number): number {
   return v - Math.floor(v);
 }
 
-/** Herd spots start on the edges and settle in a ring around the centre; a few stay further out. */
-function makeHerd(): HerdSpot[] {
+interface HerdTarget {
+  x: number;
+  y: number;
+  sharePct: number;
+}
+
+/**
+ * Herd spots start on the edges. LumenFrame's share settles in a ring around the centre; each rival's
+ * share settles in a small cluster around its icon.
+ */
+function makeHerd(rivals: HerdTarget[]): HerdSpot[] {
+  const rivalSpots = rivals.flatMap((r) =>
+    Array.from({ length: Math.max(3, Math.round((r.sharePct / 100) * HERD_SIZE)) }, () => r),
+  );
   return Array.from({ length: HERD_SIZE }, (_, i) => {
+    const rival = rivalSpots[i];
     const edge = Math.floor(seeded(i, 1) * 4);
     const along = seeded(i, 2);
     const [sx, sy] =
@@ -49,11 +65,12 @@ function makeHerd(): HerdSpot[] {
     const straggler = seeded(i, 4) < 0.14;
     // Heights are the unit: 0.3 to 0.44 sits just outside the clear core, around the loop.
     const radius = straggler ? 0.5 + seeded(i, 5) * 0.14 : 0.3 + seeded(i, 5) ** 1.4 * 0.14;
+    const near = 0.04 + seeded(i, 8) * 0.07;
     return {
       sx,
       sy,
-      tx: 0.5 + Math.cos(angle) * radius * 0.62,
-      ty: 0.5 + Math.sin(angle) * radius,
+      tx: rival ? rival.x + Math.cos(angle) * near * 0.62 : 0.5 + Math.cos(angle) * radius * 0.62,
+      ty: rival ? rival.y + Math.sin(angle) * near : 0.5 + Math.sin(angle) * radius,
       delay: seeded(i, 6) * 0.45,
       phase: seeded(i, 7) * Math.PI * 2,
     };
@@ -61,16 +78,18 @@ function makeHerd(): HerdSpot[] {
 }
 
 /** Dithered herd that pulls in from every edge and keeps breathing around LumenFrame. */
-function HerdConvergence() {
+function HerdConvergence({ rivals }: { rivals: HerdTarget[] }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rivalsKey = rivals.map((r) => `${r.x.toFixed(3)}:${r.y.toFixed(3)}:${r.sharePct}`).join("|");
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on rival positions and shares
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
     canvas.width = W;
     canvas.height = H;
-    const herd = makeHerd();
+    const herd = makeHerd(rivals);
     const coarse = new Float32Array(CW * CH);
     const lum = new Float32Array(W * H);
     const img = ctx.createImageData(W, H);
@@ -150,7 +169,7 @@ function HerdConvergence() {
     };
     raf = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(raf);
-  }, []);
+  }, [rivalsKey]);
 
   return <canvas ref={canvasRef} className="rcp-herd" />;
 }
@@ -171,6 +190,17 @@ function useRampedPrice(from: number, to: number): number {
   return value;
 }
 
+/** Rivals sit on an ellipse at the edge of the stage, partly cut off, so LumenFrame owns the centre. */
+function rivalPosition(i: number, n: number): { x: number; y: number } {
+  const angle = -Math.PI * 0.82 + (i / Math.max(1, n)) * Math.PI * 2;
+  return { x: 0.5 + Math.cos(angle) * 0.47, y: 0.5 + Math.sin(angle) * 0.45 };
+}
+
+function factDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
 /** The next top of the hour, when the hourly cron starts the next calibration run. */
 function nextCalibrationLabel(now = new Date()): string {
   const next = new Date(now);
@@ -183,6 +213,7 @@ export function RunCompletePopup({
   startPricePerImg,
   finalOffer,
   marketCutPct,
+  rivals,
   siteUrl,
   isReplay,
   runHourly,
@@ -192,6 +223,9 @@ export function RunCompletePopup({
 }: RunCompletePopupProps) {
   const price = useRampedPrice(startPricePerImg, finalOffer.pricePerImg);
   const pricingUrl = `${siteUrl.replace(/\/+$/, "")}/pricing`;
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const placed = rivals.map((r, i) => ({ ...r, ...rivalPosition(i, rivals.length) }));
+  const picked = placed.find((r) => r.id === pickedId) ?? null;
 
   return (
     <div className="rcp-backdrop" role="dialog" aria-modal="true" aria-label="Price calibrated">
@@ -207,7 +241,90 @@ export function RunCompletePopup({
         </header>
 
         <div className="rcp-stage">
-          <HerdConvergence />
+          <HerdConvergence rivals={placed.map((r) => ({ x: r.x, y: r.y, sharePct: r.sharePct }))} />
+
+          {placed.length > 0 ? (
+            <span className="rcp-keenable mono">
+              <img src="/logos/keenable-mark.png" alt="" width={13} height={13} />
+              WHY RIVALS WIN · POWERED BY KEENABLE
+            </span>
+          ) : null}
+
+          {placed.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className={`rcp-rival ${pickedId === r.id ? "is-picked" : ""}`}
+              style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }}
+              onClick={() => setPickedId((prev) => (prev === r.id ? null : r.id))}
+              aria-pressed={pickedId === r.id}
+              aria-label={`Why agents chose ${r.name}`}
+            >
+              <span className="rcp-rival-icon">
+                {r.logoSrc ? <img src={r.logoSrc} alt="" /> : <span>{r.name.slice(0, 1)}</span>}
+              </span>
+              <span className="rcp-rival-tag mono">
+                €{r.pricePerImg.toFixed(3)} · {r.sharePct}%
+              </span>
+            </button>
+          ))}
+
+          {picked ? (
+            <aside
+              className={`rcp-why ${picked.x < 0.5 ? "is-left" : "is-right"} ${picked.y < 0.5 ? "is-top" : "is-bottom"}`}
+              aria-label={`Why agents chose ${picked.name}`}
+            >
+              <header className="rcp-why-head mono">
+                <span>WHY AGENTS CHOSE</span>
+                <button
+                  type="button"
+                  className="rcp-why-close"
+                  onClick={() => setPickedId(null)}
+                  aria-label="Close"
+                >
+                  ×
+                </button>
+              </header>
+              <strong className="rcp-why-name">
+                {picked.name} · €{picked.pricePerImg.toFixed(3)}/img
+              </strong>
+              <span className="rcp-why-sub mono">
+                {picked.sharePct}% of agents{picked.agents > 0 ? ` · ${picked.agents} in this run` : ""}
+              </span>
+              {picked.facts.length > 0 ? (
+                <ul className="rcp-why-facts">
+                  {picked.facts.map((f) => (
+                    <li key={`${f.kind}:${f.observedAt}:${f.title}`}>
+                      <span className={`rcp-fact-kind mono kind-${f.kind}`}>{f.label}</span>
+                      <span className="rcp-fact-text">
+                        {f.url ? (
+                          <a href={f.url} target="_blank" rel="noreferrer">
+                            {f.title}
+                          </a>
+                        ) : (
+                          f.title
+                        )}
+                        <em className="rcp-fact-date mono">{factDate(f.observedAt)}</em>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="rcp-why-empty mono">No market events on record for this rival yet.</p>
+              )}
+              {picked.reasons.length > 0 ? (
+                <ul className="rcp-why-reasons mono">
+                  {picked.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <span className="rcp-why-src mono">
+                <img src="/logos/keenable-mark.png" alt="" width={12} height={12} />
+                Market history from Keenable
+              </span>
+            </aside>
+          ) : null}
 
           <svg
             className={`rcp-orbit ${runHourly ? "is-hourly" : ""}`}

@@ -456,6 +456,27 @@ describe("Run complete popup", () => {
     startPricePerImg: 0.068,
     finalOffer: { pricePerImg: 0.026, packImages: 150, billingMode: "credits" as const },
     marketCutPct: 62,
+    rivals: [
+      {
+        id: "cmp_fal",
+        name: "fal.ai",
+        pricePerImg: 0.03,
+        sharePct: 18,
+        facts: [
+          {
+            kind: "promotion" as const,
+            label: "SALE",
+            title: "FLUX at 3¢ for December",
+            summary: "",
+            observedAt: "2026-12-02T10:00:00Z",
+            url: null,
+            fromKeenable: true,
+          },
+        ],
+        reasons: ["lowest price per image"],
+        agents: 4,
+      },
+    ],
     siteUrl: "https://generative.example.com/",
     runHourly: false,
     onToggleHourly: () => {},
@@ -471,6 +492,9 @@ describe("Run complete popup", () => {
     expect(html).toContain('href="https://generative.example.com/pricing"');
     expect(html).toContain("Recalibrate hourly");
     expect(html).toContain("Start new run");
+    expect(html).toContain("POWERED BY KEENABLE");
+    expect(html).toContain("Why agents chose fal.ai");
+    expect(html).toContain("€0.030 · 18%");
     expect(html).not.toContain("Set price");
     expect(html).not.toContain("RUN NAME");
     expect(html).not.toContain("PREVIOUS");
