@@ -142,177 +142,52 @@ function renderArtCarousel(): string {
     id: string;
     prompt: string;
     dims: string;
-    svg: (uid: string) => string;
+    image: string;
   }> = [
     {
       id: "ribbons",
       prompt: "Pleated iridescent silk waves in vermilion, magenta, and amber on warm cream",
       dims: "1536×1024",
-      svg: (
-        u,
-      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Pleated iridescent silk waves">
-        <defs>
-          <linearGradient id="${u}bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#fde8dc"/>
-            <stop offset="100%" stop-color="#f6d4c4"/>
-          </linearGradient>
-          <linearGradient id="${u}r1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#ff3d68"/>
-            <stop offset="50%" stop-color="#ff7a18"/>
-            <stop offset="100%" stop-color="#ffd000"/>
-          </linearGradient>
-          <linearGradient id="${u}r2" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0%" stop-color="#4c0080"/>
-            <stop offset="50%" stop-color="#d90479"/>
-            <stop offset="100%" stop-color="#ff6b35"/>
-          </linearGradient>
-          <linearGradient id="${u}r3" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stop-color="#2a0845"/>
-            <stop offset="48%" stop-color="#b5179e"/>
-            <stop offset="100%" stop-color="#ffb703"/>
-          </linearGradient>
-        </defs>
-        <rect width="420" height="280" fill="url(#${u}bg)"/>
-        <path d="M-20 130 C 70 40, 170 45, 255 125 C 325 190, 380 215, 445 160 L 445 295 L -20 295 Z" fill="url(#${u}r1)"/>
-        <path d="M-20 158 C 75 74, 175 78, 258 155 C 325 215, 380 236, 445 186 L 445 295 L -20 295 Z" fill="url(#${u}r2)"/>
-        <path d="M-20 186 C 80 108, 178 112, 260 184 C 322 238, 378 256, 445 212 L 445 295 L -20 295 Z" fill="url(#${u}r3)"/>
-        <path d="M-20 214 C 85 142, 182 146, 262 212 C 320 260, 376 274, 445 236 L 445 295 L -20 295 Z" fill="url(#${u}r1)" opacity="0.92"/>
-        <path d="M-20 242 C 90 176, 186 180, 264 240 C 318 280, 374 290, 445 260 L 445 295 L -20 295 Z" fill="url(#${u}r2)"/>
-      </svg>`,
+      image: "/gallery/ribbons.jpg",
     },
     {
       id: "horizon",
       prompt: "Psychedelic liquid desert sunset with melted cobalt, coral, and tangerine strata",
       dims: "1024×1024",
-      svg: (
-        u,
-      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Psychedelic liquid desert sunset">
-        <defs>
-          <linearGradient id="${u}sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#3a0ca3"/>
-            <stop offset="45%" stop-color="#f72585"/>
-            <stop offset="100%" stop-color="#ffbe0b"/>
-          </linearGradient>
-          <radialGradient id="${u}orb" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#fff8d6"/>
-            <stop offset="70%" stop-color="#ffd166"/>
-            <stop offset="100%" stop-color="#ff6b35"/>
-          </radialGradient>
-        </defs>
-        <rect width="420" height="280" fill="url(#${u}sky)"/>
-        <circle cx="210" cy="112" r="54" fill="url(#${u}orb)"/>
-        <path d="M0 162 Q 105 128, 210 162 T 420 158 L 420 280 L 0 280 Z" fill="#ff595e"/>
-        <path d="M0 190 Q 105 154, 210 190 T 420 186 L 420 280 L 0 280 Z" fill="#7209b7"/>
-        <path d="M0 218 Q 105 186, 210 218 T 420 214 L 420 280 L 0 280 Z" fill="#1d3557"/>
-        <path d="M0 246 Q 105 220, 210 246 T 420 242 L 420 280 L 0 280 Z" fill="#06d6a0"/>
-      </svg>`,
+      image: "/gallery/horizon.jpg",
     },
     {
       id: "optics",
       prompt: "Kinetic op-art concentric rings bending into electric cobalt, rose, and saffron",
       dims: "1024×1024",
-      svg: (
-        u,
-      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kinetic op-art concentric rings">
-        <defs>
-          <linearGradient id="${u}op" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#fff1e6"/>
-            <stop offset="100%" stop-color="#fde2e4"/>
-          </linearGradient>
-        </defs>
-        <rect width="420" height="280" fill="url(#${u}op)"/>
-        <circle cx="210" cy="140" r="168" fill="#1d4ed8"/>
-        <circle cx="222" cy="140" r="140" fill="#ec4899"/>
-        <circle cx="234" cy="140" r="114" fill="#f97316"/>
-        <circle cx="244" cy="140" r="88" fill="#facc15"/>
-        <circle cx="252" cy="140" r="64" fill="#06b6d4"/>
-        <circle cx="258" cy="140" r="40" fill="#4338ca"/>
-        <circle cx="262" cy="140" r="18" fill="#fffbeb"/>
-      </svg>`,
+      image: "/gallery/optics.jpg",
     },
     {
       id: "portal",
       prompt: "Nested refractive glass arches casting prismatic coral and turquoise shadows",
       dims: "1536×1024",
-      svg: (
-        u,
-      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nested refractive glass arches">
-        <defs>
-          <linearGradient id="${u}a1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#fdf0d5"/>
-            <stop offset="100%" stop-color="#ffcdb2"/>
-          </linearGradient>
-          <linearGradient id="${u}a2" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#00bbf9"/>
-            <stop offset="100%" stop-color="#9b5de5"/>
-          </linearGradient>
-          <linearGradient id="${u}a3" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0%" stop-color="#f15bb5"/>
-            <stop offset="100%" stop-color="#fee440"/>
-          </linearGradient>
-        </defs>
-        <rect width="420" height="280" fill="url(#${u}a1)"/>
-        <path d="M55 280 L55 125 A155 155 0 0 1 365 125 L365 280 Z" fill="url(#${u}a2)"/>
-        <path d="M105 280 L105 142 A105 105 0 0 1 315 142 L315 280 Z" fill="url(#${u}a3)"/>
-        <path d="M152 280 L152 162 A58 58 0 0 1 268 162 L268 280 Z" fill="#191923"/>
-        <circle cx="210" cy="158" r="24" fill="#00f5d4"/>
-      </svg>`,
+      image: "/gallery/portal.jpg",
     },
     {
       id: "contours",
       prompt: "Flowing psychedelic topographic contours in ultraviolet, acid lime, and coral",
       dims: "1280×960",
-      svg: (
-        u,
-      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Flowing psychedelic topographic contours">
-        <defs>
-          <linearGradient id="${u}c1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#240046"/>
-            <stop offset="100%" stop-color="#5a189a"/>
-          </linearGradient>
-        </defs>
-        <rect width="420" height="280" fill="url(#${u}c1)"/>
-        <path d="M-20 40 C 90 120, 180 -20, 290 60 C 360 110, 400 70, 440 40 L 440 120 C 360 175, 290 95, 210 140 C 120 190, 50 110, -20 150 Z" fill="#ff006e"/>
-        <path d="M-20 105 C 95 185, 195 45, 305 125 C 370 170, 405 135, 440 105 L 440 185 C 365 235, 285 160, 200 205 C 115 250, 45 170, -20 210 Z" fill="#fb5607"/>
-        <path d="M-20 170 C 100 245, 200 115, 315 190 C 375 230, 408 200, 440 175 L 440 250 C 365 290, 285 225, 195 265 C 110 295, 40 235, -20 265 Z" fill="#ccff00"/>
-        <circle cx="96" cy="76" r="28" fill="#00f5d4"/>
-      </svg>`,
+      image: "/gallery/contours.jpg",
     },
     {
       id: "chrome",
       prompt: "Floating iridescent orb above sunlit pastel monoliths, editorial art direction",
       dims: "1024×1024",
-      svg: (
-        u,
-      ) => `<svg viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Floating iridescent orb above pastel monoliths">
-        <defs>
-          <linearGradient id="${u}mbg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#e0f2fe"/>
-            <stop offset="55%" stop-color="#fce7f3"/>
-            <stop offset="100%" stop-color="#fef3c7"/>
-          </linearGradient>
-          <radialGradient id="${u}sph" cx="35%" cy="30%" r="65%">
-            <stop offset="0%" stop-color="#ffffff"/>
-            <stop offset="30%" stop-color="#38bdf8"/>
-            <stop offset="68%" stop-color="#ec4899"/>
-            <stop offset="100%" stop-color="#4f46e5"/>
-          </radialGradient>
-        </defs>
-        <rect width="420" height="280" fill="url(#${u}mbg)"/>
-        <rect x="48" y="168" width="96" height="112" rx="8" fill="#1e1b4b"/>
-        <rect x="162" y="192" width="96" height="88" rx="8" fill="#be185d"/>
-        <rect x="276" y="152" width="96" height="128" rx="8" fill="#ea580c"/>
-        <circle cx="210" cy="106" r="56" fill="url(#${u}sph)"/>
-      </svg>`,
+      image: "/gallery/chrome.jpg",
     },
   ];
 
-  const renderSet = (prefix: string, ariaHidden: boolean) =>
+  const renderSet = (ariaHidden: boolean) =>
     slides
       .map(
         (s) => `
           <figure class="carousel-card"${ariaHidden ? ' aria-hidden="true"' : ""}>
-            <div class="carousel-art">${s.svg(`${prefix}_${s.id}_`)}</div>
+            <div class="carousel-art"><img src="${escapeHtml(s.image)}" alt="${ariaHidden ? "" : escapeHtml(s.prompt)}" decoding="async" /></div>
             <figcaption class="carousel-caption">
               <span class="carousel-prompt">“${escapeHtml(s.prompt)}”</span>
               <span class="carousel-dims mono">${escapeHtml(s.dims)}</span>
@@ -326,8 +201,8 @@ function renderArtCarousel(): string {
     <section class="carousel-section" aria-label="Generated image gallery">
       <div class="carousel-viewport">
         <div class="carousel-track">
-          ${renderSet("a", false)}
-          ${renderSet("b", true)}
+          ${renderSet(false)}
+          ${renderSet(true)}
         </div>
       </div>
     </section>
@@ -723,10 +598,12 @@ function layout(brandName: string, title: string, activeNav: string, ctaHref: st
       background: #ffffff;
     }
 
+    .carousel-art img,
     .carousel-art svg {
       display: block;
       width: 100%;
       height: 100%;
+      object-fit: cover;
     }
 
     .carousel-caption {
