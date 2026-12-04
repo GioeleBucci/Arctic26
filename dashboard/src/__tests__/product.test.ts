@@ -27,7 +27,7 @@ describe.runIf(IS_LUMENFRAME)("LumenFrame profile keeps the demo's numbers", () 
     expect(PRICE_FACTOR).toBe(1);
     expect(UNITS_FACTOR).toBe(1);
     expect(UNIT_COST_EUR).toBe(0.008);
-    expect(UNITS_AXIS).toEqual({ center: 235, span: 465, max: 460 });
+    expect(UNITS_AXIS).toEqual({ center: 235, span: 465, max: 1200 });
   });
 
   it("keeps the start offer, unit cost and pack defaults", () => {

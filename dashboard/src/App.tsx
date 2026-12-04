@@ -70,6 +70,7 @@ import {
 } from "./data/product.ts";
 import { evaluateReplayAt, fetchReplayById, type RunRecording } from "./data/replayPlayer.ts";
 import { buildRivalInsights } from "./data/rivalInsights.ts";
+import { buildVariantsForUnitCost } from "./data/runEstimate.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -195,6 +196,7 @@ export function App() {
   const iterationRef = useRef<number>(0);
   const offerRef = useRef<OfferPosition>(offer);
   offerRef.current = offer;
+  const pointerGoalRef = useRef<OfferPosition>(offer);
   const tickRef = useRef<number>(0);
   const triedHistoryRef = useRef<TriedPricePoint[]>(triedHistory);
   triedHistoryRef.current = triedHistory;
@@ -315,6 +317,7 @@ export function App() {
       setDay(runState.day);
       setHoveredCompetitorId(null);
       offerRef.current = runState.offer;
+      pointerGoalRef.current = runState.offer;
       setOffer(runState.offer);
       setTriedHistory(runState.triedHistory);
       triedHistoryRef.current = runState.triedHistory;
@@ -497,18 +500,19 @@ export function App() {
     persistent.patchRun,
   ]);
 
-  // Live runs and joined runs follow the stored run: the backend picks the price, so every tab shows
-  // the same one. Each new price glides in with an arrow. Disabled while playing a saved replay.
+  // Joined simulated runs follow the stored run verbatim; live Market DB runs and replays glide
+  // smoothly along live agent demand and lock onto the backend's winning variant on confirmation.
   const followBackend = !isReplay && started && persistent.run.active && (liveMode || !ownsRun);
   const serverOffer = persistent.run.offer;
   const serverOfferKey = `${serverOffer.pricePerImg}:${serverOffer.packImages}:${serverOffer.billingMode}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the stored offer so equal offers do not re-glide
   useEffect(() => {
     if (!followBackend) return;
-    triedHistoryRef.current = persistent.run.triedHistory;
-    setTriedHistory(persistent.run.triedHistory);
     iterationRef.current = Math.max(1, persistent.run.iteration);
     setIteration(iterationRef.current);
+    if (liveMode) return;
+    triedHistoryRef.current = persistent.run.triedHistory;
+    setTriedHistory(persistent.run.triedHistory);
     const cur = offerRef.current;
     if (
       cur.pricePerImg === serverOffer.pricePerImg &&
@@ -517,9 +521,10 @@ export function App() {
     ) {
       return;
     }
+    pointerGoalRef.current = serverOffer;
     setStepVector({ from: cur, to: serverOffer });
     glideToOffer(cur, serverOffer);
-  }, [followBackend, serverOfferKey, persistent.run.iteration]);
+  }, [followBackend, liveMode, serverOfferKey, persistent.run.iteration]);
 
   useEffect(() => {
     if (!followBackend || !isOptimizing || persistent.run.phase !== "confirmed") return;
@@ -555,25 +560,98 @@ export function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, [replayRecording, replayPlaying, replaySpeed]);
 
-  // Replay mode offer sync: glides the clearing price marker whenever the replayed estimate changes.
-  const replayOffer = replayFrame?.estimate?.offer ?? null;
-  const replayOfferKey = replayOffer
-    ? `${replayOffer.pricePerImg}:${replayOffer.packImages}:${replayOffer.billingMode}`
-    : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the replayed offer so equal offers do not re-glide
-  useEffect(() => {
-    if (!isReplay || !replayOffer) return;
-    const cur = offerRef.current;
-    if (
-      cur.pricePerImg === replayOffer.pricePerImg &&
-      cur.packImages === replayOffer.packImages &&
-      cur.billingMode === replayOffer.billingMode
-    ) {
-      return;
+  // Unified live + replay pointer target: follows conviction-weighted agent demand while agents are
+  // exploring, smoothly converging onto the backend's winning variant and locking on confirmation.
+  const livePointerConfirmed = isReplay
+    ? Boolean(replayFrame?.estimate?.confirmed) ||
+      (replayFrame ? replayFrame.playheadMs >= replayFrame.durationMs : false)
+    : isConfirmed || Boolean(estimate?.confirmed);
+  const livePointerTarget = useMemo<OfferPosition | null>(() => {
+    if (!liveMode || phase !== "running") return null;
+    const estOffer = estimate?.offer ?? null;
+    const centroid = liveAgg.markerTarget;
+    if (livePointerConfirmed) {
+      if (estOffer) return estOffer;
+      if (centroid) {
+        return clampAboveCostFloor(
+          {
+            pricePerImg: Math.round(centroid.pricePerImg * 1000) / 1000,
+            packImages: Math.round(centroid.packImages),
+            billingMode: offerRef.current.billingMode,
+          },
+          unitCostEur,
+        );
+      }
+      return null;
     }
-    setStepVector({ from: cur, to: replayOffer });
-    glideToOffer(cur, replayOffer);
-  }, [isReplay, replayOfferKey]);
+    if (centroid && estOffer) {
+      const progress = Math.max(0, Math.min(1, (estimate?.progress_pct ?? 0) / 100));
+      const blend = progress * 0.85;
+      return clampAboveCostFloor(
+        {
+          pricePerImg:
+            Math.round((centroid.pricePerImg * (1 - blend) + estOffer.pricePerImg * blend) * 1000) / 1000,
+          packImages: Math.round(centroid.packImages * (1 - blend) + estOffer.packImages * blend),
+          billingMode: estOffer.billingMode,
+        },
+        unitCostEur,
+      );
+    }
+    if (estOffer) return estOffer;
+    if (centroid) {
+      return clampAboveCostFloor(
+        {
+          pricePerImg: Math.round(centroid.pricePerImg * 1000) / 1000,
+          packImages: Math.round(centroid.packImages),
+          billingMode: offerRef.current.billingMode,
+        },
+        unitCostEur,
+      );
+    }
+    return null;
+  }, [
+    liveMode,
+    phase,
+    livePointerConfirmed,
+    estimate?.offer,
+    estimate?.progress_pct,
+    liveAgg.markerTarget,
+    unitCostEur,
+  ]);
+  const livePointerKey = livePointerTarget
+    ? `${livePointerConfirmed ? "1" : "0"}:${livePointerTarget.pricePerImg}:${livePointerTarget.packImages}:${livePointerTarget.billingMode}`
+    : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on quantized target so micro-jitter does not restart glides
+  useEffect(() => {
+    if (!liveMode || phase !== "running" || !livePointerTarget) return;
+    const goal = pointerGoalRef.current;
+    const dPrice = Math.abs(livePointerTarget.pricePerImg - goal.pricePerImg);
+    const dPack = Math.abs(livePointerTarget.packImages - goal.packImages);
+    const modeChanged = livePointerTarget.billingMode !== goal.billingMode;
+    const shouldMove = livePointerConfirmed
+      ? dPrice > 0.0001 || dPack > 0 || modeChanged
+      : dPrice >= 0.001 || dPack >= 8 || modeChanged;
+    if (!shouldMove) return;
+
+    const cur = offerRef.current;
+    pointerGoalRef.current = livePointerTarget;
+    const nextHistory: TriedPricePoint[] = [
+      {
+        step: triedHistoryRef.current.length + 1,
+        pricePerImg: livePointerTarget.pricePerImg,
+        packImages: livePointerTarget.packImages,
+        youPct: estimate?.market_cut_pct ?? liveAgg.targetPct,
+        profitPerAgentEur: estimate ? estimate.expected_profit_per_agent_cents / 100 : 0,
+        noiseDelta: 0,
+        timestamp: nowClock(),
+      },
+      ...triedHistoryRef.current,
+    ].slice(0, 12);
+    triedHistoryRef.current = nextHistory;
+    setTriedHistory(nextHistory);
+    setStepVector({ from: cur, to: livePointerTarget });
+    glideToOffer(cur, livePointerTarget);
+  }, [liveMode, phase, livePointerKey]);
 
   useEffect(() => {
     if (!isReplay || !replayFrame) return;
@@ -589,16 +667,23 @@ export function App() {
       setDataMode("market");
       setAgentTarget(recording.agent_target);
       setUnitCostEur(recording.unit_cost_eur);
-      const v0 = recording.variants[0];
-      const firstOffer = v0?.units_included
-        ? {
-            pricePerImg: v0.price_cents / 100 / v0.units_included,
-            packImages: v0.units_included,
-            billingMode: v0.pricing_model,
-          }
-        : START_LIVE_OFFER;
+      const firstOffer = clampAboveCostFloor(START_LIVE_OFFER, recording.unit_cost_eur);
       offerRef.current = firstOffer;
+      pointerGoalRef.current = firstOffer;
       setOffer(firstOffer);
+      const initialHistory: TriedPricePoint[] = [
+        {
+          step: 1,
+          pricePerImg: firstOffer.pricePerImg,
+          packImages: firstOffer.packImages,
+          youPct: 0,
+          profitPerAgentEur: 0,
+          noiseDelta: 0,
+          timestamp: nowClock(),
+        },
+      ];
+      triedHistoryRef.current = initialHistory;
+      setTriedHistory(initialHistory);
       setStepVector(null);
       setPopupDismissed(true);
       setIsConfirmed(false);
@@ -696,6 +781,7 @@ export function App() {
     const startPt = clampAboveCostFloor(requestedStart, unitCostEur);
 
     offerRef.current = startPt;
+    pointerGoalRef.current = startPt;
     setOffer(startPt);
     setStarted(true);
     setIsConfirmed(false);
@@ -781,6 +867,7 @@ export function App() {
         max_steps: 30,
         models: modelsToUse,
         target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
+        variants: buildVariantsForUnitCost(unitCostEur),
       });
       const liveNote = `${boatCount} Boat ${boatCount === 1 ? "sandbox" : "sandboxes"} live (${exp.id}) — agents browse in Chromium and pay via Creem test checkout.`;
       setBoatLaunchNote(liveNote);
@@ -1574,7 +1661,7 @@ export function App() {
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section
-        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""} ${insight ? "is-insight" : ""}`}
+        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""} ${insight ? "is-insight" : ""} ${phase === "running" && runFinished ? "is-rail-hidden" : ""}`}
         aria-label="Live price optimization map"
       >
         <aside className="left-rail">
@@ -1711,15 +1798,13 @@ export function App() {
                 speed={replaySpeed}
                 onTogglePlay={() => {
                   if (replayFrame.playheadMs >= replayFrame.durationMs) {
-                    setReplayPlayheadMs(0);
-                    setReplayPlaying(true);
+                    if (replayRecording) startReplayRecording(replayRecording);
                   } else {
                     setReplayPlaying((p) => !p);
                   }
                 }}
                 onRestart={() => {
-                  setReplayPlayheadMs(0);
-                  setReplayPlaying(true);
+                  if (replayRecording) startReplayRecording(replayRecording);
                 }}
                 onSeek={(ms) => {
                   setReplayPlaying(false);
@@ -1784,10 +1869,6 @@ export function App() {
             ) : null}
             {phase === "loading" ? <LoadingPanel agentTarget={agentTarget} durationMs={LOADING_MS} /> : null}
 
-            {phase === "running" && runFinished && !popupDismissed
-              ? renderCompletePopup(() => setPopupDismissed(true))
-              : null}
-
             {phase === "running" && runFinished && popupDismissed ? (
               <button
                 type="button"
@@ -1834,6 +1915,10 @@ export function App() {
           }
         />
       ) : null}
+
+      {phase === "running" && runFinished && !popupDismissed
+        ? renderCompletePopup(() => setPopupDismissed(true))
+        : null}
 
       {curtain ? (
         <DitherTransition

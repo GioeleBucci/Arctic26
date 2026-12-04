@@ -1,6 +1,14 @@
-import { type AgentLiveState, Purchase, Variant } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, type AgentLiveState, Purchase, Variant } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
-import { estimateRun, type FinishedRunRow } from "../data/runEstimate.ts";
+import {
+  buildVariantsForUnitCost,
+  estimateRun,
+  type FinishedRunRow,
+  profitPerSaleCents,
+} from "../data/runEstimate.ts";
+
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
 
 const EXP = "exp_est1";
 const variant = (id: string, priceCents: number, units: number): Variant =>
@@ -167,4 +175,25 @@ describe("run estimate", () => {
     expect(est.progress_pct).toBe(100);
     expect(est.confirmed).toBe(true);
   });
+
+  it.runIf(LUMENFRAME)(
+    "keeps default Creem variants at low cost and scales all four above break-even at higher cost",
+    () => {
+      const low = buildVariantsForUnitCost(0.01);
+      expect(low.map((v) => v.id)).toEqual(["var_credits390", "var_once190", "var_sub1200", "var_usage250"]);
+      expect(low.every((v) => v.creem_product_id !== null)).toBe(true);
+
+      for (const unitCost of [0.025, 0.036, 0.05]) {
+        const scaled = buildVariantsForUnitCost(unitCost);
+        expect(scaled).toHaveLength(4);
+        for (const draft of scaled) {
+          const parsed = Variant.parse({ ...draft, experiment_id: EXP });
+          expect(profitPerSaleCents(parsed, unitCost)).toBeGreaterThan(0);
+          if (unitCost >= 0.025) {
+            expect(draft.creem_product_id).toBeNull();
+          }
+        }
+      }
+    },
+  );
 });

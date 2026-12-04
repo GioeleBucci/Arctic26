@@ -6,7 +6,7 @@ import {
   PRODUCT_SITE_URL,
   START_OFFER,
 } from "../src/data/product.ts";
-import type { RunEstimate } from "../src/data/runEstimate.ts";
+import { buildVariantsForUnitCost, type RunEstimate } from "../src/data/runEstimate.ts";
 import {
   applyCreemPrice,
   fetchActiveCreemPrice,
@@ -656,6 +656,7 @@ export async function runHourlyTick(env: Env, fetchImpl: typeof fetch = fetch): 
         seed: Math.floor(Date.now() % 1_000_000),
         max_steps: 30,
         target_origin: MOCK_PUBLIC_ORIGIN,
+        variants: buildVariantsForUnitCost(unitCostEur),
       }),
     });
     const json = (await res.json().catch(() => ({}))) as { experiment?: { id?: string } };

@@ -1,4 +1,11 @@
-import type { AgentLiveState, Outcome, PricingModel, Purchase, Variant } from "@arctic/contracts";
+import {
+  ACTIVE_PRODUCT,
+  type AgentLiveState,
+  type Outcome,
+  type PricingModel,
+  type Purchase,
+  type Variant,
+} from "@arctic/contracts";
 
 /**
  * The run's price estimate. The dashboard Worker computes it from stored data only, so every open
@@ -99,6 +106,122 @@ function isDecided(outcome: Outcome | null): boolean {
 export function profitPerSaleCents(variant: Variant, unitCostEur: number): number {
   const units = variant.units_included ?? 0;
   return variant.price_cents * (1 - CREEM_FEE_PCT) - CREEM_FEE_FIXED_EUR * 100 - unitCostEur * 100 * units;
+}
+
+export interface CostScaledVariantDraft {
+  id: string;
+  label: string;
+  pricing_model: PricingModel;
+  price_cents: number;
+  currency: string;
+  unit: string;
+  units_included: number | null;
+  billing_period: "month" | "year" | null;
+  creem_product_id: string | null;
+}
+
+interface BaseVariantSpec {
+  defaultId: string | null;
+  idPrefix: string;
+  pricingModel: PricingModel;
+  defaultPriceCents: number;
+  currency: string;
+  unitsIncluded: number | null;
+  unit: string;
+  label: string;
+  billingPeriod: "month" | "year" | null;
+  defaultCreemProductId: string | null;
+  /** Minimum multiplier over break-even before the default price is bumped. */
+  minBreakEvenFactor: number;
+  /** Target multiplier over break-even when generating a higher price tier. */
+  targetBreakEvenFactor: number;
+}
+
+const MARGIN_BY_MODEL: Record<PricingModel, { idPrefix: string; min: number; target: number }> = {
+  credits: { idPrefix: "credits", min: 1.15, target: 1.35 },
+  one_time: { idPrefix: "once", min: 1.18, target: 1.45 },
+  subscription: { idPrefix: "sub", min: 1.12, target: 1.2 },
+  usage: { idPrefix: "usage", min: 1.15, target: 1.3 },
+};
+
+/** The active profile's variants (`offer.variants`), with the margin rules of their pricing model. */
+const BASE_VARIANT_SPECS: readonly BaseVariantSpec[] = ACTIVE_PRODUCT.offer.variants.map((v) => {
+  const margin = MARGIN_BY_MODEL[v.pricing_model];
+  return {
+    defaultId: v.id ?? null,
+    idPrefix: margin.idPrefix,
+    pricingModel: v.pricing_model,
+    defaultPriceCents: v.price_cents,
+    currency: v.currency,
+    unitsIncluded: v.units_included,
+    unit: v.unit,
+    label: v.label,
+    billingPeriod: v.billing_period,
+    defaultCreemProductId: v.creem_product_id ?? null,
+    minBreakEvenFactor: margin.min,
+    targetBreakEvenFactor: margin.target,
+  };
+});
+
+function formatMajor(cents: number): string {
+  return cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+}
+
+function formatVariantLabel(spec: BaseVariantSpec, priceCents: number): string {
+  const price = `${formatMajor(priceCents)} ${spec.currency}`;
+  const units = `${spec.unitsIncluded} ${ACTIVE_PRODUCT.product.unit.plural}`;
+  switch (spec.pricingModel) {
+    case "credits":
+      return `Credits, ${units} for ${price}`;
+    case "one_time":
+      return `One time, ${units} for ${price}`;
+    case "subscription":
+      return `Monthly, ${price}, ${units}`;
+    case "usage":
+      return `Usage, ${price} per ${units}`;
+  }
+}
+
+/**
+ * Builds the profile's swarm variants above the user's break-even cost floor (unit cost + Creem fees).
+ * Keeps the default Creem-linked variants whenever they already have healthy margin.
+ */
+export function buildVariantsForUnitCost(unitCostEur: number): CostScaledVariantDraft[] {
+  const safeCost = Number.isFinite(unitCostEur) && unitCostEur >= 0 ? unitCostEur : 0.01;
+  return BASE_VARIANT_SPECS.map((spec) => {
+    const fallbackId = `var_${spec.idPrefix}${spec.defaultPriceCents}`;
+    if (spec.unitsIncluded === null) {
+      return {
+        id: spec.defaultId ?? fallbackId,
+        label: spec.label,
+        pricing_model: spec.pricingModel,
+        price_cents: spec.defaultPriceCents,
+        currency: spec.currency,
+        unit: spec.unit,
+        units_included: null,
+        billing_period: spec.billingPeriod,
+        creem_product_id: spec.defaultCreemProductId,
+      };
+    }
+    const breakEvenCents = Math.ceil(
+      (safeCost * 100 * spec.unitsIncluded + CREEM_FEE_FIXED_EUR * 100) / (1 - CREEM_FEE_PCT),
+    );
+    const keepDefault = spec.defaultPriceCents >= Math.ceil(breakEvenCents * spec.minBreakEvenFactor);
+    const priceCents = keepDefault
+      ? spec.defaultPriceCents
+      : Math.max(100, Math.ceil((breakEvenCents * spec.targetBreakEvenFactor) / 10) * 10);
+    return {
+      id: keepDefault ? (spec.defaultId ?? fallbackId) : `var_${spec.idPrefix}${priceCents}`,
+      label: formatVariantLabel(spec, priceCents),
+      pricing_model: spec.pricingModel,
+      price_cents: priceCents,
+      currency: spec.currency,
+      unit: spec.unit,
+      units_included: spec.unitsIncluded,
+      billing_period: spec.billingPeriod,
+      creem_product_id: keepDefault ? spec.defaultCreemProductId : null,
+    };
+  });
 }
 
 function mergeRuns(agents: AgentLiveState[], finished: FinishedRunRow[]): Map<string, RunView> {

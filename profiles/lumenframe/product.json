@@ -169,7 +169,7 @@
       "agent_ceiling_base_milli": 36,
       "agent_ceiling_spread_milli": 58
     },
-    "units_axis": { "center": 235, "span": 465, "max": 460 },
+    "units_axis": { "center": 235, "span": 465, "max": 1200 },
     "start_offer": { "pricing_model": "credits", "price_per_unit_milli": 68, "units": 260 },
     "default_units": { "credits": 150, "usage": 100, "one_time": 60, "subscription": 380 },
     "unit_cost_milli": 10
