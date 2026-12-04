@@ -20,6 +20,8 @@ import {
   judgeLeaning,
   LiveReporter,
   matchesTarget,
+  nextCheckoutStage,
+  redactThought,
 } from "./live.ts";
 import {
   type ChatCompletionResponse,
@@ -225,6 +227,7 @@ export async function runBuyerAgent(
   let judgeInflight: Promise<void> | null = null;
   let latestVerdict: JudgeVerdict | null = null;
   let lastVendorHost: string | null = null;
+  let latestThought: string | null = null;
 
   const tokensUsed = (): number => {
     const u = llm.getUsage();
@@ -264,6 +267,7 @@ export async function runBuyerAgent(
             source: "judge",
           },
           considering: verdict.considering.length > 0 ? verdict.considering : current.considering,
+          reasons: verdict.reasons.length > 0 ? verdict.reasons : (current.reasons ?? []),
           cites_agent_ready: current.cites_agent_ready || verdict.cites_agent_ready,
         });
       })
@@ -288,6 +292,7 @@ export async function runBuyerAgent(
       phase: described.phase,
       step: turn + 1,
       last_action: described.action,
+      thought: latestThought,
       tokens_used: tokensUsed(),
       considering: current.inclination.source === "judge" ? current.considering : vendorHosts(),
       checkout_path: toolchain.getCheckoutPath?.() ?? current.checkout_path,
@@ -302,6 +307,13 @@ export async function runBuyerAgent(
       };
     }
     reporter.update(patch);
+  };
+
+  const reportToolResult = (toolName: string, rawArgs: string, output: string): void => {
+    if (!reporter) return;
+    const current = reporter.current().checkout_stage ?? null;
+    const stage = nextCheckoutStage(current, toolName, rawArgs, output);
+    if (stage !== current) reporter.update({ checkout_stage: stage });
   };
 
   let stepCounter = 0;
@@ -358,6 +370,7 @@ export async function runBuyerAgent(
       }
 
       if (response.content) {
+        latestThought = redactThought(response.content) ?? latestThought;
         assistantAuthoredTexts.push(response.content);
         stepCounter += 1;
         steps.push({
@@ -424,6 +437,7 @@ export async function runBuyerAgent(
           );
 
           for (const item of parallelResults) {
+            reportToolResult(item.call.function.name, item.call.function.arguments, item.output);
             stepCounter += 1;
             steps.push({
               step: stepCounter,
@@ -470,6 +484,7 @@ export async function runBuyerAgent(
             const message = toolErr instanceof Error ? toolErr.message : String(toolErr);
             resultOutput = `Tool error (${call.function.name}): ${message}`;
           }
+          reportToolResult(call.function.name, call.function.arguments, resultOutput);
 
           stepCounter += 1;
           steps.push({
@@ -616,6 +631,7 @@ export async function runBuyerAgent(
     const decision = (finished as FinishMissionPayload | null)?.decision;
     reporter.update({
       phase: isDone ? "done" : "error",
+      thought: latestThought,
       tokens_used: run.tokens_in + run.tokens_out,
       outcome: run.outcome,
       chosen_vendor: run.chosen_vendor,

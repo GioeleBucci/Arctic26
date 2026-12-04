@@ -1,6 +1,13 @@
 import { AgentLiveState, AgentRun, LiveIngestMessage, signLiveToken } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
-import { describeToolCall, isPaymentProvider, judgeLeaning, matchesTarget } from "../agent/live.ts";
+import {
+  describeToolCall,
+  isPaymentProvider,
+  judgeLeaning,
+  matchesTarget,
+  nextCheckoutStage,
+  redactThought,
+} from "../agent/live.ts";
 import type { ChatCompletionResponse, LlmClient } from "../agent/llm.ts";
 import { runBuyerAgent } from "../agent/runner.ts";
 import type { AgentToolchain } from "../agent/tools.ts";
@@ -285,6 +292,44 @@ describe("live room wiring and VM reuse", () => {
     expect(await settleLiveRun(run, { ...options, fetchImpl: quiet })).toBe(false);
   });
 
+  it("follows checkout stages from pages and replies, never backwards", () => {
+    const post = JSON.stringify({ method: "POST", url: "https://shop.example/api/checkout" });
+    let stage = nextCheckoutStage(null, "http_request", post, '{"checkout_url":"https://x"}');
+    expect(stage).toBe("requesting");
+    stage = nextCheckoutStage(
+      stage,
+      "browser_navigate",
+      "{}",
+      "URL: https://www.creem.io/checkout/p/ch_1\n[0] input(text): Full name\n[5] button(submit): Continue to payment",
+    );
+    expect(stage).toBe("details");
+    stage = nextCheckoutStage(stage, "browser_click", "{}", "[14] input: Card number\n[16] input: CVC");
+    expect(stage).toBe("payment");
+    stage = nextCheckoutStage(
+      stage,
+      "browser_click",
+      "{}",
+      "Processing Payment\nPlease wait while we process",
+    );
+    expect(stage).toBe("processing");
+    expect(nextCheckoutStage(stage, "browser_navigate", "{}", "[0] input(text): Full name")).toBe(
+      "processing",
+    );
+    expect(nextCheckoutStage(stage, "http_request", "{}", '{"order_id":"pur_1","status":"paid"}')).toBe(
+      "paid",
+    );
+  });
+
+  it("redacts card numbers and keys from the agent's thought", () => {
+    const t = redactThought(
+      "Paying with 4242 4242 4242 4242, then calling the API with lf_live_920ba2d23a3a and Bearer abc.def",
+    );
+    expect(t).not.toMatch(/4242|lf_live|abc\.def/);
+    expect(t).toContain("[redacted]");
+    expect(redactThought("x".repeat(400))?.length).toBe(240);
+    expect(redactThought("   ")).toBeNull();
+  });
+
   it("never reports a payment processor as the vendor", async () => {
     const judge = scriptedLlm([
       turn([
@@ -293,6 +338,7 @@ describe("live room wiring and VM reuse", () => {
           conviction: 0.9,
           considering: ["Creem", "LumenFrame", "Stripe"],
           cites_agent_ready: false,
+          reasons: ["agent-ready checkout", "pack fits the job"],
         }),
       ]),
     ]);
@@ -301,6 +347,7 @@ describe("live room wiring and VM reuse", () => {
     expect(isPaymentProvider("fal.ai")).toBe(false);
     expect(verdict?.leaning_vendor).toBeNull();
     expect(verdict?.considering).toEqual(["LumenFrame"]);
+    expect(verdict?.reasons).toEqual(["agent-ready checkout", "pack fits the job"]);
   });
 
   it("spreads runs over VM slots and keeps the launch stagger only on each VM's first run", () => {

@@ -17,6 +17,7 @@ export type LivePhase =
   | "done"
   | "error";
 export type LiveCheckoutPath = "agent_api" | "browser";
+export type LiveCheckoutStage = "requesting" | "details" | "payment" | "processing" | "paid";
 
 export interface LiveAgentState {
   run_id: string;
@@ -43,6 +44,9 @@ export interface LiveAgentState {
   outcome: AgentOutcome | null;
   chosen_vendor: string | null;
   tokens_used?: number;
+  thought?: string | null;
+  reasons?: string[];
+  checkout_stage?: LiveCheckoutStage | null;
 }
 
 export type LiveStatePatch = Partial<
@@ -223,6 +227,55 @@ export function isPaymentProvider(vendor: string | null | undefined): boolean {
   return Boolean(vendor && PAYMENT_PROVIDER_RE.test(vendor));
 }
 
+const STAGE_ORDER: LiveCheckoutStage[] = ["requesting", "details", "payment", "processing", "paid"];
+
+/**
+ * Checkout progress from one tool call and the page or reply it returned. Never moves backwards.
+ * Works on any vendor's checkout: it reads form labels and order replies, not vendor names.
+ */
+export function nextCheckoutStage(
+  current: LiveCheckoutStage | null,
+  toolName: string,
+  rawArgs: string,
+  output: string,
+): LiveCheckoutStage | null {
+  let found: LiveCheckoutStage | null = null;
+  const text = output.slice(0, 4000);
+  if (
+    /"status"\s*:\s*"paid"|order confirmation|payment (successful|confirmed)|thank you for your (order|purchase)/i.test(
+      text,
+    )
+  ) {
+    found = "paid";
+  } else if (/processing payment|please wait while we process/i.test(text)) {
+    found = "processing";
+  } else if (/card number|\bcvc\b|\bcvv\b|expiry|expiration date|pay with/i.test(text)) {
+    found = "payment";
+  } else if (/full name|billing address|continue to payment/i.test(text) && isCheckoutUrl(text)) {
+    found = "details";
+  } else if (toolName === "http_request" && /"POST"/i.test(rawArgs) && /checkout/i.test(rawArgs)) {
+    found = "requesting";
+  }
+  if (!found) return current;
+  if (!current) return found;
+  return STAGE_ORDER.indexOf(found) > STAGE_ORDER.indexOf(current) ? found : current;
+}
+
+const SECRET_PATTERNS: RegExp[] = [
+  /\b(?:\d[ -]?){12,19}\b/g,
+  /\b(?:lf|sk|pk|rk|creem)_(?:live|test)_[A-Za-z0-9]+/gi,
+  /\bBearer\s+\S+/gi,
+];
+
+/** The agent's own words, cut to one display line. Card numbers and keys never leave the VM. */
+export function redactThought(text: string | null | undefined): string | null {
+  if (!text) return null;
+  let out = text.replace(/\s+/g, " ").trim();
+  for (const re of SECRET_PATTERNS) out = out.replace(re, "[redacted]");
+  if (!out) return null;
+  return out.length > 240 ? `${out.slice(0, 237)}...` : out;
+}
+
 /** Mentions of an agent-ready checkout in the agent's own words. */
 export const AGENT_READY_RE =
   /\bagent[- ]?(ready|native|friendly)\b|\bllms\.txt\b|\b(api|programmatic|one[- ]call|direct) checkout\b|checkout api|without (an )?account/i;
@@ -232,6 +285,7 @@ export interface JudgeVerdict {
   conviction: number;
   considering: string[];
   cites_agent_ready: boolean;
+  reasons: string[];
 }
 
 const JUDGE_TOOL: ChatToolDefinition = {
@@ -261,8 +315,14 @@ const JUDGE_TOOL: ChatToolDefinition = {
           description:
             "True if the buyer values buying through an API call, an llms.txt file, or a checkout that needs no account.",
         },
+        reasons: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Up to 4 short reasons (2 to 5 words each) behind the leaning, in the buyer's terms, for example 'lowest price per image', 'pack fits the job', 'subscription lock-in', 'needs signup'.",
+        },
       },
-      required: ["leaning_vendor", "conviction", "considering", "cites_agent_ready"],
+      required: ["leaning_vendor", "conviction", "considering", "cites_agent_ready", "reasons"],
     },
   },
 };
@@ -310,6 +370,12 @@ export async function judgeLeaning(
             .slice(0, 6)
         : [],
       cites_agent_ready: args.cites_agent_ready === true,
+      reasons: Array.isArray(args.reasons)
+        ? args.reasons
+            .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+            .map((v) => v.trim().slice(0, 60))
+            .slice(0, 4)
+        : [],
     };
   } catch {
     return null;

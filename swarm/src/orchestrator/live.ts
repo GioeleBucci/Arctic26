@@ -139,6 +139,9 @@ export async function settleLiveRun(run: AgentRun, options: LiveReportingOptions
     outcome: run.outcome,
     chosen_vendor: run.chosen_vendor,
     tokens_used: run.tokens_in + run.tokens_out,
+    thought: previous?.thought ?? null,
+    reasons: previous?.reasons ?? [],
+    checkout_stage: previous?.checkout_stage ?? null,
   };
   try {
     const res = await fetchImpl(roomUrl, {
