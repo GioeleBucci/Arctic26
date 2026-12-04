@@ -1,7 +1,9 @@
 import type { PricingModel } from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckoutPipeline } from "./components/CheckoutPipeline.tsx";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
+import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import {
   buildLiveTelemetry,
@@ -11,14 +13,13 @@ import {
 import {
   BILLING_MODES,
   type CompetitorSpec,
+  clampAboveCostFloor,
   computeMarketCut,
   formatDateFromStart,
   formatOfferHeadline,
   getCompetitorAtDay,
-  getQuoteForOffer,
   isDisplayableAgentRun,
   LIVE_SCALE,
-  MILESTONES,
   MOCK_COMPETITORS,
   MOCK_SCALE,
   MOCK_START_UTC,
@@ -28,7 +29,6 @@ import {
 import {
   buildCompetitorsFromSnapshot,
   fetchMarketSnapshot,
-  LIVE_MILESTONES,
   LIVE_START_UTC,
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
@@ -43,6 +43,11 @@ import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClie
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
 type DataMode = "market" | "mock";
+/** landing → leaving (hero flies out) → setup (set your cost) → loading (agents deploy) → running */
+type Phase = "landing" | "leaving" | "setup" | "loading" | "running";
+
+const LEAVE_MS = 700;
+const LOADING_MS = 2600;
 
 const START_LIVE_OFFER: OfferPosition = {
   pricePerImg: 0.068,
@@ -58,6 +63,8 @@ const START_MOCK_OFFER: OfferPosition = {
 
 const AGENT_COUNTS = [1, 25, 50] as const;
 const MAX_BOAT_AGENTS = 50;
+const RIVAL_ROW_H = 44;
+const DEFAULT_UNIT_COST_EUR = 0.01;
 
 function formatAgentCount(n: number): string {
   if (n >= 1_000) {
@@ -87,6 +94,8 @@ function formatBoatBadge(status: BoatRunStatus, experimentId: string | null): st
 export function App() {
   const persistent = usePersistentRun();
   const [started, setStarted] = useState<boolean>(false);
+  const [phase, setPhase] = useState<Phase>("landing");
+  const phaseTimerRef = useRef<number>(0);
   const [dataMode, setDataMode] = useState<DataMode>("market");
   const [agentTarget, setAgentTarget] = useState<number>(25);
 
@@ -100,11 +109,11 @@ export function App() {
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
 
-  const [timeOpen, setTimeOpen] = useState<boolean>(false);
   const [day, setDay] = useState<number>(LIVE_TOTAL_DAYS);
-  const [playingTime, setPlayingTime] = useState<boolean>(false);
 
   const [offer, setOffer] = useState<OfferPosition>(START_LIVE_OFFER);
+  /** Your cost to generate one image, in €. Set with the break-even handle before the run starts. */
+  const [unitCostEur, setUnitCostEur] = useState<number>(DEFAULT_UNIT_COST_EUR);
   const [isOptimizing, setIsOptimizing] = useState<boolean>(false);
   const [isConfirmed, setIsConfirmed] = useState<boolean>(false);
   const [popupDismissed, setPopupDismissed] = useState<boolean>(false);
@@ -115,6 +124,7 @@ export function App() {
   const [triedHistory, setTriedHistory] = useState<TriedPricePoint[]>([]);
   const [hoveredCompetitorId, setHoveredCompetitorId] = useState<string | null>(null);
   const [boatLaunchNote, setBoatLaunchNote] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
 
   const glideRafRef = useRef<number>(0);
   const kickoffTimeoutRef = useRef<number>(0);
@@ -131,7 +141,6 @@ export function App() {
   const isMarket = dataMode === "market";
   const totalDays = isMarket ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
   const startUtc = isMarket ? LIVE_START_UTC : MOCK_START_UTC;
-  const milestones = isMarket ? LIVE_MILESTONES : MILESTONES;
   const scale = isMarket ? LIVE_SCALE : MOCK_SCALE;
   const competitors = isMarket ? liveCompetitors : MOCK_COMPETITORS;
   const clampedDay = Math.min(day, totalDays);
@@ -179,7 +188,8 @@ export function App() {
       glideRafRef.current = 0;
     }
     const gen = expectedGen ?? ++motionGenRef.current;
-    const duration = 900;
+    // Must finish before the next optimizer step (2300ms) so each arrow starts where the last one ended.
+    const duration = 1500;
     const t0 = performance.now();
 
     const frame = (now: number) => {
@@ -188,14 +198,15 @@ export function App() {
         return;
       }
       const raw = Math.min(1, (now - t0) / duration);
-      const ease = 1 - (1 - raw) ** 3;
-      const p = from.pricePerImg + (to.pricePerImg - from.pricePerImg) * ease;
-      const v = from.packImages + (to.packImages - from.packImages) * ease;
-      const nextFrame: OfferPosition = {
-        pricePerImg: Math.round(p * 500) / 500,
-        packImages: Math.round(v / 5) * 5,
-        billingMode: to.billingMode,
-      };
+      const ease = raw < 0.5 ? 4 * raw ** 3 : 1 - (-2 * raw + 2) ** 3 / 2;
+      const nextFrame: OfferPosition =
+        raw >= 1
+          ? { ...to }
+          : {
+              pricePerImg: from.pricePerImg + (to.pricePerImg - from.pricePerImg) * ease,
+              packImages: Math.round(from.packImages + (to.packImages - from.packImages) * ease),
+              billingMode: to.billingMode,
+            };
       offerRef.current = nextFrame;
       setOffer(nextFrame);
       if (raw < 1) {
@@ -213,7 +224,6 @@ export function App() {
       setDataMode(runState.dataMode);
       setAgentTarget(runState.agentTarget);
       setDay(runState.day);
-      setPlayingTime(false);
       setHoveredCompetitorId(null);
       offerRef.current = runState.offer;
       setOffer(runState.offer);
@@ -225,6 +235,9 @@ export function App() {
       setBoatLaunchNote(runState.boatNote);
       setPopupDismissed(runState.phase === "confirmed");
       setStarted(true);
+      window.clearTimeout(phaseTimerRef.current);
+      phaseTimerRef.current = 0;
+      setPhase("running");
 
       if (runState.phase === "confirmed") {
         tickRef.current = 18;
@@ -258,6 +271,7 @@ export function App() {
     if (wasActiveRef.current && !persistent.run.active) {
       cancelActiveMotion();
       setStarted(false);
+      setPhase("landing");
       setIsOptimizing(false);
       setIsConfirmed(false);
       setStepVector(null);
@@ -307,10 +321,11 @@ export function App() {
         competitors,
         scale,
         empiricalBias,
+        unitCostEur,
       );
 
       setStepVector({ from: cur, to: nextOffer });
-      const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias);
+      const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias, unitCostEur);
       const nextHistory: TriedPricePoint[] = [
         {
           step: nextIter,
@@ -375,26 +390,13 @@ export function App() {
     competitors,
     scale,
     empiricalBias,
+    unitCostEur,
     glideToOffer,
     persistent.patchRun,
   ]);
 
-  useEffect(() => {
-    if (!playingTime) return;
-    const timer = window.setInterval(() => {
-      setDay((prev) => {
-        if (prev >= totalDays) {
-          setPlayingTime(false);
-          return totalDays;
-        }
-        return prev + 1;
-      });
-    }, 105);
-    return () => window.clearInterval(timer);
-  }, [playingTime, totalDays]);
-
   function beginOptimization(
-    startPt: OfferPosition,
+    requestedStart: OfferPosition,
     overrides?: {
       dayOverride?: number;
       competitorsOverride?: CompetitorSpec[];
@@ -406,6 +408,7 @@ export function App() {
     const evalDay = overrides?.dayOverride ?? clampedDay;
     const evalComps = overrides?.competitorsOverride ?? competitors;
     const evalScale = overrides?.scaleOverride ?? scale;
+    const startPt = clampAboveCostFloor(requestedStart, unitCostEur);
 
     offerRef.current = startPt;
     setOffer(startPt);
@@ -419,8 +422,16 @@ export function App() {
     setTick(1);
     setRunEpoch((prev) => prev + 1);
 
-    const firstEval = computeMarketCut(startPt, evalDay, evalComps, evalScale, empiricalBias);
-    const firstNext = computeNextOptimizationStep(startPt, 1, evalDay, evalComps, evalScale, empiricalBias);
+    const firstEval = computeMarketCut(startPt, evalDay, evalComps, evalScale, empiricalBias, unitCostEur);
+    const firstNext = computeNextOptimizationStep(
+      startPt,
+      1,
+      evalDay,
+      evalComps,
+      evalScale,
+      empiricalBias,
+      unitCostEur,
+    );
     setStepVector({ from: startPt, to: firstNext.nextOffer });
     const initialHistory: TriedPricePoint[] = [
       {
@@ -501,10 +512,17 @@ export function App() {
     }
   }
 
-  async function startSwarmRun(customStart?: OfferPosition, launchBoat = true) {
-    if (persistent.busy) return;
-    const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
-    const firstEval = computeMarketCut(startPt, clampedDay, competitors, scale, empiricalBias);
+  /** Resolves ok once a run is active in this tab, either newly started or joined. */
+  async function startSwarmRun(
+    customStart?: OfferPosition,
+    launchBoat = true,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (persistent.busy) return { ok: false, error: "The run service is busy. Try again in a moment." };
+    const startPt = clampAboveCostFloor(
+      customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER),
+      unitCostEur,
+    );
+    const firstEval = computeMarketCut(startPt, clampedDay, competitors, scale, empiricalBias, unitCostEur);
     const initialHistory: TriedPricePoint[] = [
       {
         step: 1,
@@ -544,7 +562,7 @@ export function App() {
       if (res.status === "already_active") {
         // Another visitor/tab already activated the persistent run — join it cleanly without launching a duplicate.
         hydrateActiveRun(res.run);
-        return;
+        return { ok: true };
       }
 
       wasActiveRef.current = true;
@@ -553,16 +571,21 @@ export function App() {
       if (launchBoat) {
         void handleLaunchRealBoatBatch(computeBoatBatchSize(), true);
       }
+      return { ok: true };
     } catch (err) {
-      setBoatLaunchNote(err instanceof Error ? err.message : "Failed to activate run.");
+      const message = err instanceof Error ? err.message : "Failed to activate run.";
+      setBoatLaunchNote(message);
+      return { ok: false, error: message };
     }
   }
 
   async function handleStopRun() {
     if (persistent.busy) return;
+    clearPhaseTimer();
     cancelActiveMotion();
     wasActiveRef.current = false;
     setStarted(false);
+    setPhase("landing");
     setIsOptimizing(false);
     setIsConfirmed(false);
     setStepVector(null);
@@ -576,11 +599,61 @@ export function App() {
     }
   }
 
+  function clearPhaseTimer() {
+    window.clearTimeout(phaseTimerRef.current);
+    phaseTimerRef.current = 0;
+  }
+
+  useEffect(() => () => window.clearTimeout(phaseTimerRef.current), []);
+
+  function enterSetup() {
+    if (phase !== "landing") return;
+    setLaunchError(null);
+    setPhase("leaving");
+    clearPhaseTimer();
+    phaseTimerRef.current = window.setTimeout(() => setPhase("setup"), LEAVE_MS);
+  }
+
+  function releaseSwarm() {
+    if (phase !== "setup" || persistent.busy) return;
+    setLaunchError(null);
+    setPhase("loading");
+    clearPhaseTimer();
+    phaseTimerRef.current = window.setTimeout(() => {
+      phaseTimerRef.current = 0;
+      void startSwarmRun(undefined, true).then((result) => {
+        if (result.ok) {
+          setPhase("running");
+        } else {
+          setLaunchError(result.error);
+          setPhase("setup");
+        }
+      });
+    }, LOADING_MS);
+  }
+
+  function returnToLanding() {
+    clearPhaseTimer();
+    cancelActiveMotion();
+    setStarted(false);
+    setPhase("landing");
+    if (!persistent.run.active) {
+      setIsOptimizing(false);
+      setIsConfirmed(false);
+      setStepVector(null);
+      setTriedHistory([]);
+      triedHistoryRef.current = [];
+    }
+  }
+
+  function handleSetUnitCost(next: number) {
+    if (phase === "setup") setUnitCostEur(next);
+  }
+
   function switchDataMode(next: DataMode) {
     if (next === dataMode) return;
     cancelActiveMotion();
     setDataMode(next);
-    setPlayingTime(false);
     setHoveredCompetitorId(null);
     const nextDay = next === "market" ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
     const nextStart = next === "market" ? START_LIVE_OFFER : START_MOCK_OFFER;
@@ -654,14 +727,9 @@ export function App() {
     }
   }
 
-  function togglePlayTime() {
-    if (clampedDay >= totalDays) setDay(0);
-    setPlayingTime((p) => !p);
-  }
-
   const stats = useMemo(
-    () => computeMarketCut(offer, clampedDay, competitors, scale, empiricalBias),
-    [offer, clampedDay, competitors, scale, empiricalBias],
+    () => computeMarketCut(offer, clampedDay, competitors, scale, empiricalBias, unitCostEur),
+    [offer, clampedDay, competitors, scale, empiricalBias, unitCostEur],
   );
 
   const activeCompetitors = useMemo(
@@ -669,27 +737,17 @@ export function App() {
     [competitors, clampedDay],
   );
 
-  const topRivalName = useMemo(() => {
-    let topName = activeCompetitors[0]?.name ?? "competitors";
-    let topVal = -1;
-    for (const c of activeCompetitors) {
-      const share = stats.rivalCounts[c.id] ?? 0;
-      if (share > topVal) {
-        topVal = share;
-        topName = c.name;
-      }
-    }
-    return topName;
+  const rivalRanks = useMemo(() => {
+    const ordered = [...activeCompetitors].sort(
+      (a, b) =>
+        (stats.rivalCounts[b.id] ?? 0) - (stats.rivalCounts[a.id] ?? 0) || a.name.localeCompare(b.name),
+    );
+    return new Map(ordered.map((c, i) => [c.id, i]));
   }, [activeCompetitors, stats.rivalCounts]);
 
   const displayableRuns = useMemo(
     () => (isMarket ? swarm.realRuns : swarm.selectedRuns).filter(isDisplayableAgentRun),
     [isMarket, swarm.realRuns, swarm.selectedRuns],
-  );
-
-  const excerpt = useMemo(
-    () => getQuoteForOffer(offer, stats.youPct, topRivalName, displayableRuns, isMarket),
-    [offer, stats.youPct, topRivalName, displayableRuns, isMarket],
   );
 
   const telemetry = useMemo(
@@ -748,11 +806,11 @@ export function App() {
     swarm.selectedRuns.length,
   ]);
 
-  if (!started) {
+  if (phase === "landing" || phase === "leaving") {
     const runActive = persistent.run.active;
 
     return (
-      <div className="hero-landing">
+      <div className={`hero-landing ${phase === "leaving" ? "is-leaving" : ""}`}>
         <HeroShaderCanvas />
 
         <header className="hero-topbar">
@@ -862,7 +920,7 @@ export function App() {
                 type="button"
                 className="hero-start-btn mono"
                 disabled={persistent.loading || persistent.busy}
-                onClick={() => void startSwarmRun(undefined, true)}
+                onClick={enterSetup}
               >
                 {persistent.busy ? "Starting…" : "Start swarm →"}
               </button>
@@ -874,17 +932,10 @@ export function App() {
   }
 
   return (
-    <div className="unified-page">
+    <div className={`unified-page phase-${phase}`}>
       <header className="topbar">
         <div className="brand-left">
-          <button
-            type="button"
-            className="brand"
-            onClick={() => {
-              cancelActiveMotion();
-              setStarted(false);
-            }}
-          >
+          <button type="button" className="brand" onClick={returnToLanding}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
               <circle cx="8" cy="8" r="2.2" fill={isConfirmed ? "#0B6E5B" : "#1D4ED8"} />
@@ -892,29 +943,50 @@ export function App() {
             <span className="wordmark">CALIBRE</span>
           </button>
 
-          {/* Visual 8-Step Progress Meter */}
-          <div className="run-meter mono" role="status" aria-label="Optimization progress">
-            <div className="meter-segs" aria-hidden="true">
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((stepNum) => {
-                const done = isConfirmed || stepNum < iteration;
-                const current = !isConfirmed && isOptimizing && stepNum === iteration;
-                return (
-                  <span
-                    key={stepNum}
-                    className={`m-seg ${done ? (isConfirmed ? "confirmed" : "done") : ""} ${current ? "active" : ""}`}
-                  />
-                );
-              })}
+          {phase === "running" ? (
+            <div className="run-meter mono" role="status" aria-label="Optimization progress">
+              <div className="meter-segs" aria-hidden="true">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((stepNum) => {
+                  const done = isConfirmed || stepNum < iteration;
+                  const current = !isConfirmed && isOptimizing && stepNum === iteration;
+                  return (
+                    <span
+                      key={stepNum}
+                      className={`m-seg ${done ? (isConfirmed ? "confirmed" : "done") : ""} ${current ? "active" : ""}`}
+                    />
+                  );
+                })}
+              </div>
+              <span className={`meter-label ${isConfirmed ? "is-high" : ""}`}>
+                {isConfirmed
+                  ? `Confirmed · €${offer.pricePerImg.toFixed(3)}/img`
+                  : `Searching · €${offer.pricePerImg.toFixed(3)}/img`}
+              </span>
             </div>
-            <span className={`meter-label ${isConfirmed ? "is-high" : ""}`}>
-              {isConfirmed
-                ? `Confirmed · €${offer.pricePerImg.toFixed(3)}/img`
-                : `Searching · €${offer.pricePerImg.toFixed(3)}/img`}
-            </span>
-          </div>
+          ) : null}
         </div>
 
-        <div className="top-actions mono">
+        {phase !== "running" ? (
+          <div className="phase-tag mono">
+            {phase === "setup" ? "STEP 1 · SET YOUR COST" : "STEP 2 · DEPLOYING THE SWARM"}
+          </div>
+        ) : null}
+
+        <div className={`top-actions mono ${phase === "running" ? "" : "is-hidden"}`}>
+          {isMarket && competitors.some((c) => c.id === "cmp_novapulse") ? (
+            <button
+              type="button"
+              className="trigger-btn mono"
+              disabled={triggerBusy}
+              onClick={() => void handleTriggerRivalChange()}
+            >
+              {triggerBusy
+                ? "Updating…"
+                : demoPriceCents < 300
+                  ? "Reset NovaPulse (€0.045)"
+                  : "Cut NovaPulse → €0.022"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="stop-run-btn compact"
@@ -956,27 +1028,31 @@ export function App() {
         </div>
       </header>
 
-      {/* Clear 1-line Persistent Run Status Strip */}
-      <div className="run-context-bar mono">
-        <div className="rcb-left">
-          <span className={`rcb-badge ${isConfirmed ? "is-done" : "is-live"}`}>
-            <span className={isConfirmed ? "dot-confirmed" : "dot-live pulse-dot"} />
-            {isConfirmed ? "RUN ACTIVE · CONFIRMED" : "RUN ACTIVE · OPTIMIZING"}
-          </span>
-          <span className="rcb-item">
-            <strong>
-              {agentTarget} {agentTarget === 1 ? "agent" : "agents"}
-            </strong>{" "}
-            · {isMarket ? "Market DB" : "Mock"}
-            {persistent.run.startedAt ? ` · started ${formatRunElapsed(persistent.run.startedAt)}` : ""}
-          </span>
-          <span className="rcb-sep">·</span>
-          <span className="rcb-item rcb-boat">{boatStatusSummary}</span>
+      {phase === "running" ? (
+        <div className="run-context-bar mono">
+          <div className="rcb-left">
+            <span className={`rcb-badge ${isConfirmed ? "is-done" : "is-live"}`}>
+              <span className={isConfirmed ? "dot-confirmed" : "dot-live pulse-dot"} />
+              {isConfirmed ? "RUN ACTIVE · CONFIRMED" : "RUN ACTIVE · OPTIMIZING"}
+            </span>
+            <span className="rcb-item">
+              <strong>
+                {agentTarget} {agentTarget === 1 ? "agent" : "agents"}
+              </strong>{" "}
+              · {isMarket ? "Market DB" : "Mock"}
+              {persistent.run.startedAt ? ` · started ${formatRunElapsed(persistent.run.startedAt)}` : ""}
+            </span>
+            <span className="rcb-sep">·</span>
+            <span className="rcb-item rcb-boat">{boatStatusSummary}</span>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
-      <section className="map-viewport" aria-label="Live price optimization map">
+      <section
+        className={`map-viewport ${phase === "setup" ? "is-collapsed" : ""}`}
+        aria-label="Live price optimization map"
+      >
         <aside className="left-rail">
           <div className="rail-top">
             <div className="cut-block cut-block-top">
@@ -1003,6 +1079,13 @@ export function App() {
                 <span>·</span>
                 <span>{formatOfferHeadline(offer)}</span>
               </div>
+
+              <div className="cost-line mono">
+                <span className="cost-swatch" aria-hidden="true" />
+                <span>
+                  Cost <strong>€{unitCostEur.toFixed(3)}/img</strong> + Creem 3.9% + 40¢
+                </span>
+              </div>
             </div>
 
             <div className="mode-block">
@@ -1027,14 +1110,21 @@ export function App() {
               <div className="block-label mono">
                 HERD DISTRIBUTION ({formatAgentCount(telemetry.activeAgents)} AGENTS)
               </div>
-              <div className="rival-list">
+              <div className="rival-list" style={{ height: rivalRanks.size * RIVAL_ROW_H }}>
                 {activeCompetitors.map((comp) => {
                   const share = stats.rivalCounts[comp.id] ?? 0;
                   const isHovered = hoveredCompetitorId === comp.id;
+                  const rank = rivalRanks.get(comp.id) ?? 0;
+                  const isLeader = rank === 0 && share > 0;
+                  const isLast = rank === rivalRanks.size - 1;
                   return (
                     <div
                       key={comp.id}
-                      className={`rival-row ${isHovered ? "is-hovered" : ""}`}
+                      className={`rival-row ${isHovered ? "is-hovered" : ""} ${isLast ? "is-last" : ""}`}
+                      style={{
+                        transform: `translateY(${rank * RIVAL_ROW_H}px)`,
+                        zIndex: rivalRanks.size - rank,
+                      }}
                       onPointerEnter={() => setHoveredCompetitorId(comp.id)}
                       onPointerLeave={() =>
                         setHoveredCompetitorId((prev) => (prev === comp.id ? null : prev))
@@ -1047,17 +1137,12 @@ export function App() {
                           <div className="r-meta mono">{comp.liveTag}</div>
                         </div>
                       </div>
-                      <span className="r-val mono">{share}%</span>
+                      <span className={`r-val mono ${isLeader ? "is-lead" : ""}`}>{share}%</span>
                     </div>
                   );
                 })}
               </div>
             </div>
-          </div>
-
-          <div className="quote-block">
-            <blockquote>“{excerpt.quote}”</blockquote>
-            <div className="quote-by mono">{excerpt.byline}</div>
           </div>
         </aside>
 
@@ -1068,7 +1153,7 @@ export function App() {
               offer={offer}
               competitors={competitors}
               scale={scale}
-              showHistoryTrails={timeOpen}
+              showHistoryTrails={false}
               triedHistory={triedHistory}
               stepVector={stepVector}
               isOptimizing={isOptimizing}
@@ -1078,14 +1163,21 @@ export function App() {
               empiricalBias={empiricalBias}
               hoveredCompetitorId={hoveredCompetitorId}
               onHoverCompetitor={setHoveredCompetitorId}
+              unitCostEur={unitCostEur}
+              onSetUnitCost={handleSetUnitCost}
+              revealed={phase === "running"}
+              costEditable={phase === "setup"}
               canReset={true}
               onMoveOffer={(pos) => {
                 cancelActiveMotion();
-                const nextPt: OfferPosition = {
-                  pricePerImg: pos.pricePerImg,
-                  packImages: pos.packImages,
-                  billingMode: offerRef.current.billingMode,
-                };
+                const nextPt = clampAboveCostFloor(
+                  {
+                    pricePerImg: pos.pricePerImg,
+                    packImages: pos.packImages,
+                    billingMode: offerRef.current.billingMode,
+                  },
+                  unitCostEur,
+                );
                 offerRef.current = nextPt;
                 setOffer(nextPt);
                 setStepVector(null);
@@ -1102,6 +1194,17 @@ export function App() {
                 });
               }}
             />
+
+            {phase === "setup" ? (
+              <SetupPanel
+                unitCostEur={unitCostEur}
+                agentTarget={agentTarget}
+                disabled={persistent.loading || persistent.busy}
+                error={launchError}
+                onRelease={releaseSwarm}
+              />
+            ) : null}
+            {phase === "loading" ? <LoadingPanel agentTarget={agentTarget} durationMs={LOADING_MS} /> : null}
 
             {isConfirmed && !popupDismissed ? (
               <div className="confirm-popup" role="status" aria-live="polite">
@@ -1137,98 +1240,28 @@ export function App() {
                 </div>
               </div>
             ) : null}
-
-            <button
-              type="button"
-              className={`time-pull-tab mono ${timeOpen ? "open" : ""}`}
-              onClick={() => {
-                setPlayingTime(false);
-                setTimeOpen((prev) => !prev);
-              }}
-              aria-expanded={timeOpen}
-            >
-              <span className="pull-arrow">{timeOpen ? "▼" : "▲"}</span>
-              <span>{timeOpen ? "Hide history" : `History · ${dateLabel}`}</span>
-            </button>
-          </div>
-
-          <div className={`timeline-tray ${timeOpen ? "open" : ""}`}>
-            <div className="timeline-dock">
-              <button
-                type="button"
-                className="play-btn mono"
-                onClick={togglePlayTime}
-                aria-label={playingTime ? "Pause history" : "Play history"}
-              >
-                {playingTime ? "❚❚" : "▶"}
-              </button>
-
-              <div className="slider-wrap">
-                <input
-                  type="range"
-                  min={0}
-                  max={totalDays}
-                  step={1}
-                  value={clampedDay}
-                  onChange={(e) => {
-                    setPlayingTime(false);
-                    setDay(Number(e.target.value));
-                  }}
-                  className="time-range"
-                  aria-label="Move through market history"
-                />
-                <div className="milestones mono">
-                  {milestones.map((m) => (
-                    <button
-                      key={m.day}
-                      type="button"
-                      className={`ms-btn ${Math.abs(clampedDay - m.day) <= 3 ? "active" : ""}`}
-                      style={{ left: `${(m.day / totalDays) * 100}%` }}
-                      onClick={() => {
-                        setPlayingTime(false);
-                        setDay(m.day);
-                      }}
-                    >
-                      <span className="ms-date">{m.shortDate}</span>
-                      <span className="ms-lbl">{m.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {isMarket && competitors.some((c) => c.id === "cmp_novapulse") ? (
-                <button
-                  type="button"
-                  className="trigger-btn mono"
-                  disabled={triggerBusy}
-                  onClick={() => void handleTriggerRivalChange()}
-                >
-                  {triggerBusy
-                    ? "Updating…"
-                    : demoPriceCents < 300
-                      ? "Reset NovaPulse (€0.045)"
-                      : "Cut NovaPulse → €0.022"}
-                </button>
-              ) : null}
-            </div>
           </div>
         </div>
+
+        <CheckoutPipeline telemetry={telemetry} isRunning={isOptimizing} isConverged={isConfirmed} />
       </section>
 
       {/* COHESIVE, SIMPLIFIED NORDIC DITHERED BREAKDOWN BELOW */}
-      <SwarmVisualizations
-        telemetry={telemetry}
-        triedHistory={triedHistory}
-        agentTarget={agentTarget}
-        youPct={stats.youPct}
-        verifiedOrdersCount={swarm.verifiedOrders.length}
-        isRunning={isOptimizing}
-        isConverged={isConfirmed}
-        swarmOnline={swarm.swarmOnline}
-        realOnly={isMarket}
-        boatNote={boatLaunchNote}
-        onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
-      />
+      {phase === "running" ? (
+        <SwarmVisualizations
+          telemetry={telemetry}
+          triedHistory={triedHistory}
+          agentTarget={agentTarget}
+          youPct={stats.youPct}
+          verifiedOrdersCount={swarm.verifiedOrders.length}
+          isRunning={isOptimizing}
+          isConverged={isConfirmed}
+          swarmOnline={swarm.swarmOnline}
+          realOnly={isMarket}
+          boatNote={boatLaunchNote}
+          onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
+        />
+      ) : null}
     </div>
   );
 }

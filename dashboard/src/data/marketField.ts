@@ -24,6 +24,31 @@ export const TOTAL_DAYS = 90;
 /** Marginal GPU generation cost per image so optimization stays profitable, never racing to zero. */
 export const UNIT_COST_EUR = 0.008;
 
+/** Creem takes 3.9% plus a fixed 40 cents on every successful checkout (https://www.creem.io/pricing). */
+export const CREEM_FEE_PCT = 0.039;
+export const CREEM_FEE_FIXED_EUR = 0.4;
+const COST_FLOOR_HEADROOM_EUR = 0.001;
+
+/** Lowest price per image that still covers the unit cost and the Creem fee on one pack checkout. */
+export function breakEvenPricePerImg(unitCostEur: number, packImages: number): number {
+  const n = Math.max(1, packImages);
+  return (unitCostEur * n + CREEM_FEE_FIXED_EUR) / (n * (1 - CREEM_FEE_PCT));
+}
+
+/** Inverse of `breakEvenPricePerImg`: the unit cost whose break-even curve passes through this point. */
+export function unitCostThroughPoint(pricePerImg: number, packImages: number): number {
+  const n = Math.max(1, packImages);
+  return Math.max(0, pricePerImg * (1 - CREEM_FEE_PCT) - CREEM_FEE_FIXED_EUR / n);
+}
+
+/** Pushes an offer right, onto the €0.002 price grid, until it clears the break-even curve. */
+export function clampAboveCostFloor(offer: OfferPosition, unitCostEur: number | null): OfferPosition {
+  if (unitCostEur === null) return offer;
+  const floor = breakEvenPricePerImg(unitCostEur, offer.packImages) + COST_FLOOR_HEADROOM_EUR;
+  if (offer.pricePerImg >= floor) return offer;
+  return { ...offer, pricePerImg: Math.ceil(floor * 500) / 500 };
+}
+
 export interface OfferPosition {
   pricePerImg: number;
   packImages: number;
@@ -429,6 +454,7 @@ export function computeMarketCut(
   competitors: CompetitorSpec[],
   scale: MapScaleConfig,
   empiricalBias = 0,
+  unitCostEur: number | null = null,
 ): MarketCutSummary {
   let youCount = 0;
   let exitCount = 0;
@@ -436,7 +462,11 @@ export function computeMarketCut(
   const rivalCounts: Record<string, number> = {};
   for (const c of competitors) rivalCounts[c.id] = 0;
 
-  const netUnitMargin = Math.max(0, offer.pricePerImg - UNIT_COST_EUR);
+  const withFees = unitCostEur !== null;
+  const unitCost = unitCostEur ?? UNIT_COST_EUR;
+  const netUnitMargin = withFees
+    ? offer.pricePerImg * (1 - CREEM_FEE_PCT) - CREEM_FEE_FIXED_EUR / Math.max(1, offer.packImages) - unitCost
+    : Math.max(0, offer.pricePerImg - UNIT_COST_EUR);
 
   for (const agent of AGENT_SEEDS) {
     const d = decideAgentChoice(agent, offer, day, competitors, scale, empiricalBias);
@@ -449,8 +479,14 @@ export function computeMarketCut(
             ? Math.max(1, Math.ceil(agent.jobImages / Math.max(30, offer.packImages))) * offer.packImages
             : Math.max(1, Math.ceil(agent.jobImages / Math.max(10, offer.packImages))) * offer.packImages;
       const revenue = billedImages * offer.pricePerImg;
-      const cost = agent.jobImages * UNIT_COST_EUR;
-      totalProfit += Math.max(0, revenue - cost);
+      const cost = agent.jobImages * unitCost;
+      if (withFees) {
+        const checkouts =
+          offer.billingMode === "usage" ? 1 : Math.max(1, Math.round(billedImages / offer.packImages));
+        totalProfit += revenue * (1 - CREEM_FEE_PCT) - checkouts * CREEM_FEE_FIXED_EUR - cost;
+      } else {
+        totalProfit += Math.max(0, revenue - cost);
+      }
     } else if (d.vendor === "exit") {
       exitCount++;
     } else {
@@ -492,6 +528,7 @@ export function computeOptimizationTrajectory(
   competitors: CompetitorSpec[],
   scale: MapScaleConfig,
   empiricalBias = 0,
+  unitCostEur: number | null = null,
 ): OptimizationTrajectory {
   const minP = Math.max(UNIT_COST_EUR + 0.005, scale.minPrice + 0.004);
   const maxP = scale.maxPrice - 0.006;
@@ -521,7 +558,8 @@ export function computeOptimizationTrajectory(
         packImages: pack,
         billingMode: currentOffer.billingMode,
       };
-      const summary = computeMarketCut(candidate, day, competitors, scale, empiricalBias);
+      if (clampAboveCostFloor(candidate, unitCostEur) !== candidate) continue;
+      const summary = computeMarketCut(candidate, day, competitors, scale, empiricalBias, unitCostEur);
       // Balance profitable revenue AND strong competitive capture share
       const shareMultiplier = 0.65 + (summary.youPct / 100) * 0.95;
       const score = summary.expectedProfitPerAgentEur * shareMultiplier;
@@ -554,6 +592,7 @@ export function computeOptimizationTrajectory(
       competitors,
       scale,
       empiricalBias,
+      unitCostEur,
     );
     steps.push({
       pricePerImg: p,

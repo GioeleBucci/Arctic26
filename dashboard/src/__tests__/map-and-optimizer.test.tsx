@@ -11,6 +11,9 @@ import { SwarmVisualizations } from "../components/SwarmVisualizations.tsx";
 import { buildLiveTelemetry, computeNextOptimizationStep } from "../data/liveOptimizer.ts";
 import {
   BILLING_MODES,
+  breakEvenPricePerImg,
+  clampAboveCostFloor,
+  computeMarketCut,
   computeOptimizationTrajectory,
   formatOfferHeadline,
   getQuoteForOffer,
@@ -19,6 +22,7 @@ import {
   MOCK_SCALE,
   type OfferPosition,
   truncateQuote,
+  unitCostThroughPoint,
 } from "../data/marketField.ts";
 import {
   buildCompetitorsFromSnapshot,
@@ -82,8 +86,6 @@ describe("DynamicDitherMap zoom, ticks, and competitor foreground hover", () => 
 
     expect(html).toContain("comp-marker");
     expect(html).toContain("is-hovered");
-    expect(html).toContain("zoom-readout-btn");
-    expect(html).toContain("100%");
   });
 });
 
@@ -333,5 +335,38 @@ describe("Billing mode transitions during optimization", () => {
     expect(html).toContain("No real buyer agent runs completed yet");
     expect(html).not.toContain("qwen-32b");
     expect(html).not.toContain("ag_");
+  });
+});
+
+describe("Break-even cost floor", () => {
+  it("bends the curve right for small packs because of the fixed Creem fee", () => {
+    expect(breakEvenPricePerImg(0.02, 20)).toBeCloseTo((0.02 * 20 + 0.4) / (20 * 0.961), 9);
+    expect(breakEvenPricePerImg(0.02, 20)).toBeGreaterThan(breakEvenPricePerImg(0.02, 400));
+    expect(unitCostThroughPoint(breakEvenPricePerImg(0.031, 150), 150)).toBeCloseTo(0.031, 9);
+  });
+
+  it("keeps every optimizer step and the optimum on the profitable side of the floor", () => {
+    const unitCost = 0.03;
+    let offer: OfferPosition = { pricePerImg: 0.02, packImages: 120, billingMode: "credits" };
+    offer = clampAboveCostFloor(offer, unitCost);
+    expect(offer.pricePerImg).toBeGreaterThan(breakEvenPricePerImg(unitCost, offer.packImages));
+
+    const traj = computeOptimizationTrajectory(offer, 90, MOCK_COMPETITORS, MOCK_SCALE, 0, unitCost);
+    expect(traj.optimum.pricePerImg).toBeGreaterThan(breakEvenPricePerImg(unitCost, traj.optimum.packImages));
+
+    for (let iteration = 1; iteration <= 8; iteration++) {
+      offer = computeNextOptimizationStep(
+        offer,
+        iteration,
+        90,
+        MOCK_COMPETITORS,
+        MOCK_SCALE,
+        0,
+        unitCost,
+      ).nextOffer;
+      expect(offer.pricePerImg).toBeGreaterThan(breakEvenPricePerImg(unitCost, offer.packImages));
+      const cut = computeMarketCut(offer, 90, MOCK_COMPETITORS, MOCK_SCALE, 0, unitCost);
+      expect(cut.marginPct).toBeGreaterThanOrEqual(0);
+    }
   });
 });

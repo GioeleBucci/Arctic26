@@ -1,6 +1,7 @@
 import type { AgentRun } from "@arctic/contracts";
 import {
   type CompetitorSpec,
+  clampAboveCostFloor,
   computeMarketCut,
   computeOptimizationTrajectory,
   isDisplayableAgentRun,
@@ -73,8 +74,16 @@ export function computeNextOptimizationStep(
   competitors: CompetitorSpec[],
   scale: MapScaleConfig,
   empiricalBias: number,
+  unitCostEur: number | null = null,
 ): { nextOffer: OfferPosition; noiseDelta: number; converged: boolean } {
-  const { optimum } = computeOptimizationTrajectory(current, day, competitors, scale, empiricalBias);
+  const { optimum } = computeOptimizationTrajectory(
+    current,
+    day,
+    competitors,
+    scale,
+    empiricalBias,
+    unitCostEur,
+  );
 
   const decay = Math.max(0.08, 0.84 ** iteration);
   const priceNoise = stepNoise(iteration * 3 + 7) * scale.defaultSpanPrice * 0.082 * decay;
@@ -90,11 +99,14 @@ export function computeNextOptimizationStep(
   const clampedPrice = Math.max(scale.minPrice + 0.006, Math.min(scale.maxPrice - 0.006, rawPrice));
   const clampedPack = Math.max(35, Math.min(430, rawPack));
 
-  const nextOffer: OfferPosition = {
-    pricePerImg: Math.round(clampedPrice * 500) / 500,
-    packImages: Math.round(clampedPack / 5) * 5,
-    billingMode: current.billingMode,
-  };
+  const nextOffer = clampAboveCostFloor(
+    {
+      pricePerImg: Math.round(clampedPrice * 500) / 500,
+      packImages: Math.round(clampedPack / 5) * 5,
+      billingMode: current.billingMode,
+    },
+    unitCostEur,
+  );
 
   const remainingDist = Math.hypot(
     (nextOffer.pricePerImg - optimum.pricePerImg) / scale.defaultSpanPrice,

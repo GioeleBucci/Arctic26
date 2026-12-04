@@ -1,8 +1,9 @@
 import type { AgentRun } from "@arctic/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { TriedPricePoint } from "../data/liveOptimizer.ts";
 import {
   AGENT_SEEDS,
+  breakEvenPricePerImg,
   type CompetitorSpec,
   decideAgentChoice,
   formatOfferHeadline,
@@ -10,7 +11,25 @@ import {
   type MapScaleConfig,
   matchRunToMapVendor,
   type OfferPosition,
+  unitCostThroughPoint,
 } from "../data/marketField.ts";
+
+/** Costs snap to 0.1 cent so the preview curve and the saved curve match. */
+function roundCost(unitCostEur: number): number {
+  return Math.round(unitCostEur * 1000) / 1000;
+}
+
+interface StepArrow {
+  id: number;
+  from: OfferPosition;
+  to: OfferPosition;
+}
+
+const STEP_ARROW_TRAIL = 3;
+
+function samePosition(a: OfferPosition, b: OfferPosition): boolean {
+  return Math.abs(a.pricePerImg - b.pricePerImg) < 1e-6 && Math.abs(a.packImages - b.packImages) < 1;
+}
 
 interface DynamicDitherMapProps {
   day: number;
@@ -32,6 +51,14 @@ interface DynamicDitherMapProps {
   onMoveOffer?: (next: { pricePerImg: number; packImages: number }) => void;
   onResetAll?: () => void;
   canReset?: boolean;
+  /** Your cost per image in €. Prices left of its break-even curve lose money. */
+  unitCostEur?: number | null;
+  /** Called on every move of the break-even handle. */
+  onSetUnitCost?: (unitCostEur: number) => void;
+  /** False hides competitors, agents and LumenFrame, leaving the bare grid and the cost floor. */
+  revealed?: boolean;
+  /** False hides the break-even handle and locks the cost floor. */
+  costEditable?: boolean;
 }
 
 export interface Viewport {
@@ -191,6 +218,10 @@ export function DynamicDitherMap({
   onMoveOffer,
   onResetAll,
   canReset = false,
+  unitCostEur = null,
+  onSetUnitCost,
+  revealed = true,
+  costEditable = true,
 }: DynamicDitherMapProps) {
   const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const swarmCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -207,15 +238,30 @@ export function DynamicDitherMap({
   );
 
   const [view, setView] = useState<Viewport>(() => defaultViewForScale(scale));
-  const [dragMode, setDragMode] = useState<"none" | "pan" | "pinch" | "offer">("none");
+  const [dragMode, setDragMode] = useState<"none" | "offer" | "cost">("none");
   const [localHoveredCompId, setLocalHoveredCompId] = useState<string | null>(null);
-  const dragOrigin = useRef<{ clientX: number; clientY: number; startView: Viewport } | null>(null);
-  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchOriginRef = useRef<{ dist: number; nx: number; ny: number; startView: Viewport } | null>(null);
+  const [draftCost, setDraftCost] = useState<number | null>(null);
+  const draftCostRef = useRef<number | null>(null);
+  const lossPatternId = useId();
 
   useEffect(() => {
     setView(defaultViewForScale(scale));
   }, [scale, defaultViewForScale]);
+
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      if (entry) setStageSize({ w: entry.contentRect.width, h: entry.contentRect.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const [stepArrows, setStepArrows] = useState<StepArrow[]>([]);
+  const arrowIdRef = useRef<number>(0);
+  const arrowsFadingRef = useRef<boolean>(false);
 
   const stateRef = useRef({
     day,
@@ -240,39 +286,23 @@ export function DynamicDitherMap({
     realOnly,
   };
 
-  // Smooth wheel & trackpad-pinch zoom anchored at the cursor
+  // Keep a short trail of optimizer steps. A step that does not start where the last one ended is a new run.
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement | null)?.closest("[data-handle='control']")) return;
-      e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-      const normDelta = e.deltaMode === 1 ? e.deltaY * 20 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
-      const sensitivity = e.ctrlKey ? 0.0075 : 0.0018;
-      const expArg = Math.max(-0.45, Math.min(0.45, normDelta * sensitivity));
-      const factor = Math.exp(expArg);
-      setView((prev) => zoomAroundNormPoint(prev, factor, nx, ny, stateRef.current.scale));
-    };
-    const onDoubleClick = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest("[data-handle='offer']")) return;
-      if ((e.target as HTMLElement | null)?.closest("[data-handle='control']")) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-      setView((prev) => zoomAroundNormPoint(prev, 0.68, nx, ny, stateRef.current.scale));
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    el.addEventListener("dblclick", onDoubleClick);
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("dblclick", onDoubleClick);
-    };
-  }, []);
+    if (!stepVector) {
+      if (stateRef.current.isConfirmed) arrowsFadingRef.current = true;
+      else setStepArrows([]);
+      return;
+    }
+    arrowIdRef.current += 1;
+    const next: StepArrow = { id: arrowIdRef.current, from: stepVector.from, to: stepVector.to };
+    const restart = arrowsFadingRef.current;
+    arrowsFadingRef.current = false;
+    setStepArrows((prev) => {
+      const last = prev[prev.length - 1];
+      if (restart || !last || !samePosition(last.to, next.from)) return [next];
+      return [...prev, next].slice(-STEP_ARROW_TRAIL);
+    });
+  }, [stepVector]);
 
   const particlesRef = useRef<LiveParticle[] | null>(null);
   if (particlesRef.current === null) {
@@ -306,6 +336,15 @@ export function DynamicDitherMap({
     }),
     [minPrice, maxPrice, minPack, maxPack],
   );
+
+  /**
+   * The break-even handle travels a 45° screen diagonal out of the bottom-left corner.
+   * `t` is the pixel distance along x; the point is (t, h - t). Cost rises monotonically along it.
+   */
+  const diagonalToWorld = (t: number, w: number, h: number) => ({
+    pricePerImg: minPrice + (t / w) * (maxPrice - minPrice),
+    packImages: maxPack - ((h - t) / h) * (maxPack - minPack),
+  });
 
   const clientToWorld = useCallback(
     (clientX: number, clientY: number) => {
@@ -609,37 +648,6 @@ export function DynamicDitherMap({
     return () => window.cancelAnimationFrame(rafId);
   }, [renderMonochromeContours]);
 
-  function handleSurfaceDown(e: React.PointerEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).closest("[data-handle='offer']")) return;
-    if ((e.target as HTMLElement).closest("[data-handle='control']")) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (activePointersRef.current.size === 2 && stageRef.current) {
-      const pts = [...activePointersRef.current.values()];
-      const p0 = pts[0];
-      const p1 = pts[1];
-      const rect = stageRef.current.getBoundingClientRect();
-      if (p0 && p1 && rect.width > 0 && rect.height > 0) {
-        const dist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
-        const midX = (p0.x + p1.x) / 2;
-        const midY = (p0.y + p1.y) / 2;
-        pinchOriginRef.current = {
-          dist,
-          nx: Math.max(0, Math.min(1, (midX - rect.left) / rect.width)),
-          ny: Math.max(0, Math.min(1, (midY - rect.top) / rect.height)),
-          startView: view,
-        };
-        setDragMode("pinch");
-        dragOrigin.current = null;
-        return;
-      }
-    }
-
-    setDragMode("pan");
-    dragOrigin.current = { clientX: e.clientX, clientY: e.clientY, startView: view };
-  }
-
   function handleOfferDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (!onMoveOffer) return;
     e.stopPropagation();
@@ -647,74 +655,51 @@ export function DynamicDitherMap({
     setDragMode("offer");
   }
 
-  function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
-    if (activePointersRef.current.has(e.pointerId)) {
-      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
+  function handleCostDown(e: React.PointerEvent<HTMLButtonElement>) {
+    if (!onSetUnitCost || !costEditable || unitCostEur === null) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    draftCostRef.current = unitCostEur;
+    setDraftCost(unitCostEur);
+    setDragMode("cost");
+  }
 
-    if (dragMode === "pinch" && pinchOriginRef.current && activePointersRef.current.size >= 2) {
-      const pts = [...activePointersRef.current.values()];
-      const p0 = pts[0];
-      const p1 = pts[1];
-      if (!p0 || !p1) return;
-      const curDist = Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y));
-      const factor = pinchOriginRef.current.dist / curDist;
-      const { startView, nx, ny } = pinchOriginRef.current;
-      setView(zoomAroundNormPoint(startView, factor, nx, ny, scale));
+  function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
+    if (dragMode === "cost") {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || rect.height === 0) return;
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const t = Math.max(2, Math.min(Math.min(rect.width, rect.height) - 2, (px + rect.height - py) / 2));
+      const pt = diagonalToWorld(t, rect.width, rect.height);
+      const next = Math.min(scale.maxPrice, roundCost(unitCostThroughPoint(pt.pricePerImg, pt.packImages)));
+      draftCostRef.current = next;
+      setDraftCost(next);
+      onSetUnitCost?.(next);
       return;
     }
 
-    if (dragMode === "pan" && dragOrigin.current && stageRef.current) {
-      const rect = stageRef.current.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const dx = (e.clientX - dragOrigin.current.clientX) / rect.width;
-      const dy = (e.clientY - dragOrigin.current.clientY) / rect.height;
-      const sv = dragOrigin.current.startView;
-      setView(
-        clampViewport(
-          {
-            ...sv,
-            centerPrice: sv.centerPrice - dx * sv.spanPrice,
-            centerPack: sv.centerPack + dy * sv.spanPack,
-          },
-          scale,
-        ),
-      );
-    } else if (dragMode === "offer" && onMoveOffer) {
+    if (dragMode === "offer" && onMoveOffer) {
       const pt = clientToWorld(e.clientX, e.clientY);
       if (pt) onMoveOffer(pt);
     }
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLElement>) {
-    activePointersRef.current.delete(e.pointerId);
+    const committed = draftCostRef.current;
+    draftCostRef.current = null;
+    if (committed !== null) {
+      setDraftCost(null);
+      if (committed !== unitCostEur) onSetUnitCost?.(committed);
+    }
     if (dragMode !== "none") {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         // ignore
       }
-    }
-    if (activePointersRef.current.size === 0) {
       setDragMode("none");
-      dragOrigin.current = null;
-      pinchOriginRef.current = null;
-    } else if (activePointersRef.current.size === 1) {
-      const remaining = [...activePointersRef.current.values()][0];
-      if (remaining) {
-        setDragMode("pan");
-        dragOrigin.current = { clientX: remaining.x, clientY: remaining.y, startView: view };
-        pinchOriginRef.current = null;
-      }
     }
-  }
-
-  function zoomBy(factor: number) {
-    setView((prev) => zoomAroundNormPoint(prev, factor, 0.5, 0.5, scale));
-  }
-
-  function handleFitView() {
-    setView(defaultViewForScale(scale));
   }
 
   function handleReset() {
@@ -727,7 +712,6 @@ export function DynamicDitherMap({
   const { ticks: priceTicks, step: priceTickStep } = computeNiceTicks(minPrice, maxPrice, 6, 0.002, 0.002);
   const { ticks: packTicks } = computeNiceTicks(minPack, maxPack, 5, 10, 5);
   const priceDecimals = priceTickStep < 0.01 ? 3 : 2;
-  const zoomPct = Math.round((scale.defaultSpanPrice / view.spanPrice) * 100);
   const activeHoveredCompId = dragMode === "none" ? (hoveredCompetitorId ?? localHoveredCompId) : null;
 
   // Chronological breadcrumb points (rendered as crisp DOM circles so ZERO horizontal squashing!)
@@ -736,38 +720,80 @@ export function DynamicDitherMap({
     return { pt, xPct: s.xPct, yPct: s.yPct };
   });
 
-  // Live small directional optimization vector arrow
-  const vecArrow = (() => {
-    if (!stepVector || isConfirmed) return null;
-    const from = worldToPct(offer.pricePerImg, offer.packImages);
-    const to = worldToPct(stepVector.to.pricePerImg, stepVector.to.packImages);
-    const x1 = from.xPct * 10;
-    const y1 = from.yPct * 10;
-    const x2 = to.xPct * 10;
-    const y2 = to.yPct * 10;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 12) return null;
-    const clampedLen = Math.max(55, Math.min(130, len));
-    const ux = dx / len;
-    const uy = dy / len;
-    return { x1, y1, x2: x1 + ux * clampedLen, y2: y1 + uy * clampedLen };
-  })();
-
-  const isPanned =
-    Math.abs(view.centerPrice - scale.defaultCenterPrice) > 0.002 ||
-    Math.abs(view.centerPack - DEFAULT_CENTER_PACK) > 5 ||
-    Math.abs(view.spanPrice - scale.defaultSpanPrice) > 0.002 ||
-    Math.abs(view.spanPack - DEFAULT_SPAN_PACK) > 5;
+  const arrowShapes = stepArrows.flatMap((arrow, idx) => {
+    if (stageSize.w === 0) return [];
+    const f = worldToPct(arrow.from.pricePerImg, arrow.from.packImages);
+    const t = worldToPct(arrow.to.pricePerImg, arrow.to.packImages);
+    const x1 = (f.xPct / 100) * stageSize.w;
+    const y1 = (f.yPct / 100) * stageSize.h;
+    const x2 = (t.xPct / 100) * stageSize.w;
+    const y2 = (t.yPct / 100) * stageSize.h;
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len < 6) return [];
+    const ux = (x2 - x1) / len;
+    const uy = (y2 - y1) / len;
+    const headLen = Math.min(18, len * 0.6);
+    const headHalf = headLen * 0.55;
+    const bx = x2 - ux * headLen;
+    const by = y2 - uy * headLen;
+    const head = `${x2},${y2} ${bx - uy * headHalf},${by + ux * headHalf} ${bx + uy * headHalf},${by - ux * headHalf}`;
+    const age = stepArrows.length - 1 - idx;
+    return [{ id: arrow.id, x1, y1, bx, by, head, age }];
+  });
 
   const lineAccent = isConfirmed ? "#0B6E5B" : "#1D4ED8";
+
+  const floorCost = draftCost ?? unitCostEur;
+  const floorCurve =
+    floorCost !== null && stageSize.w > 0
+      ? (() => {
+          const pts: Array<[number, number]> = [];
+          const samples = 64;
+          for (let i = 0; i <= samples; i++) {
+            const pack = maxPack - (i / samples) * (maxPack - minPack);
+            if (pack < 2) continue;
+            const { xPct, yPct } = worldToPct(breakEvenPricePerImg(floorCost, pack), pack);
+            pts.push([Math.min(stageSize.w + 40, (xPct / 100) * stageSize.w), (yPct / 100) * stageSize.h]);
+          }
+          return pts;
+        })()
+      : null;
+  const toPoints = (pts: Array<[number, number]>) =>
+    pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const floorZone =
+    floorCurve && floorCurve.length > 1
+      ? toPoints([
+          [-4, floorCurve[0]?.[1] ?? 0],
+          ...floorCurve,
+          [-4, floorCurve[floorCurve.length - 1]?.[1] ?? stageSize.h],
+        ])
+      : null;
+  const diagonalLen = Math.min(stageSize.w, stageSize.h);
+  const floorHandle =
+    floorCost !== null && diagonalLen > 0
+      ? (() => {
+          const { w, h } = stageSize;
+          const curveRightOfDiagonal = (t: number) => {
+            const pt = diagonalToWorld(t, w, h);
+            return breakEvenPricePerImg(floorCost, Math.max(1, pt.packImages)) > pt.pricePerImg;
+          };
+          let lo = 0;
+          let hi = diagonalLen;
+          if (curveRightOfDiagonal(hi)) lo = hi;
+          for (let i = 0; i < 32 && hi - lo > 0.25; i++) {
+            const mid = (lo + hi) / 2;
+            if (curveRightOfDiagonal(mid)) lo = mid;
+            else hi = mid;
+          }
+          const t = (lo + hi) / 2;
+          return { xPct: (t / w) * 100, yPct: ((h - t) / h) * 100 };
+        })()
+      : null;
 
   return (
     <div
       ref={stageRef}
-      className={`dither-map ${dragMode === "pan" || dragMode === "pinch" ? "is-panning" : ""} ${isConfirmed ? "is-confirmed" : ""}`}
-      onPointerDown={handleSurfaceDown}
+      className={`dither-map ${isConfirmed ? "is-confirmed" : ""} ${revealed ? "" : "is-empty"}`}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
@@ -777,12 +803,6 @@ export function DynamicDitherMap({
 
       {/* Lines only in preserveAspectRatio="none" SVG (all dots live in DOM so circles stay 100% round!) */}
       <svg className="map-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <marker id="opt-arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-            <path d="M 0 1 L 7 4 L 0 7 Z" fill="#1D4ED8" />
-          </marker>
-        </defs>
-
         <g stroke="#0A1322" strokeOpacity="0.09" strokeWidth="1">
           {priceTicks.map((p) => {
             const { xPct } = worldToPct(p, view.centerPack);
@@ -822,6 +842,7 @@ export function DynamicDitherMap({
         {/* Crawling breadcrumb connecting line */}
         {chronologicalBreadcrumbs.length >= 2 ? (
           <polyline
+            className="offer-guides"
             points={[
               ...chronologicalBreadcrumbs.map(
                 (p) => `${(p.xPct * 10).toFixed(1)},${(p.yPct * 10).toFixed(1)}`,
@@ -837,35 +858,13 @@ export function DynamicDitherMap({
           />
         ) : null}
 
-        {/* Live directional optimization vector arrow */}
-        {vecArrow ? (
-          <g>
-            <line
-              x1={vecArrow.x1}
-              y1={vecArrow.y1}
-              x2={vecArrow.x2}
-              y2={vecArrow.y2}
-              stroke="#FFFFFF"
-              strokeWidth="5"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0.9"
-            />
-            <line
-              x1={vecArrow.x1}
-              y1={vecArrow.y1}
-              x2={vecArrow.x2}
-              y2={vecArrow.y2}
-              stroke="#1D4ED8"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              markerEnd="url(#opt-arrowhead)"
-            />
-          </g>
-        ) : null}
-
-        <g stroke={lineAccent} strokeOpacity="0.22" strokeWidth="1" strokeDasharray="3 4">
+        <g
+          className="offer-guides"
+          stroke={lineAccent}
+          strokeOpacity="0.22"
+          strokeWidth="1"
+          strokeDasharray="3 4"
+        >
           <line
             x1={offerScreen.xPct * 10}
             y1="0"
@@ -882,6 +881,121 @@ export function DynamicDitherMap({
           />
         </g>
       </svg>
+
+      {floorZone && floorCurve ? (
+        <svg className="loss-zone" viewBox={`0 0 ${stageSize.w} ${stageSize.h}`} aria-hidden="true">
+          <defs>
+            <pattern id={lossPatternId} width="5" height="5" patternUnits="userSpaceOnUse">
+              <rect width="2" height="2" fill="#C93A2B" />
+            </pattern>
+          </defs>
+          <polygon points={floorZone} fill="#C93A2B" fillOpacity="0.06" />
+          <polygon points={floorZone} fill={`url(#${lossPatternId})`} fillOpacity="0.55" />
+          {costEditable ? (
+            <line
+              x1={0}
+              y1={stageSize.h}
+              x2={diagonalLen}
+              y2={stageSize.h - diagonalLen}
+              stroke="#C93A2B"
+              strokeOpacity="0.4"
+              strokeWidth="1.5"
+              strokeDasharray="2 7"
+              strokeLinecap="round"
+            />
+          ) : null}
+          <polyline
+            points={toPoints(floorCurve)}
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <polyline
+            points={toPoints(floorCurve)}
+            fill="none"
+            stroke="#C93A2B"
+            strokeWidth="2.5"
+            strokeDasharray="0.1 6"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : null}
+
+      {costEditable && floorHandle && floorCost !== null ? (
+        <button
+          type="button"
+          data-handle="cost"
+          className={`cost-handle ${dragMode === "cost" ? "dragging" : ""}`}
+          style={{ left: `${floorHandle.xPct}%`, top: `${floorHandle.yPct}%` }}
+          onPointerDown={handleCostDown}
+          aria-label={`Break-even line at €${floorCost.toFixed(3)} cost per image. Drag along the diagonal to change.`}
+        >
+          <span className="cost-knob" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M2.5 8 H13.5 M2.5 8 L5.5 5 M2.5 8 L5.5 11 M13.5 8 L10.5 5 M13.5 8 L10.5 11"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+          <span className={`cost-chip mono ${floorHandle.xPct > 75 ? "flip" : ""}`}>
+            <span className="cost-chip-k">BREAK-EVEN · YOUR COST</span>
+            <span className="cost-chip-v">€{floorCost.toFixed(3)}/img</span>
+          </span>
+        </button>
+      ) : null}
+
+      {arrowShapes.length > 0 ? (
+        <svg
+          className={`step-arrows ${isConfirmed ? "is-done" : ""}`}
+          viewBox={`0 0 ${stageSize.w} ${stageSize.h}`}
+          aria-hidden="true"
+        >
+          {arrowShapes.map((a) => (
+            <g
+              key={a.id}
+              className="step-arrow"
+              style={{ opacity: a.age === 0 ? 1 : a.age === 1 ? 0.45 : 0.2 }}
+            >
+              <line
+                className="step-arrow-shaft"
+                x1={a.x1}
+                y1={a.y1}
+                x2={a.bx}
+                y2={a.by}
+                pathLength={1}
+                stroke="#FFFFFF"
+                strokeWidth="9"
+                strokeLinecap="round"
+              />
+              <line
+                className="step-arrow-shaft"
+                x1={a.x1}
+                y1={a.y1}
+                x2={a.bx}
+                y2={a.by}
+                pathLength={1}
+                stroke={lineAccent}
+                strokeWidth="4"
+                strokeLinecap="round"
+              />
+              <polygon
+                className="step-arrow-head"
+                points={a.head}
+                fill={lineAccent}
+                stroke="#FFFFFF"
+                strokeWidth="2"
+                strokeLinejoin="round"
+              />
+            </g>
+          ))}
+        </svg>
+      ) : null}
 
       {/* TRUE CIRCULAR DOM BREADCRUMB DOTS (ZERO horizontal squashing!) */}
       {chronologicalBreadcrumbs.map(({ pt, xPct, yPct }) => {
@@ -991,33 +1105,13 @@ export function DynamicDitherMap({
         </span>
       </button>
 
-      <div className="map-controls mono" data-handle="control">
-        <button
-          type="button"
-          onClick={() => zoomBy(1.28)}
-          aria-label="Zoom out"
-          title="Zoom out (scroll down)"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          className="zoom-readout-btn"
-          onClick={handleFitView}
-          aria-label="Reset map zoom and pan"
-          title="Fit default map view (100%)"
-        >
-          {zoomPct}%
-        </button>
-        <button type="button" onClick={() => zoomBy(0.78)} aria-label="Zoom in" title="Zoom in (scroll up)">
-          +
-        </button>
-        {isPanned || canReset ? (
+      {canReset ? (
+        <div className="map-controls mono" data-handle="control">
           <button type="button" className="reset-btn" onClick={handleReset}>
             Reset
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
