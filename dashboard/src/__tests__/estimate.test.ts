@@ -149,6 +149,18 @@ describe("run estimate", () => {
     expect(est.tokens_processed).toBe(4_000);
   });
 
+  it("names no best price while no agent leans toward the target", () => {
+    const est = estimateRun({
+      ...base,
+      plannedRuns: 1,
+      finishedRuns: [finished("run_r", "var_mid", "bought_competitor")],
+      purchases: [],
+    });
+    expect(est.best_variant_id).toBeNull();
+    expect(est.offer).toBeNull();
+    expect(est.confirmed).toBe(true);
+  });
+
   it("confirms when every planned run has ended", () => {
     const runs = Array.from({ length: 10 }, (_, i) => finished(`run_${i}`, "var_mid", "bought_competitor"));
     const est = estimateRun({ ...base, finishedRuns: runs, purchases: [] });

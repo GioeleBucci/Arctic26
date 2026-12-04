@@ -213,7 +213,8 @@ export function estimateRun(input: EstimateInput): RunEstimate {
   // Ties go to the lower price per image, then the variant id, so the pick never flickers.
   const anySold = variants.some((v) => v.verified_buys > 0);
   let best: VariantEstimate | null = null;
-  for (const v of variants) {
+  // With no buyer leaning to the target anywhere, every variant's rate is prior alone: no best yet.
+  for (const v of pooledWins > 0 ? variants : []) {
     const variant = variantById.get(v.variant_id);
     if (!variant || trials(variant) <= 0 || v.profit_per_sale_cents <= 0) continue;
     if (anySold && v.verified_buys === 0) continue;
