@@ -511,14 +511,20 @@ button {
 }
 
 .rivals-block {
-  margin-top: 16px;
+  margin: 16px -6px 0;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+}
+
+.rivals-block > .block-label {
+  margin-left: 6px;
+  margin-right: 6px;
 }
 
 .map-viewport.is-collapsed .left-rail {
@@ -535,7 +541,7 @@ button {
 
 .rival-list {
   position: relative;
-  margin: 0 -6px;
+  margin: 0;
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -2353,6 +2359,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin: 0 6px;
   padding: 6px 0;
 }
 
@@ -2374,7 +2381,7 @@ button {
 }
 
 .insight-line {
-  margin-top: 12px;
+  margin: 12px 6px 0;
   padding-top: 10px;
   border-top: 1px solid var(--line);
   display: flex;
@@ -2399,7 +2406,7 @@ button {
 }
 
 .herd-other {
-  margin-top: 8px;
+  margin: 8px 6px 0;
   font-size: 11px;
   color: var(--muted);
 }

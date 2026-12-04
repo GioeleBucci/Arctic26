@@ -2,6 +2,7 @@ import type { AgentRun } from "@arctic/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  computeLossZoneGeometry,
   computeNiceTicks,
   DynamicDitherMap,
   type Viewport,
@@ -363,6 +364,90 @@ describe("Break-even cost floor", () => {
       expect(offer.pricePerImg).toBeGreaterThan(breakEvenPricePerImg(unitCost, offer.packImages));
       const cut = computeMarketCut(offer, 90, MOCK_COMPETITORS, MOCK_SCALE, 0, unitCost);
       expect(cut.marginPct).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("extends the red loss zone all the way to the bottom edge when zoomed in and panned past pack 0", () => {
+    const w = 1000;
+    const h = 600;
+    const pannedDown: Viewport = {
+      centerPrice: 0.04,
+      centerPack: 60,
+      spanPrice: 0.075,
+      spanPack: 260,
+    };
+    const geom = computeLossZoneGeometry(0.01, pannedDown, w, h);
+    expect(geom).not.toBeNull();
+    if (!geom) return;
+
+    // Curve exits cleanly at the right bleed edge and stays strictly monotone in x and y.
+    const first = geom.curvePoints[0];
+    const last = geom.curvePoints[geom.curvePoints.length - 1];
+    expect(first).toBeDefined();
+    expect(last).toBeDefined();
+    expect(last?.[0]).toBeCloseTo(w + 8, 2);
+    expect(last?.[1]).toBeLessThan(h);
+    for (let i = 1; i < geom.curvePoints.length; i++) {
+      const prev = geom.curvePoints[i - 1];
+      const cur = geom.curvePoints[i];
+      if (!prev || !cur) continue;
+      expect(cur[0]).toBeGreaterThanOrEqual(prev[0] - 1e-6);
+      expect(cur[1]).toBeGreaterThanOrEqual(prev[1] - 1e-6);
+    }
+
+    // Polygon must route down to the bottom-right and bottom-left corners, never cutting off mid-map.
+    expect(geom.zonePoints).toContainEqual([w + 8, h + 8]);
+    expect(geom.zonePoints).toContainEqual([-8, h + 8]);
+    expect(geom.zonePoints).toContainEqual([-8, -8]);
+  });
+
+  it("covers the full viewport when panned entirely inside the loss region and stays smooth while panning", () => {
+    const w = 1000;
+    const h = 600;
+
+    // Completely below pack 0
+    const belowZero = computeLossZoneGeometry(
+      0.01,
+      { centerPrice: 0.04, centerPack: -80, spanPrice: 0.06, spanPack: 100 },
+      w,
+      h,
+    );
+    expect(belowZero).toEqual({
+      zonePoints: [
+        [-8, -8],
+        [w + 8, -8],
+        [w + 8, h + 8],
+        [-8, h + 8],
+      ],
+      curvePoints: [],
+    });
+
+    // Completely in the profitable top-right region
+    const allProfit = computeLossZoneGeometry(
+      0.01,
+      { centerPrice: 0.08, centerPack: 300, spanPrice: 0.04, spanPack: 200 },
+      w,
+      h,
+    );
+    expect(allProfit).toBeNull();
+
+    // Panning continuously across pack = 2 produces continuous curve exit y with no sudden jumps.
+    let prevExitY: number | null = null;
+    for (let step = 0; step <= 20; step++) {
+      const v: Viewport = {
+        centerPrice: 0.04,
+        centerPack: 120 - step * 3,
+        spanPrice: 0.075,
+        spanPack: 220,
+      };
+      const g = computeLossZoneGeometry(0.01, v, w, h);
+      expect(g).not.toBeNull();
+      if (!g) continue;
+      const exitY = g.curvePoints[g.curvePoints.length - 1]?.[1] ?? 0;
+      if (prevExitY !== null) {
+        expect(Math.abs(exitY - prevExitY)).toBeLessThan(15);
+      }
+      prevExitY = exitY;
     }
   });
 });

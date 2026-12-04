@@ -6,6 +6,8 @@ import {
   AGENT_SEEDS,
   breakEvenPricePerImg,
   type CompetitorSpec,
+  CREEM_FEE_FIXED_EUR,
+  CREEM_FEE_PCT,
   decideAgentChoice,
   formatOfferHeadline,
   getCompetitorAtDay,
@@ -195,6 +197,109 @@ function clampToFit(v: Viewport, fit: Viewport): Viewport {
     spanPrice,
     spanPack,
   };
+}
+
+export interface LossZoneGeometry {
+  zonePoints: Array<[number, number]>;
+  curvePoints: Array<[number, number]>;
+}
+
+/**
+ * Intersects the break-even hyperbola with the viewport (plus an 8px bleed) so panning
+ * never cuts off the bottom loss region or causes discrete sample jumps.
+ */
+export function computeLossZoneGeometry(
+  unitCostEur: number,
+  view: Viewport,
+  w: number,
+  h: number,
+): LossZoneGeometry | null {
+  if (!(w > 0 && h > 0 && view.spanPrice > 0 && view.spanPack > 0)) return null;
+
+  const pad = 8;
+  const xLeft = -pad;
+  const xRight = w + pad;
+  const yTop = -pad;
+  const yBot = h + pad;
+
+  const minPrice = view.centerPrice - view.spanPrice / 2;
+  const maxPack = view.centerPack + view.spanPack / 2;
+  const toX = (p: number) => ((p - minPrice) / view.spanPrice) * w;
+  const toY = (n: number) => ((maxPack - n) / view.spanPack) * h;
+
+  const pLeft = minPrice + (xLeft / w) * view.spanPrice;
+  const pRight = minPrice + (xRight / w) * view.spanPrice;
+  const nTop = maxPack - (yTop / h) * view.spanPack;
+  const nBot = maxPack - (yBot / h) * view.spanPack;
+
+  const keepRate = 1 - CREEM_FEE_PCT;
+  const pInf = unitCostEur / keepRate;
+  const priceAtPack = (n: number) => pInf + CREEM_FEE_FIXED_EUR / (n * keepRate);
+  const packAtPrice = (p: number) => CREEM_FEE_FIXED_EUR / ((p - pInf) * keepRate);
+
+  // Top-right is the most profitable corner; if even it loses money, the whole viewport is loss.
+  if (nTop <= 0 || pRight <= pInf || priceAtPack(nTop) >= pRight) {
+    return {
+      zonePoints: [
+        [xLeft, yTop],
+        [xRight, yTop],
+        [xRight, yBot],
+        [xLeft, yBot],
+      ],
+      curvePoints: [],
+    };
+  }
+
+  // Bottom-left is the least profitable corner; if even it is profitable, no loss zone is visible.
+  if (nBot > 0 && pLeft > pInf && priceAtPack(nBot) <= pLeft) {
+    return null;
+  }
+
+  const nHi = pLeft > pInf ? Math.min(nTop, packAtPrice(pLeft)) : nTop;
+  const nAtRight = packAtPrice(pRight);
+  const nLo = Math.max(nBot, nAtRight);
+  if (!(nHi > nLo)) return null;
+
+  // Sample uniformly in both pack and price so neither the steep top nor flat right tail kinks.
+  const samples = 48;
+  const pHi = priceAtPack(nHi);
+  const pLo = priceAtPack(nLo);
+  const packSamples: number[] = [nHi, nLo];
+  for (let i = 1; i < samples; i++) {
+    const t = i / samples;
+    packSamples.push(nHi - t * (nHi - nLo));
+    const p = pHi + t * (pLo - pHi);
+    const nFromP = packAtPrice(p);
+    if (Number.isFinite(nFromP) && nFromP > nLo && nFromP < nHi) {
+      packSamples.push(nFromP);
+    }
+  }
+  packSamples.sort((a, b) => b - a);
+
+  const clampX = (x: number) => Math.max(xLeft, Math.min(xRight, x));
+  const clampY = (y: number) => Math.max(yTop, Math.min(yBot, y));
+  const curvePoints: Array<[number, number]> = [];
+  let prevN = Number.POSITIVE_INFINITY;
+  const eps = (nHi - nLo) * 1e-6;
+  for (const n of packSamples) {
+    if (prevN - n < eps && curvePoints.length > 0 && n !== nLo) continue;
+    prevN = n;
+    curvePoints.push([clampX(toX(priceAtPack(n))), clampY(toY(n))]);
+  }
+  if (curvePoints.length < 2) return null;
+
+  const first = curvePoints[0];
+  const last = curvePoints[curvePoints.length - 1];
+  const zonePoints: Array<[number, number]> = [...curvePoints];
+  if (last && last[1] < yBot - 0.01) {
+    zonePoints.push([xRight, yBot]);
+  }
+  zonePoints.push([xLeft, yBot]);
+  if (first && first[0] > xLeft + 0.01) {
+    zonePoints.push([xLeft, yTop]);
+  }
+
+  return { zonePoints, curvePoints };
 }
 
 export function computeNiceTicks(
@@ -972,30 +1077,15 @@ export function DynamicDitherMap({
   const lineAccent = isConfirmed ? "#0B6E5B" : "#1D4ED8";
 
   const floorCost = draftCost ?? unitCostEur;
-  const floorCurve =
-    floorCost !== null && stageSize.w > 0
-      ? (() => {
-          const pts: Array<[number, number]> = [];
-          const samples = 64;
-          for (let i = 0; i <= samples; i++) {
-            const pack = maxPack - (i / samples) * (maxPack - minPack);
-            if (pack < 2) continue;
-            const { xPct, yPct } = worldToPct(breakEvenPricePerImg(floorCost, pack), pack);
-            pts.push([Math.min(stageSize.w + 40, (xPct / 100) * stageSize.w), (yPct / 100) * stageSize.h]);
-          }
-          return pts;
-        })()
-      : null;
   const toPoints = (pts: Array<[number, number]>) =>
     pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-  const floorZone =
-    floorCurve && floorCurve.length > 1
-      ? toPoints([
-          [-4, floorCurve[0]?.[1] ?? 0],
-          ...floorCurve,
-          [-4, floorCurve[floorCurve.length - 1]?.[1] ?? stageSize.h],
-        ])
+  const lossGeometry =
+    floorCost !== null && stageSize.w > 0 && stageSize.h > 0
+      ? computeLossZoneGeometry(floorCost, view, stageSize.w, stageSize.h)
       : null;
+  const floorZone =
+    lossGeometry && lossGeometry.zonePoints.length >= 3 ? toPoints(lossGeometry.zonePoints) : null;
+  const floorCurve = lossGeometry && lossGeometry.curvePoints.length >= 2 ? lossGeometry.curvePoints : null;
   const diagonalLen = Math.min(stageSize.w, stageSize.h);
   const floorHandle =
     floorCost !== null && diagonalLen > 0
@@ -1093,15 +1183,24 @@ export function DynamicDitherMap({
         </g>
       </svg>
 
-      {floorZone && floorCurve ? (
-        <svg className="loss-zone" viewBox={`0 0 ${stageSize.w} ${stageSize.h}`} aria-hidden="true">
+      {stageSize.w > 0 && stageSize.h > 0 && (floorZone || costEditable) ? (
+        <svg
+          className="loss-zone"
+          viewBox={`0 0 ${stageSize.w} ${stageSize.h}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
           <defs>
             <pattern id={lossPatternId} width="5" height="5" patternUnits="userSpaceOnUse">
               <rect width="2" height="2" fill="#C93A2B" />
             </pattern>
           </defs>
-          <polygon points={floorZone} fill="#C93A2B" fillOpacity="0.06" />
-          <polygon points={floorZone} fill={`url(#${lossPatternId})`} fillOpacity="0.55" />
+          {floorZone ? (
+            <>
+              <polygon points={floorZone} fill="#C93A2B" fillOpacity="0.06" />
+              <polygon points={floorZone} fill={`url(#${lossPatternId})`} fillOpacity="0.55" />
+            </>
+          ) : null}
           {costEditable ? (
             <line
               x1={0}
@@ -1115,22 +1214,26 @@ export function DynamicDitherMap({
               strokeLinecap="round"
             />
           ) : null}
-          <polyline
-            points={toPoints(floorCurve)}
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <polyline
-            points={toPoints(floorCurve)}
-            fill="none"
-            stroke="#C93A2B"
-            strokeWidth="2.5"
-            strokeDasharray="0.1 6"
-            strokeLinecap="round"
-          />
+          {floorCurve ? (
+            <>
+              <polyline
+                points={toPoints(floorCurve)}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <polyline
+                points={toPoints(floorCurve)}
+                fill="none"
+                stroke="#C93A2B"
+                strokeWidth="2.5"
+                strokeDasharray="0.1 6"
+                strokeLinecap="round"
+              />
+            </>
+          ) : null}
         </svg>
       ) : null}
 
