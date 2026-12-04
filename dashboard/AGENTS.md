@@ -36,6 +36,7 @@ show on screen which sources are fixtures.
 
 - One Cloudflare Worker serves the Vite build and answers `/api/*` (`worker/index.ts`).
 - The Worker reads the `arctic26` D1 database through the `DB` binding and persists the single active/inactive run state in `dashboard_run` (`/api/run`, `/api/run/start`, `/api/run/stop`, `/api/run/purchases`).
+- Starting a run returns `409 run_already_active` if the persistent run is already active, so visitors never launch duplicate swarms.
 - A push to `main` deploys it to <https://arctic26-dashboard.derewah.workers.dev>. See `docs/deploy.md`.
 - Keep `/api/health` working. CI and the stage checklist use it.
 
