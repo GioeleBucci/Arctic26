@@ -1,10 +1,14 @@
-import type { Variant } from "@arctic/contracts";
+import { CreemProductSummary, type CreemSyncAction, type Variant } from "@arctic/contracts";
 
 export interface CreemProductResponse {
   id: string;
   name: string;
   price: number;
   currency: string;
+  billing_type?: string;
+  billing_period?: string | null;
+  status?: string | null;
+  description?: string | null;
 }
 
 export interface CreemCheckoutResponse {
@@ -47,11 +51,67 @@ export function formatPlanDescription(variant: Variant): string {
   return `${included} Instant API key delivery with crisp vector and raster output.`;
 }
 
+function buildCreemProductPayload(brandName: string, variant: Variant): Record<string, unknown> {
+  const isRecurring = variant.pricing_model === "subscription";
+  // Creem requires every product price to be >= 100 minor units (1.00 EUR/USD).
+  // For sub-euro per-unit usage variants, bill a prepaid meter bundle >= 100 cents.
+  const creemPriceCents =
+    variant.pricing_model === "usage" && variant.price_cents < 100
+      ? Math.max(100, variant.price_cents * (variant.units_included ?? 100))
+      : variant.price_cents;
+
+  if (creemPriceCents < 100) {
+    throw new Error(
+      `Creem test mode requires product price >= 100 cents (got ${creemPriceCents} for ${variant.id}).`,
+    );
+  }
+
+  const payload: Record<string, unknown> = {
+    name: `${brandName} - ${formatPlanTitle(variant)}`,
+    description: formatPlanDescription(variant),
+    price: creemPriceCents,
+    currency: variant.currency,
+    billing_type: isRecurring ? "recurring" : "onetime",
+    tax_mode: "exclusive",
+    tax_category: "saas",
+  };
+
+  if (isRecurring) {
+    payload.billing_period = variant.billing_period === "year" ? "every-year" : "every-month";
+  }
+
+  return payload;
+}
+
+function normalizeCreemProductSummary(raw: unknown): CreemProductSummary | null {
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.id !== "string" || !rec.id.trim()) {
+    return null;
+  }
+  const priceRaw = typeof rec.price === "number" && Number.isFinite(rec.price) ? Math.round(rec.price) : 0;
+  const currencyRaw =
+    typeof rec.currency === "string" && /^[A-Za-z]{3}$/.test(rec.currency.trim())
+      ? rec.currency.trim().toUpperCase()
+      : "EUR";
+  const parsed = CreemProductSummary.safeParse({
+    id: rec.id.trim(),
+    name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : rec.id.trim(),
+    price_cents: Math.max(0, priceRaw),
+    currency: currencyRaw,
+    billing_type: typeof rec.billing_type === "string" ? rec.billing_type : "onetime",
+    billing_period: typeof rec.billing_period === "string" ? rec.billing_period : null,
+    status: typeof rec.status === "string" ? rec.status : null,
+    description: typeof rec.description === "string" ? rec.description : null,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
 export class CreemClient {
   private readonly baseUrl: string;
   private readonly apiKey: string | null;
+  private readonly fetchImpl: typeof fetch;
 
-  constructor(apiUrl: string | undefined, apiKey: string | undefined) {
+  constructor(apiUrl: string | undefined, apiKey: string | undefined, fetchImpl: typeof fetch = fetch) {
     const resolvedUrl = (apiUrl?.trim() || DEFAULT_CREEM_TEST_URL).replace(/\/+$/, "");
     if (!resolvedUrl.startsWith(DEFAULT_CREEM_TEST_URL)) {
       throw new Error("CREEM_API_URL must point to https://test-api.creem.io (test mode only).");
@@ -62,10 +122,96 @@ export class CreemClient {
     }
     this.baseUrl = resolvedUrl;
     this.apiKey = resolvedKey;
+    this.fetchImpl = fetchImpl;
   }
 
   get isConfigured(): boolean {
     return this.apiKey !== null;
+  }
+
+  /** Lists active products in the Creem test store via GET /v1/products/search. */
+  async listProducts(params?: {
+    pageNumber?: number;
+    pageSize?: number;
+    status?: string;
+  }): Promise<CreemProductSummary[]> {
+    if (!this.apiKey) {
+      throw new Error("CREEM_API_KEY is not configured.");
+    }
+    const query = new URLSearchParams({
+      page_number: String(params?.pageNumber ?? 1),
+      page_size: String(params?.pageSize ?? 25),
+    });
+    if (params?.status) {
+      query.set("status", params.status);
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/products/search?${query.toString()}`, {
+      method: "GET",
+      headers: {
+        "x-api-key": this.apiKey,
+        accept: "application/json",
+        "user-agent": "lumenframe-api/1.0",
+      },
+    });
+
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Creem listProducts failed (${res.status}): ${body.slice(0, 300)}`);
+    }
+
+    const data = (await res.json()) as unknown;
+    const root = asRecord(data);
+    const rawItems = Array.isArray(data)
+      ? data
+      : Array.isArray(root?.items)
+        ? root.items
+        : Array.isArray(root?.products)
+          ? root.products
+          : [];
+
+    const out: CreemProductSummary[] = [];
+    for (const item of rawItems) {
+      const summary = normalizeCreemProductSummary(item);
+      if (summary) {
+        out.push(summary);
+      }
+    }
+    return out;
+  }
+
+  /** Fetches a single Creem test-mode product by id. */
+  async getProduct(productId: string): Promise<CreemProductSummary | null> {
+    if (!this.apiKey) {
+      throw new Error("CREEM_API_KEY is not configured.");
+    }
+    const headers = {
+      "x-api-key": this.apiKey,
+      accept: "application/json",
+      "user-agent": "lumenframe-api/1.0",
+    };
+
+    const byQuery = await this.fetchImpl(
+      `${this.baseUrl}/v1/products?product_id=${encodeURIComponent(productId)}`,
+      { method: "GET", headers },
+    );
+    if (byQuery.ok) {
+      return normalizeCreemProductSummary(await byQuery.json());
+    }
+
+    const byPath = await this.fetchImpl(`${this.baseUrl}/v1/products/${encodeURIComponent(productId)}`, {
+      method: "GET",
+      headers,
+    });
+    if (byPath.ok) {
+      return normalizeCreemProductSummary(await byPath.json());
+    }
+
+    if (byPath.status === 404 || byQuery.status === 404) {
+      return null;
+    }
+    const body = await byPath.text();
+    throw new Error(`Creem getProduct failed (${byPath.status}): ${body.slice(0, 300)}`);
   }
 
   async createProductForVariant(brandName: string, variant: Variant): Promise<CreemProductResponse> {
@@ -73,35 +219,8 @@ export class CreemClient {
       throw new Error("CREEM_API_KEY is not configured.");
     }
 
-    const isRecurring = variant.pricing_model === "subscription";
-    // Creem requires every product price to be >= 100 minor units (1.00 EUR/USD).
-    // For sub-euro per-unit usage variants, bill a prepaid meter bundle >= 100 cents.
-    const creemPriceCents =
-      variant.pricing_model === "usage" && variant.price_cents < 100
-        ? Math.max(100, variant.price_cents * (variant.units_included ?? 100))
-        : variant.price_cents;
-
-    if (creemPriceCents < 100) {
-      throw new Error(
-        `Creem test mode requires product price >= 100 cents (got ${creemPriceCents} for ${variant.id}).`,
-      );
-    }
-
-    const payload: Record<string, unknown> = {
-      name: `${brandName} - ${formatPlanTitle(variant)}`,
-      description: formatPlanDescription(variant),
-      price: creemPriceCents,
-      currency: variant.currency,
-      billing_type: isRecurring ? "recurring" : "onetime",
-      tax_mode: "exclusive",
-      tax_category: "saas",
-    };
-
-    if (isRecurring) {
-      payload.billing_period = variant.billing_period === "year" ? "every-year" : "every-month";
-    }
-
-    const res = await fetch(`${this.baseUrl}/v1/products`, {
+    const payload = buildCreemProductPayload(brandName, variant);
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/products`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -125,9 +244,103 @@ export class CreemClient {
     return {
       id,
       name: typeof data.name === "string" ? data.name : String(payload.name),
-      price: typeof data.price === "number" ? data.price : variant.price_cents,
+      price: typeof data.price === "number" ? Math.round(data.price) : Number(payload.price),
       currency: typeof data.currency === "string" ? data.currency : variant.currency,
+      billing_type: typeof data.billing_type === "string" ? data.billing_type : String(payload.billing_type),
+      billing_period:
+        typeof data.billing_period === "string"
+          ? data.billing_period
+          : typeof payload.billing_period === "string"
+            ? payload.billing_period
+            : null,
+      status: typeof data.status === "string" ? data.status : "active",
+      description: typeof data.description === "string" ? data.description : String(payload.description),
     };
+  }
+
+  /** Updates an existing Creem test product in place via PATCH /v1/products/{id}. */
+  async updateProductForVariant(
+    productId: string,
+    brandName: string,
+    variant: Variant,
+  ): Promise<CreemProductSummary> {
+    if (!this.apiKey) {
+      throw new Error("CREEM_API_KEY is not configured.");
+    }
+
+    const payload = buildCreemProductPayload(brandName, variant);
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/products/${encodeURIComponent(productId)}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": this.apiKey,
+        "user-agent": "lumenframe-api/1.0",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Creem updateProduct failed (${res.status}): ${body.slice(0, 300)}`);
+    }
+
+    const parsed = normalizeCreemProductSummary(await res.json());
+    if (!parsed) {
+      return CreemProductSummary.parse({
+        id: productId,
+        name: String(payload.name),
+        price_cents: Number(payload.price),
+        currency: variant.currency,
+        billing_type: String(payload.billing_type),
+        billing_period: typeof payload.billing_period === "string" ? payload.billing_period : null,
+        status: "active",
+        description: String(payload.description),
+      });
+    }
+    return parsed;
+  }
+
+  /**
+   * Syncs a winning pricing decision to Creem test mode:
+   * attempts PATCH on the current active product when compatible, and falls back to POST /v1/products
+   * if Creem rejects the mutation (e.g. billing_type transition or different store).
+   */
+  async syncActiveProductForVariant(params: {
+    brandName: string;
+    variant: Variant;
+    existingProductId?: string | null;
+    strategy?: "auto" | "patch_existing" | "create_new";
+  }): Promise<{ action: Exclude<CreemSyncAction, "offline_fallback">; product: CreemProductSummary }> {
+    const strategy = params.strategy ?? "auto";
+    if (strategy !== "create_new" && params.existingProductId) {
+      try {
+        const patched = await this.updateProductForVariant(
+          params.existingProductId,
+          params.brandName,
+          params.variant,
+        );
+        return { action: "patched", product: patched };
+      } catch (err) {
+        if (strategy === "patch_existing") {
+          throw err;
+        }
+        // Fall through to creating a fresh Creem product if PATCH is not supported for this change.
+      }
+    }
+
+    const created = await this.createProductForVariant(params.brandName, params.variant);
+    const product = CreemProductSummary.parse({
+      id: created.id,
+      name: created.name,
+      price_cents: Math.round(created.price),
+      currency: created.currency.toUpperCase(),
+      billing_type:
+        created.billing_type ?? (params.variant.pricing_model === "subscription" ? "recurring" : "onetime"),
+      billing_period: created.billing_period ?? null,
+      status: created.status ?? "active",
+      description: created.description ?? formatPlanDescription(params.variant),
+    });
+    return { action: "created", product };
   }
 
   async createCheckout(params: {
@@ -140,7 +353,7 @@ export class CreemClient {
       throw new Error("CREEM_API_KEY is not configured.");
     }
 
-    const res = await fetch(`${this.baseUrl}/v1/checkouts`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/checkouts`, {
       method: "POST",
       headers: {
         "content-type": "application/json",

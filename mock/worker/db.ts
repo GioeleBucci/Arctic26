@@ -1,4 +1,30 @@
-import { Experiment, Purchase, type Variant } from "@arctic/contracts";
+import { Experiment, PricingChangeRecord, Purchase, type Variant } from "@arctic/contracts";
+
+export interface ActivePricingRow {
+  id: string;
+  experiment_id: string;
+  variant_id: string;
+  creem_product_id: string | null;
+  updated_by: string;
+  decision_rationale: string;
+  updated_at: string;
+}
+
+interface PricingHistoryDbRow {
+  id: string;
+  previous_variant_id: string | null;
+  new_variant_id: string;
+  previous_price_cents: number | null;
+  new_price_cents: number;
+  previous_pricing_model: string | null;
+  new_pricing_model: string;
+  previous_creem_product_id: string | null;
+  new_creem_product_id: string | null;
+  creem_action: string;
+  updated_by: string;
+  rationale: string;
+  applied_at: string;
+}
 
 export interface SessionRow {
   token: string;
@@ -256,9 +282,132 @@ export class MockRepository {
     return { experimentId: row.experiment_id, variant: rowToVariant(row) };
   }
 
+  async getActivePricing(): Promise<ActivePricingRow | null> {
+    try {
+      return (
+        (await this.db
+          .prepare("SELECT * FROM mock_active_pricing WHERE id = ?")
+          .bind("live")
+          .first<ActivePricingRow>()) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async listAllVariants(): Promise<Variant[]> {
+    const rows = await this.db.prepare("SELECT * FROM mock_variants").all<VariantDbRow>();
+    return rows.results.map(rowToVariant);
+  }
+
+  async listPricingHistory(limit = 12): Promise<PricingChangeRecord[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    try {
+      const rows = await this.db
+        .prepare("SELECT * FROM mock_pricing_history ORDER BY applied_at DESC LIMIT ?")
+        .bind(safeLimit)
+        .all<PricingHistoryDbRow>();
+      const out: PricingChangeRecord[] = [];
+      for (const row of rows.results) {
+        const parsed = PricingChangeRecord.safeParse(row);
+        if (parsed.success) {
+          out.push(parsed.data);
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  /** Persists the active live variant on LumenFrame and appends an audit entry in mock_pricing_history. */
+  async applyActivePricing(input: {
+    previousVariant: Variant | null;
+    newVariant: Variant;
+    creemAction: "patched" | "created" | "offline_fallback";
+    updatedBy: string;
+    rationale: string;
+    appliedAt?: string;
+  }): Promise<PricingChangeRecord> {
+    const now = input.appliedAt ?? new Date().toISOString();
+    const historyRecord = PricingChangeRecord.parse({
+      id: `chg_${randomHex(8)}`,
+      previous_variant_id: input.previousVariant?.id ?? null,
+      new_variant_id: input.newVariant.id,
+      previous_price_cents: input.previousVariant?.price_cents ?? null,
+      new_price_cents: input.newVariant.price_cents,
+      previous_pricing_model: input.previousVariant?.pricing_model ?? null,
+      new_pricing_model: input.newVariant.pricing_model,
+      previous_creem_product_id: input.previousVariant?.creem_product_id ?? null,
+      new_creem_product_id: input.newVariant.creem_product_id,
+      creem_action: input.creemAction,
+      updated_by: input.updatedBy,
+      rationale: input.rationale,
+      applied_at: now,
+    });
+
+    await this.db
+      .prepare(
+        `INSERT INTO mock_active_pricing (
+          id, experiment_id, variant_id, creem_product_id, updated_by, decision_rationale, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          experiment_id = excluded.experiment_id,
+          variant_id = excluded.variant_id,
+          creem_product_id = excluded.creem_product_id,
+          updated_by = excluded.updated_by,
+          decision_rationale = excluded.decision_rationale,
+          updated_at = excluded.updated_at`,
+      )
+      .bind(
+        "live",
+        input.newVariant.experiment_id,
+        input.newVariant.id,
+        input.newVariant.creem_product_id,
+        input.updatedBy,
+        input.rationale,
+        now,
+      )
+      .run();
+
+    await this.db
+      .prepare(
+        `INSERT INTO mock_pricing_history (
+          id, previous_variant_id, new_variant_id, previous_price_cents, new_price_cents,
+          previous_pricing_model, new_pricing_model, previous_creem_product_id, new_creem_product_id,
+          creem_action, updated_by, rationale, applied_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        historyRecord.id,
+        historyRecord.previous_variant_id,
+        historyRecord.new_variant_id,
+        historyRecord.previous_price_cents,
+        historyRecord.new_price_cents,
+        historyRecord.previous_pricing_model,
+        historyRecord.new_pricing_model,
+        historyRecord.previous_creem_product_id,
+        historyRecord.new_creem_product_id,
+        historyRecord.creem_action,
+        historyRecord.updated_by,
+        historyRecord.rationale,
+        historyRecord.applied_at,
+      )
+      .run();
+
+    return historyRecord;
+  }
+
   async getDefaultVariant(
     preferredVariantId: string | null,
   ): Promise<{ experimentId: string; variant: Variant } | null> {
+    const activeConfig = await this.getActivePricing();
+    if (activeConfig) {
+      const activeFound = await this.findVariant(activeConfig.variant_id);
+      if (activeFound) {
+        return activeFound;
+      }
+    }
     if (preferredVariantId) {
       const preferred = await this.findVariant(preferredVariantId);
       if (preferred) {

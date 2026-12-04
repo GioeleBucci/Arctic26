@@ -18,8 +18,10 @@ find, buy through Creem test mode, and use.
   (`db/migrations/0001_mock_init.sql`) and served at `GET /api/internal/purchases`.
 - Session-based variant isolation (`POST /api/internal/sessions`, `x-lf-session` header or `lf_sid`
   cookie via `/s/:token`), dynamic multi-model/multi-price experiment generation
-  (`POST /api/internal/experiments/generate`), and Creem test-mode product sync
-  (`POST /api/internal/creem/sync`).
+  (`POST /api/internal/experiments/generate`), Creem test-mode product sync
+  (`POST /api/internal/creem/sync`), and live active-price hooks
+  (`GET /api/internal/creem/active-price`, `POST /api/internal/creem/apply-price`,
+  `GET /api/internal/creem/history`) backed by `mock_active_pricing` and `mock_pricing_history`.
 - Hosting on Cloudflare Workers (`generative`, <https://generative.derewah.workers.dev>).
 
 ## Runtime and deploy

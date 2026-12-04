@@ -41,6 +41,13 @@ Ran live against `https://test-api.creem.io`:
 - Verified live checkout creation (`POST /v1/checkouts` returned `https://creem.io/test/checkout/...`).
 - Unit tests verify Web Crypto HMAC-SHA256 webhook verification, idempotency, dynamic variant
   generation, and D1 `mock_purchases` writes.
+- Added live Creem active-price read and update hooks in `mock/worker/creem.ts` and `mock/worker/index.ts`:
+  - `GET /api/internal/creem/active-price` queries `GET /v1/products/search` and `GET /v1/products` to
+    return LumenFrame's live active offer alongside the Creem test store catalog.
+  - `POST /api/internal/creem/apply-price` updates the live Creem test product via `PATCH /v1/products/{id}`
+    (falling back to `POST /v1/products` if billing type changes), updates D1 `mock_active_pricing` and
+    `mock_pricing_history` (`db/migrations/0007_mock_active_pricing.sql`), and immediately serves the new
+    price on LumenFrame `/`, `/pricing`, `/llms.txt`, and `/checkout`.
 
 Remaining to verify live: ensure `CREEM_API_KEY` and `CREEM_WEBHOOK_SECRET` are set in GitHub
 Repository Secrets so `deploy-mock.yml` syncs them to Cloudflare Worker `generative`, complete one

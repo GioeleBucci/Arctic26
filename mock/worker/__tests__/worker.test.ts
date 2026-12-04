@@ -1,7 +1,7 @@
-import { Experiment, Purchase } from "@arctic/contracts";
+import { ActiveSitePrice, ApplyPriceResponse, Experiment, Purchase } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import { CreemClient, verifyCreemWebhookSignature } from "../creem.ts";
-import worker, { type Env } from "../index.ts";
+import worker, { type Env, handleMockRequest } from "../index.ts";
 
 interface MockTableStore {
   experiments: Array<Record<string, unknown>>;
@@ -11,6 +11,8 @@ interface MockTableStore {
   apiKeys: Array<Record<string, unknown>>;
   webhookEvents: Array<Record<string, unknown>>;
   assets: Array<Record<string, unknown>>;
+  activePricing: Record<string, unknown> | null;
+  pricingHistory: Array<Record<string, unknown>>;
 }
 
 function createMemoryD1(): D1Database {
@@ -70,6 +72,8 @@ function createMemoryD1(): D1Database {
     apiKeys: [],
     webhookEvents: [],
     assets: [],
+    activePricing: null,
+    pricingHistory: [],
   };
 
   function runQuery(sql: string, params: unknown[]): unknown[] {
@@ -273,6 +277,43 @@ function createMemoryD1(): D1Database {
     }
     if (normalized.startsWith("SELECT * FROM MOCK_ASSETS WHERE ID = ?")) {
       return data.assets.filter((a) => a.id === params[0]);
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_ACTIVE_PRICING WHERE ID = ?")) {
+      return data.activePricing && data.activePricing.id === params[0] ? [data.activePricing] : [];
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_ACTIVE_PRICING")) {
+      data.activePricing = {
+        id: params[0],
+        experiment_id: params[1],
+        variant_id: params[2],
+        creem_product_id: params[3],
+        updated_by: params[4],
+        decision_rationale: params[5],
+        updated_at: params[6],
+      };
+      return [];
+    }
+    if (normalized.startsWith("INSERT INTO MOCK_PRICING_HISTORY")) {
+      data.pricingHistory.unshift({
+        id: params[0],
+        previous_variant_id: params[1],
+        new_variant_id: params[2],
+        previous_price_cents: params[3],
+        new_price_cents: params[4],
+        previous_pricing_model: params[5],
+        new_pricing_model: params[6],
+        previous_creem_product_id: params[7],
+        new_creem_product_id: params[8],
+        creem_action: params[9],
+        updated_by: params[10],
+        rationale: params[11],
+        applied_at: params[12],
+      });
+      return [];
+    }
+    if (normalized.startsWith("SELECT * FROM MOCK_PRICING_HISTORY")) {
+      const limit = typeof params[0] === "number" ? params[0] : 12;
+      return data.pricingHistory.slice(0, limit);
     }
     throw new Error(`Unhandled SQL in memory D1 test mock: ${sql}`);
   }
@@ -685,5 +726,122 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(p.variant_id).toBe("var_once190");
     expect(p.run_id).toBe("run_boat77");
     expect(p.amount_cents).toBe(190);
+  });
+
+  it("reads active Creem price and applies DeepSeek pricing updates live to Creem and LumenFrame pages", async () => {
+    const creemCalls: Array<{ method: string; url: string; body: string | null }> = [];
+    const mockCreemFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? init.body : null;
+      creemCalls.push({ method, url, body });
+
+      if (method === "GET" && url.includes("/v1/products/search")) {
+        return Response.json({
+          items: [
+            {
+              id: "prod_2ejwy6AlXZzhHQ7gGgncim",
+              name: "LumenFrame - 150 images Credit Pack",
+              price: 390,
+              currency: "EUR",
+              billing_type: "onetime",
+              billing_period: null,
+              status: "active",
+              description: "Includes 150 high-resolution API generations.",
+            },
+          ],
+        });
+      }
+
+      if (method === "PATCH" && url.includes("/v1/products/prod_2ejwy6AlXZzhHQ7gGgncim")) {
+        // Simulate Creem rejecting PATCH when switching billing_type -> triggers POST /v1/products fallback.
+        return new Response("billing_type immutable", { status: 400 });
+      }
+
+      if (method === "POST" && url.endsWith("/v1/products")) {
+        const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+        return Response.json({
+          id: "prod_new_usage_320",
+          name: parsed.name,
+          price: parsed.price,
+          currency: parsed.currency,
+          billing_type: parsed.billing_type,
+          billing_period: parsed.billing_period ?? null,
+          status: "active",
+          description: parsed.description,
+        });
+      }
+
+      return new Response("not found", { status: 404 });
+    };
+
+    const env = makeEnv({ CREEM_API_KEY: "creem_test_unit_key" });
+
+    // 1. Hook GET /api/internal/creem/active-price reads D1 + live Creem test store.
+    const activeRes = await handleMockRequest(
+      new Request("https://generative.derewah.workers.dev/api/internal/creem/active-price"),
+      env,
+      mockCreemFetch,
+    );
+    expect(activeRes.status).toBe(200);
+    const activeData = ActiveSitePrice.parse(await activeRes.json());
+    expect(activeData.active_variant.id).toBe("var_credits390");
+    expect(activeData.active_variant.price_cents).toBe(390);
+    expect(activeData.creem_configured).toBe(true);
+    expect(activeData.creem_active_product?.id).toBe("prod_2ejwy6AlXZzhHQ7gGgncim");
+    expect(activeData.creem_products).toHaveLength(1);
+
+    // 2. Hook POST /api/internal/creem/apply-price updates Creem (PATCH -> POST fallback) & LumenFrame D1.
+    const applyRes = await handleMockRequest(
+      new Request("https://generative.derewah.workers.dev/api/internal/creem/apply-price", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          pricing_model: "usage",
+          price_cents: 320,
+          currency: "EUR",
+          units_included: 120,
+          unit: "120 metered images",
+          billing_period: null,
+          rationale: "Swarm preferred usage pricing after fal.ai cut to €0.03/img.",
+          updated_by: "verda:deepseek-4-1-flash-1017",
+          creem_strategy: "auto",
+        }),
+      }),
+      env,
+      mockCreemFetch,
+    );
+    expect(applyRes.status).toBe(200);
+    const applied = ApplyPriceResponse.parse(await applyRes.json());
+    expect(applied.creem_action).toBe("created");
+    expect(applied.active_variant.price_cents).toBe(320);
+    expect(applied.active_variant.pricing_model).toBe("usage");
+    expect(applied.active_variant.creem_product_id).toBe("prod_new_usage_320");
+    expect(creemCalls.some((c) => c.method === "PATCH")).toBe(true);
+    expect(creemCalls.some((c) => c.method === "POST" && c.url.endsWith("/v1/products"))).toBe(true);
+
+    // 3. LumenFrame public /pricing & /llms.txt immediately reflect the newly applied active price!
+    const livePricingHtml = await (
+      await handleMockRequest(
+        new Request("https://generative.derewah.workers.dev/pricing"),
+        env,
+        mockCreemFetch,
+      )
+    ).text();
+    expect(livePricingHtml).toContain("€3.20");
+    expect(livePricingHtml).toContain("Pay-As-You-Go Meter");
+    expect(livePricingHtml).not.toContain("€3.90");
+
+    // 4. History endpoint returns the audit record.
+    const histRes = await handleMockRequest(
+      new Request("https://generative.derewah.workers.dev/api/internal/creem/history"),
+      env,
+      mockCreemFetch,
+    );
+    expect(histRes.status).toBe(200);
+    const histJson = (await histRes.json()) as { history: Array<{ id: string; new_price_cents: number }> };
+    expect(histJson.history).toHaveLength(1);
+    expect(histJson.history[0]?.id).toBe(applied.history_id);
+    expect(histJson.history[0]?.new_price_cents).toBe(320);
   });
 });

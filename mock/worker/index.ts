@@ -1,4 +1,13 @@
-import { Experiment, Id, type Variant } from "@arctic/contracts";
+import {
+  ActiveSitePrice,
+  ApplyPriceRequest,
+  ApplyPriceResponse,
+  type CreemProductSummary,
+  type CreemSyncAction,
+  Experiment,
+  Id,
+  type Variant,
+} from "@arctic/contracts";
 import { CreemClient, parseCreemWebhookEvent, verifyCreemWebhookSignature } from "./creem.ts";
 import { MockRepository, randomHex, type SessionRow } from "./db.ts";
 import { generateImageAsset } from "./generator.ts";
@@ -194,501 +203,713 @@ async function resolveSessionAndVariant(
   };
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const pathname = url.pathname.replace(/\/+$/, "") || "/";
-    const method = request.method.toUpperCase();
-    const baseUrl = url.origin;
-    const brandName = env.MOCK_BRAND_NAME?.trim() || "LumenFrame";
-    const repo = new MockRepository(env.DB);
-    const creem = new CreemClient(env.CREEM_API_URL, env.CREEM_API_KEY);
+function formatAppliedUnit(
+  pricingModel: Variant["pricing_model"],
+  unitsIncluded: number,
+  billingPeriod: "month" | "year" | null,
+  explicitUnit?: string,
+): string {
+  const trimmed = explicitUnit?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  if (pricingModel === "subscription") {
+    return billingPeriod === "year" ? "year" : "month";
+  }
+  if (pricingModel === "usage") {
+    return `${unitsIncluded} metered images`;
+  }
+  return `${unitsIncluded} images`;
+}
 
-    try {
-      // --- Health check (contract required by docs/deploy.md) ---
-      if (method === "GET" && pathname === "/api/health") {
-        const dbOk = await repo.checkHealth();
-        return Response.json({
-          ok: true,
-          db: dbOk,
-          brand: brandName,
-          creem_mode: "test",
-          creem_api_url: env.CREEM_API_URL?.trim() || "https://test-api.creem.io",
-          creem_configured: creem.isConfigured,
-          creem_webhook_configured: Boolean(env.CREEM_WEBHOOK_SECRET?.trim()),
+function formatAppliedLabel(input: {
+  pricing_model: Variant["pricing_model"];
+  price_cents: number;
+  currency: string;
+  units_included: number;
+  unit: string;
+  billing_period: "month" | "year" | null;
+  explicitLabel?: string;
+}): string {
+  const trimmed = input.explicitLabel?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  const major = (input.price_cents / 100).toFixed(input.price_cents % 100 === 0 ? 0 : 2);
+  const priceStr = `${major} ${input.currency}`;
+  switch (input.pricing_model) {
+    case "credits":
+      return `Credit Pack, ${input.unit} for ${priceStr}`;
+    case "one_time":
+      return `Starter Pack, ${input.unit} for ${priceStr}`;
+    case "subscription":
+      return `${input.billing_period === "year" ? "Annual" : "Monthly"}, ${priceStr}, ${input.units_included} images`;
+    case "usage":
+      return `Pay-As-You-Go, ${priceStr}, ${input.unit}`;
+  }
+}
+
+export async function handleMockRequest(
+  request: Request,
+  env: Env,
+  creemFetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const pathname = url.pathname.replace(/\/+$/, "") || "/";
+  const method = request.method.toUpperCase();
+  const baseUrl = url.origin;
+  const brandName = env.MOCK_BRAND_NAME?.trim() || "LumenFrame";
+  const repo = new MockRepository(env.DB);
+  const creem = new CreemClient(env.CREEM_API_URL, env.CREEM_API_KEY, creemFetchImpl);
+
+  try {
+    // --- Health check (contract required by docs/deploy.md) ---
+    if (method === "GET" && pathname === "/api/health") {
+      const dbOk = await repo.checkHealth();
+      return Response.json({
+        ok: true,
+        db: dbOk,
+        brand: brandName,
+        creem_mode: "test",
+        creem_api_url: env.CREEM_API_URL?.trim() || "https://test-api.creem.io",
+        creem_configured: creem.isConfigured,
+        creem_webhook_configured: Boolean(env.CREEM_WEBHOOK_SECRET?.trim()),
+      });
+    }
+
+    // --- Silent session warm-up cookie route for Boat browsers ---
+    if (method === "GET" && pathname.startsWith("/s/")) {
+      const token = pathname.slice("/s/".length).trim();
+      const session = await repo.getSession(token);
+      if (!session) {
+        return textResponse("Not found", 404);
+      }
+      return new Response(null, {
+        status: 302,
+        headers: {
+          "set-cookie": `${SESSION_COOKIE}=${encodeURIComponent(session.token)}; Path=/; HttpOnly; SameSite=Lax`,
+          location: "/",
+        },
+      });
+    }
+
+    // --- Public buyer-facing pages (plain HTML, single variant, zero hints) ---
+    if (method === "GET" && pathname === "/") {
+      const ctx = await resolveSessionAndVariant(request, repo, env);
+      if (!ctx) {
+        return textResponse("Service is initializing.", 503);
+      }
+      return htmlResponse(renderHomePage(brandName, baseUrl, ctx.variant));
+    }
+
+    if (method === "GET" && pathname === "/pricing") {
+      const ctx = await resolveSessionAndVariant(request, repo, env);
+      if (!ctx) {
+        return textResponse("Pricing is temporarily unavailable.", 503);
+      }
+      return htmlResponse(renderPricingPage(brandName, ctx.variant));
+    }
+
+    if (method === "GET" && pathname === "/docs") {
+      return htmlResponse(renderDocsPage(brandName, baseUrl));
+    }
+
+    if (method === "GET" && pathname === "/llms.txt") {
+      const ctx = await resolveSessionAndVariant(request, repo, env);
+      if (!ctx) {
+        return textResponse("Service is initializing.", 503);
+      }
+      return textResponse(renderLlmsTxt(brandName, baseUrl, ctx.variant));
+    }
+
+    // --- Checkout creation (HTML redirect on /checkout, JSON on /api/checkout) ---
+    if (
+      (method === "POST" || method === "GET") &&
+      (pathname === "/checkout" || pathname === "/api/checkout")
+    ) {
+      const ctx = await resolveSessionAndVariant(request, repo, env);
+      if (!ctx) {
+        return Response.json({ error: "No active plan available." }, { status: 503 });
+      }
+
+      const isJson = pathname === "/api/checkout";
+      const refToken = ctx.session?.token ?? `ref_${randomHex(8)}`;
+
+      if (creem.isConfigured) {
+        let productId = ctx.variant.creem_product_id;
+        if (!productId) {
+          const created = await creem.createProductForVariant(brandName, ctx.variant);
+          productId = created.id;
+          await repo.setVariantCreemProductId(ctx.variant.id, productId);
+        }
+
+        const pendingPurchase = await repo.createPendingPurchase({
+          experiment_id: ctx.experimentId,
+          variant_id: ctx.variant.id,
+          run_id: ctx.runId,
+          creem_checkout_id: `pending_${randomHex(6)}`,
+          amount_cents: ctx.variant.price_cents,
+          currency: ctx.variant.currency,
         });
-      }
 
-      // --- Silent session warm-up cookie route for Boat browsers ---
-      if (method === "GET" && pathname.startsWith("/s/")) {
-        const token = pathname.slice("/s/".length).trim();
-        const session = await repo.getSession(token);
-        if (!session) {
-          return textResponse("Not found", 404);
-        }
-        return new Response(null, {
-          status: 302,
-          headers: {
-            "set-cookie": `${SESSION_COOKIE}=${encodeURIComponent(session.token)}; Path=/; HttpOnly; SameSite=Lax`,
-            location: "/",
-          },
-        });
-      }
-
-      // --- Public buyer-facing pages (plain HTML, single variant, zero hints) ---
-      if (method === "GET" && pathname === "/") {
-        const ctx = await resolveSessionAndVariant(request, repo, env);
-        if (!ctx) {
-          return textResponse("Service is initializing.", 503);
-        }
-        return htmlResponse(renderHomePage(brandName, baseUrl, ctx.variant));
-      }
-
-      if (method === "GET" && pathname === "/pricing") {
-        const ctx = await resolveSessionAndVariant(request, repo, env);
-        if (!ctx) {
-          return textResponse("Pricing is temporarily unavailable.", 503);
-        }
-        return htmlResponse(renderPricingPage(brandName, ctx.variant));
-      }
-
-      if (method === "GET" && pathname === "/docs") {
-        return htmlResponse(renderDocsPage(brandName, baseUrl));
-      }
-
-      if (method === "GET" && pathname === "/llms.txt") {
-        const ctx = await resolveSessionAndVariant(request, repo, env);
-        if (!ctx) {
-          return textResponse("Service is initializing.", 503);
-        }
-        return textResponse(renderLlmsTxt(brandName, baseUrl, ctx.variant));
-      }
-
-      // --- Checkout creation (HTML redirect on /checkout, JSON on /api/checkout) ---
-      if (
-        (method === "POST" || method === "GET") &&
-        (pathname === "/checkout" || pathname === "/api/checkout")
-      ) {
-        const ctx = await resolveSessionAndVariant(request, repo, env);
-        if (!ctx) {
-          return Response.json({ error: "No active plan available." }, { status: 503 });
+        const successUrl = `${baseUrl}/success?order=${encodeURIComponent(pendingPurchase.id)}`;
+        const metadata: Record<string, string> = {
+          experiment_id: ctx.experimentId,
+          variant_id: ctx.variant.id,
+          purchase_id: pendingPurchase.id,
+          session_token: refToken,
+        };
+        if (ctx.runId) {
+          metadata.run_id = ctx.runId;
         }
 
-        const isJson = pathname === "/api/checkout";
-        const refToken = ctx.session?.token ?? `ref_${randomHex(8)}`;
-
-        if (creem.isConfigured) {
-          let productId = ctx.variant.creem_product_id;
-          if (!productId) {
-            const created = await creem.createProductForVariant(brandName, ctx.variant);
-            productId = created.id;
-            await repo.setVariantCreemProductId(ctx.variant.id, productId);
-          }
-
-          const pendingPurchase = await repo.createPendingPurchase({
-            experiment_id: ctx.experimentId,
-            variant_id: ctx.variant.id,
-            run_id: ctx.runId,
-            creem_checkout_id: `pending_${randomHex(6)}`,
-            amount_cents: ctx.variant.price_cents,
-            currency: ctx.variant.currency,
+        let checkout: { id: string; checkout_url: string };
+        try {
+          checkout = await creem.createCheckout({
+            productId,
+            requestId: pendingPurchase.id,
+            successUrl,
+            metadata,
           });
-
-          const successUrl = `${baseUrl}/success?order=${encodeURIComponent(pendingPurchase.id)}`;
-          const metadata: Record<string, string> = {
-            experiment_id: ctx.experimentId,
-            variant_id: ctx.variant.id,
-            purchase_id: pendingPurchase.id,
-            session_token: refToken,
-          };
-          if (ctx.runId) {
-            metadata.run_id = ctx.runId;
-          }
-
-          let checkout: { id: string; checkout_url: string };
-          try {
+        } catch (checkoutErr) {
+          // Self-heal if the stored productId belongs to a previous Creem test store.
+          const msg = checkoutErr instanceof Error ? checkoutErr.message : "";
+          if (msg.includes("(404)") || msg.includes("(403)") || msg.includes("(400)")) {
+            const recreated = await creem.createProductForVariant(brandName, ctx.variant);
+            productId = recreated.id;
+            await repo.setVariantCreemProductId(ctx.variant.id, productId);
             checkout = await creem.createCheckout({
               productId,
               requestId: pendingPurchase.id,
               successUrl,
               metadata,
             });
-          } catch (checkoutErr) {
-            // Self-heal if the stored productId belongs to a previous Creem test store.
-            const msg = checkoutErr instanceof Error ? checkoutErr.message : "";
-            if (msg.includes("(404)") || msg.includes("(403)") || msg.includes("(400)")) {
-              const recreated = await creem.createProductForVariant(brandName, ctx.variant);
-              productId = recreated.id;
-              await repo.setVariantCreemProductId(ctx.variant.id, productId);
-              checkout = await creem.createCheckout({
-                productId,
-                requestId: pendingPurchase.id,
-                successUrl,
-                metadata,
-              });
-            } else {
-              throw checkoutErr;
-            }
+          } else {
+            throw checkoutErr;
           }
-          await repo.updatePurchaseCheckoutId(pendingPurchase.id, checkout.id);
-
-          if (isJson) {
-            return Response.json({
-              checkout_id: checkout.id,
-              checkout_url: checkout.checkout_url,
-              order_id: pendingPurchase.id,
-            });
-          }
-          return Response.redirect(checkout.checkout_url, 303);
         }
+        await repo.updatePurchaseCheckoutId(pendingPurchase.id, checkout.id);
 
-        if (env.MOCK_DISABLE_LOCAL_FALLBACK === "1") {
-          return Response.json({ error: "Checkout provider is not configured." }, { status: 503 });
-        }
-
-        // Offline fallback when Creem keys are not configured yet. Always stores verified: false.
-        const offlineCheckoutId = `offline_${randomHex(8)}`;
-        const pendingPurchase = await repo.createPendingPurchase({
-          experiment_id: ctx.experimentId,
-          variant_id: ctx.variant.id,
-          run_id: ctx.runId,
-          creem_checkout_id: offlineCheckoutId,
-          amount_cents: ctx.variant.price_cents,
-          currency: ctx.variant.currency,
-        });
-        await repo.confirmUnverifiedFallbackPurchase(
-          pendingPurchase.id,
-          ctx.session?.token ?? null,
-          ctx.variant.units_included,
-        );
-
-        const successUrl = `${baseUrl}/success?order=${encodeURIComponent(pendingPurchase.id)}`;
         if (isJson) {
           return Response.json({
-            checkout_id: offlineCheckoutId,
-            checkout_url: successUrl,
+            checkout_id: checkout.id,
+            checkout_url: checkout.checkout_url,
             order_id: pendingPurchase.id,
           });
         }
-        return Response.redirect(successUrl, 303);
+        return Response.redirect(checkout.checkout_url, 303);
       }
 
-      if (method === "GET" && pathname === "/success") {
-        const orderId = url.searchParams.get("order");
-        const ctx = await resolveSessionAndVariant(request, repo, env);
-        const apiKey =
-          (orderId ? await repo.getApiKeyByPurchaseId(orderId) : null) ??
-          (ctx?.session ? await repo.getLatestApiKeyForSession(ctx.session.token) : null);
-
-        const statusMessage = apiKey
-          ? "Your payment has been confirmed and your API credentials are active."
-          : "We are waiting for payment confirmation from our payment processor.";
-
-        return htmlResponse(
-          renderSuccessPage({
-            brandName,
-            publicUrl: baseUrl,
-            apiKey,
-            statusMessage,
-          }),
-        );
+      if (env.MOCK_DISABLE_LOCAL_FALLBACK === "1") {
+        return Response.json({ error: "Checkout provider is not configured." }, { status: 503 });
       }
 
-      // --- Creem Webhook (under /api/ per mock/AGENTS.md) ---
-      if (method === "POST" && pathname === "/api/webhooks/creem") {
-        const secret = env.CREEM_WEBHOOK_SECRET?.trim();
-        if (!secret) {
-          return Response.json({ error: "CREEM_WEBHOOK_SECRET is not configured." }, { status: 503 });
+      // Offline fallback when Creem keys are not configured yet. Always stores verified: false.
+      const offlineCheckoutId = `offline_${randomHex(8)}`;
+      const pendingPurchase = await repo.createPendingPurchase({
+        experiment_id: ctx.experimentId,
+        variant_id: ctx.variant.id,
+        run_id: ctx.runId,
+        creem_checkout_id: offlineCheckoutId,
+        amount_cents: ctx.variant.price_cents,
+        currency: ctx.variant.currency,
+      });
+      await repo.confirmUnverifiedFallbackPurchase(
+        pendingPurchase.id,
+        ctx.session?.token ?? null,
+        ctx.variant.units_included,
+      );
+
+      const successUrl = `${baseUrl}/success?order=${encodeURIComponent(pendingPurchase.id)}`;
+      if (isJson) {
+        return Response.json({
+          checkout_id: offlineCheckoutId,
+          checkout_url: successUrl,
+          order_id: pendingPurchase.id,
+        });
+      }
+      return Response.redirect(successUrl, 303);
+    }
+
+    if (method === "GET" && pathname === "/success") {
+      const orderId = url.searchParams.get("order");
+      const ctx = await resolveSessionAndVariant(request, repo, env);
+      const apiKey =
+        (orderId ? await repo.getApiKeyByPurchaseId(orderId) : null) ??
+        (ctx?.session ? await repo.getLatestApiKeyForSession(ctx.session.token) : null);
+
+      const statusMessage = apiKey
+        ? "Your payment has been confirmed and your API credentials are active."
+        : "We are waiting for payment confirmation from our payment processor.";
+
+      return htmlResponse(
+        renderSuccessPage({
+          brandName,
+          publicUrl: baseUrl,
+          apiKey,
+          statusMessage,
+        }),
+      );
+    }
+
+    // --- Creem Webhook (under /api/ per mock/AGENTS.md) ---
+    if (method === "POST" && pathname === "/api/webhooks/creem") {
+      const secret = env.CREEM_WEBHOOK_SECRET?.trim();
+      if (!secret) {
+        return Response.json({ error: "CREEM_WEBHOOK_SECRET is not configured." }, { status: 503 });
+      }
+
+      const rawBody = await request.text();
+      const sigHeader = request.headers.get("creem-signature");
+      const valid = await verifyCreemWebhookSignature(rawBody, sigHeader, secret);
+      if (!valid) {
+        return Response.json({ error: "Invalid webhook signature." }, { status: 401 });
+      }
+
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawBody) as unknown;
+      } catch {
+        return Response.json({ error: "Invalid JSON payload." }, { status: 400 });
+      }
+
+      const parsed = parseCreemWebhookEvent(payload);
+      if (!parsed) {
+        return Response.json({ error: "Unrecognized Creem webhook payload." }, { status: 400 });
+      }
+
+      if (await repo.hasProcessedWebhookEvent(parsed.eventId)) {
+        return Response.json({ received: true, duplicate: true, event_id: parsed.eventId });
+      }
+
+      if (
+        parsed.eventType === "checkout.completed" ||
+        parsed.eventType === "order.paid" ||
+        parsed.eventType === "subscription.active"
+      ) {
+        const metaExp = parsed.metadata.experiment_id ?? null;
+        const metaVar = parsed.metadata.variant_id ?? null;
+        const metaRun = parsed.metadata.run_id ?? null;
+        const metaPurchaseId = parsed.metadata.purchase_id ?? null;
+        const metaSession = parsed.metadata.session_token ?? null;
+
+        const matchedByVar = metaVar ? await repo.findVariant(metaVar) : null;
+        const matchedByProd =
+          !matchedByVar && parsed.productId ? await repo.findVariantByCreemProductId(parsed.productId) : null;
+        const resolved =
+          matchedByVar ??
+          matchedByProd ??
+          (await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null));
+
+        if (!resolved) {
+          return Response.json(
+            { error: "Could not resolve variant for Creem webhook event." },
+            { status: 422 },
+          );
         }
 
-        const rawBody = await request.text();
-        const sigHeader = request.headers.get("creem-signature");
-        const valid = await verifyCreemWebhookSignature(rawBody, sigHeader, secret);
-        if (!valid) {
-          return Response.json({ error: "Invalid webhook signature." }, { status: 401 });
-        }
-
-        let payload: unknown;
-        try {
-          payload = JSON.parse(rawBody) as unknown;
-        } catch {
-          return Response.json({ error: "Invalid JSON payload." }, { status: 400 });
-        }
-
-        const parsed = parseCreemWebhookEvent(payload);
-        if (!parsed) {
-          return Response.json({ error: "Unrecognized Creem webhook payload." }, { status: 400 });
-        }
-
-        if (await repo.hasProcessedWebhookEvent(parsed.eventId)) {
-          return Response.json({ received: true, duplicate: true, event_id: parsed.eventId });
-        }
-
-        if (
-          parsed.eventType === "checkout.completed" ||
-          parsed.eventType === "order.paid" ||
-          parsed.eventType === "subscription.active"
-        ) {
-          const metaExp = parsed.metadata.experiment_id ?? null;
-          const metaVar = parsed.metadata.variant_id ?? null;
-          const metaRun = parsed.metadata.run_id ?? null;
-          const metaPurchaseId = parsed.metadata.purchase_id ?? null;
-          const metaSession = parsed.metadata.session_token ?? null;
-
-          const matchedByVar = metaVar ? await repo.findVariant(metaVar) : null;
-          const matchedByProd =
-            !matchedByVar && parsed.productId
-              ? await repo.findVariantByCreemProductId(parsed.productId)
-              : null;
-          const resolved =
-            matchedByVar ??
-            matchedByProd ??
-            (await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null));
-
-          if (!resolved) {
-            return Response.json(
-              { error: "Could not resolve variant for Creem webhook event." },
-              { status: 422 },
-            );
-          }
-
-          const { purchase } = await repo.confirmVerifiedPurchase({
-            purchaseId: metaPurchaseId,
-            checkoutId: parsed.checkoutId ?? `chk_${parsed.eventId}`,
-            orderId: parsed.orderId,
-            customerId: parsed.customerId,
-            experimentId: metaExp ?? resolved.experimentId,
-            variantId: metaVar ?? resolved.variant.id,
-            runId: metaRun,
-            amountCents: parsed.amountCents ?? resolved.variant.price_cents,
-            currency: parsed.currency ?? resolved.variant.currency,
-            sessionToken: metaSession,
-            unitsTotal: resolved.variant.units_included,
-          });
-
-          await repo.markWebhookEventProcessed(parsed.eventId, parsed.eventType);
-          return Response.json({
-            received: true,
-            event_id: parsed.eventId,
-            purchase_id: purchase.id,
-            verified: purchase.verified,
-          });
-        }
-
-        if (parsed.eventType === "refund.created") {
-          await repo.markPurchaseRefunded(parsed.checkoutId, parsed.orderId);
-          await repo.markWebhookEventProcessed(parsed.eventId, parsed.eventType);
-          return Response.json({ received: true, event_id: parsed.eventId, status: "refunded" });
-        }
+        const { purchase } = await repo.confirmVerifiedPurchase({
+          purchaseId: metaPurchaseId,
+          checkoutId: parsed.checkoutId ?? `chk_${parsed.eventId}`,
+          orderId: parsed.orderId,
+          customerId: parsed.customerId,
+          experimentId: metaExp ?? resolved.experimentId,
+          variantId: metaVar ?? resolved.variant.id,
+          runId: metaRun,
+          amountCents: parsed.amountCents ?? resolved.variant.price_cents,
+          currency: parsed.currency ?? resolved.variant.currency,
+          sessionToken: metaSession,
+          unitsTotal: resolved.variant.units_included,
+        });
 
         await repo.markWebhookEventProcessed(parsed.eventId, parsed.eventType);
-        return Response.json({ received: true, event_id: parsed.eventId, ignored_type: parsed.eventType });
-      }
-
-      // --- Public Product API (used by the buyer agent after payment) ---
-      if (method === "GET" && pathname === "/v1/account") {
-        const token = extractBearerToken(request);
-        if (!token) {
-          return Response.json({ error: "Missing Authorization: Bearer <API_KEY> header." }, { status: 401 });
-        }
-        const keyRecord = await repo.getApiKey(token);
-        if (!keyRecord) {
-          return Response.json({ error: "Invalid API key." }, { status: 401 });
-        }
-        const purchase = await repo.getPurchaseById(keyRecord.purchase_id);
         return Response.json({
-          status: purchase?.status ?? "unknown",
-          units_total: keyRecord.units_total,
-          units_used: keyRecord.units_used,
-          units_remaining:
-            keyRecord.units_total !== null ? Math.max(0, keyRecord.units_total - keyRecord.units_used) : null,
+          received: true,
+          event_id: parsed.eventId,
+          purchase_id: purchase.id,
+          verified: purchase.verified,
         });
       }
 
-      if (method === "POST" && pathname === "/v1/images/generate") {
-        const token = extractBearerToken(request);
-        if (!token) {
-          return Response.json({ error: "Missing Authorization: Bearer <API_KEY> header." }, { status: 401 });
+      if (parsed.eventType === "refund.created") {
+        await repo.markPurchaseRefunded(parsed.checkoutId, parsed.orderId);
+        await repo.markWebhookEventProcessed(parsed.eventId, parsed.eventType);
+        return Response.json({ received: true, event_id: parsed.eventId, status: "refunded" });
+      }
+
+      await repo.markWebhookEventProcessed(parsed.eventId, parsed.eventType);
+      return Response.json({ received: true, event_id: parsed.eventId, ignored_type: parsed.eventType });
+    }
+
+    // --- Public Product API (used by the buyer agent after payment) ---
+    if (method === "GET" && pathname === "/v1/account") {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return Response.json({ error: "Missing Authorization: Bearer <API_KEY> header." }, { status: 401 });
+      }
+      const keyRecord = await repo.getApiKey(token);
+      if (!keyRecord) {
+        return Response.json({ error: "Invalid API key." }, { status: 401 });
+      }
+      const purchase = await repo.getPurchaseById(keyRecord.purchase_id);
+      return Response.json({
+        status: purchase?.status ?? "unknown",
+        units_total: keyRecord.units_total,
+        units_used: keyRecord.units_used,
+        units_remaining:
+          keyRecord.units_total !== null ? Math.max(0, keyRecord.units_total - keyRecord.units_used) : null,
+      });
+    }
+
+    if (method === "POST" && pathname === "/v1/images/generate") {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return Response.json({ error: "Missing Authorization: Bearer <API_KEY> header." }, { status: 401 });
+      }
+      const keyRecord = await repo.getApiKey(token);
+      if (!keyRecord) {
+        return Response.json({ error: "Invalid API key." }, { status: 401 });
+      }
+
+      let parsedBody: unknown;
+      try {
+        parsedBody = await request.json();
+      } catch {
+        return Response.json({ error: "Request body must be valid JSON." }, { status: 400 });
+      }
+
+      const input = parseGenerateInput(parsedBody);
+      if (!input.ok) {
+        return Response.json({ error: input.error }, { status: 400 });
+      }
+
+      const generated = await generateImageAsset(input.data);
+      try {
+        const consumed = await repo.consumeImageUnit(token, {
+          prompt: input.data.prompt,
+          width: input.data.width,
+          height: input.data.height,
+          style: input.data.style,
+          mime_type: generated.mime_type,
+          content_base64: generated.content_base64,
+          provider: generated.provider,
+        });
+        return Response.json({
+          id: consumed.asset.id,
+          url: `${baseUrl}/v1/assets/${consumed.asset.id}`,
+          mime_type: consumed.asset.mime_type,
+          width: consumed.asset.width,
+          height: consumed.asset.height,
+          data_url: `data:${consumed.asset.mime_type};base64,${consumed.asset.content_base64}`,
+          units_used: consumed.apiKey.units_used,
+          units_remaining:
+            consumed.apiKey.units_total !== null
+              ? Math.max(0, consumed.apiKey.units_total - consumed.apiKey.units_used)
+              : null,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Could not process generation.";
+        return Response.json({ error: message }, { status: 402 });
+      }
+    }
+
+    if (method === "GET" && pathname.startsWith("/v1/assets/")) {
+      const assetId = pathname.slice("/v1/assets/".length).trim();
+      const asset = await repo.getAsset(assetId);
+      if (!asset) {
+        return textResponse("Asset not found", 404);
+      }
+      return new Response(base64ToBytes(asset.content_base64), {
+        status: 200,
+        headers: {
+          "content-type": asset.mime_type,
+          "cache-control": "public, max-age=31536000, immutable",
+        },
+      });
+    }
+
+    // --- Internal endpoints for swarm/ and dashboard/ ---
+    if (pathname.startsWith("/api/internal/")) {
+      if (!checkInternalAuth(request, env)) {
+        return Response.json({ error: "Unauthorized internal request." }, { status: 401 });
+      }
+
+      if (method === "GET" && pathname === "/api/internal/experiments") {
+        return Response.json(await repo.listExperiments());
+      }
+
+      if (method === "POST" && pathname === "/api/internal/experiments") {
+        const experiment = Experiment.parse(await request.json());
+        const hydratedVariants: Variant[] = [];
+        for (const variant of experiment.variants) {
+          const existing = await repo.findVariant(variant.id);
+          const priceOrModelChanged =
+            existing !== null &&
+            (existing.variant.price_cents !== variant.price_cents ||
+              existing.variant.currency !== variant.currency ||
+              existing.variant.pricing_model !== variant.pricing_model ||
+              existing.variant.billing_period !== variant.billing_period);
+
+          const needsCreemProduct = !variant.creem_product_id || priceOrModelChanged;
+          if (needsCreemProduct && creem.isConfigured) {
+            const product = await creem.createProductForVariant(brandName, variant);
+            hydratedVariants.push({ ...variant, creem_product_id: product.id });
+          } else {
+            hydratedVariants.push(priceOrModelChanged ? { ...variant, creem_product_id: null } : variant);
+          }
         }
-        const keyRecord = await repo.getApiKey(token);
-        if (!keyRecord) {
-          return Response.json({ error: "Invalid API key." }, { status: 401 });
+        const saved = await repo.upsertExperiment({ ...experiment, variants: hydratedVariants });
+        return Response.json(saved, { status: 201 });
+      }
+
+      if (method === "POST" && pathname === "/api/internal/experiments/generate") {
+        const generated = buildGeneratedExperiment(await request.json());
+        const hydratedVariants: Variant[] = [];
+        for (const variant of generated.variants) {
+          if (creem.isConfigured) {
+            const product = await creem.createProductForVariant(brandName, variant);
+            hydratedVariants.push({ ...variant, creem_product_id: product.id });
+          } else {
+            hydratedVariants.push(variant);
+          }
+        }
+        const saved = await repo.upsertExperiment({ ...generated, variants: hydratedVariants });
+        return Response.json(saved, { status: 201 });
+      }
+
+      if (method === "GET" && pathname === "/api/internal/creem/active-price") {
+        const active = await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null);
+        if (!active) {
+          return Response.json({ error: "No active pricing variant configured." }, { status: 404 });
         }
 
-        let parsedBody: unknown;
+        const [activeConfig, availableVariants, history] = await Promise.all([
+          repo.getActivePricing(),
+          repo.listAllVariants(),
+          repo.listPricingHistory(10),
+        ]);
+
+        let creemProducts: CreemProductSummary[] = [];
+        let creemActiveProduct: CreemProductSummary | null = null;
+        let creemError: string | null = null;
+
+        if (creem.isConfigured) {
+          try {
+            creemProducts = await creem.listProducts({ pageNumber: 1, pageSize: 25 });
+            if (active.variant.creem_product_id) {
+              creemActiveProduct =
+                creemProducts.find((p) => p.id === active.variant.creem_product_id) ??
+                (await creem.getProduct(active.variant.creem_product_id));
+            }
+          } catch (err) {
+            creemError = err instanceof Error ? err.message : "Failed to query Creem test store.";
+          }
+        }
+
+        const payload = ActiveSitePrice.parse({
+          site: brandName,
+          site_url: baseUrl,
+          active_experiment_id: active.experimentId,
+          active_variant: active.variant,
+          creem_mode: "test",
+          creem_configured: creem.isConfigured,
+          creem_active_product: creemActiveProduct,
+          creem_products: creemProducts,
+          creem_error: creemError,
+          updated_at: activeConfig?.updated_at ?? null,
+          updated_by: activeConfig?.updated_by ?? null,
+          decision_rationale: activeConfig?.decision_rationale ?? null,
+          available_variants: availableVariants,
+          history,
+        });
+        return Response.json(payload, { headers: { "Cache-Control": "no-store" } });
+      }
+
+      if (method === "GET" && pathname === "/api/internal/creem/history") {
+        const limitRaw = Number(url.searchParams.get("limit") ?? 12);
+        const history = await repo.listPricingHistory(Number.isFinite(limitRaw) ? limitRaw : 12);
+        return Response.json({ history }, { headers: { "Cache-Control": "no-store" } });
+      }
+
+      if (method === "POST" && pathname === "/api/internal/creem/apply-price") {
+        let rawBody: unknown;
         try {
-          parsedBody = await request.json();
+          rawBody = await request.json();
         } catch {
           return Response.json({ error: "Request body must be valid JSON." }, { status: 400 });
         }
 
-        const input = parseGenerateInput(parsedBody);
-        if (!input.ok) {
-          return Response.json({ error: input.error }, { status: 400 });
-        }
-
-        const generated = await generateImageAsset(input.data);
-        try {
-          const consumed = await repo.consumeImageUnit(token, {
-            prompt: input.data.prompt,
-            width: input.data.width,
-            height: input.data.height,
-            style: input.data.style,
-            mime_type: generated.mime_type,
-            content_base64: generated.content_base64,
-            provider: generated.provider,
-          });
-          return Response.json({
-            id: consumed.asset.id,
-            url: `${baseUrl}/v1/assets/${consumed.asset.id}`,
-            mime_type: consumed.asset.mime_type,
-            width: consumed.asset.width,
-            height: consumed.asset.height,
-            data_url: `data:${consumed.asset.mime_type};base64,${consumed.asset.content_base64}`,
-            units_used: consumed.apiKey.units_used,
-            units_remaining:
-              consumed.apiKey.units_total !== null
-                ? Math.max(0, consumed.apiKey.units_total - consumed.apiKey.units_used)
-                : null,
-          });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "Could not process generation.";
-          return Response.json({ error: message }, { status: 402 });
-        }
-      }
-
-      if (method === "GET" && pathname.startsWith("/v1/assets/")) {
-        const assetId = pathname.slice("/v1/assets/".length).trim();
-        const asset = await repo.getAsset(assetId);
-        if (!asset) {
-          return textResponse("Asset not found", 404);
-        }
-        return new Response(base64ToBytes(asset.content_base64), {
-          status: 200,
-          headers: {
-            "content-type": asset.mime_type,
-            "cache-control": "public, max-age=31536000, immutable",
-          },
-        });
-      }
-
-      // --- Internal endpoints for swarm/ and dashboard/ ---
-      if (pathname.startsWith("/api/internal/")) {
-        if (!checkInternalAuth(request, env)) {
-          return Response.json({ error: "Unauthorized internal request." }, { status: 401 });
-        }
-
-        if (method === "GET" && pathname === "/api/internal/experiments") {
-          return Response.json(await repo.listExperiments());
-        }
-
-        if (method === "POST" && pathname === "/api/internal/experiments") {
-          const experiment = Experiment.parse(await request.json());
-          const hydratedVariants: Variant[] = [];
-          for (const variant of experiment.variants) {
-            const existing = await repo.findVariant(variant.id);
-            const priceOrModelChanged =
-              existing !== null &&
-              (existing.variant.price_cents !== variant.price_cents ||
-                existing.variant.currency !== variant.currency ||
-                existing.variant.pricing_model !== variant.pricing_model ||
-                existing.variant.billing_period !== variant.billing_period);
-
-            const needsCreemProduct = !variant.creem_product_id || priceOrModelChanged;
-            if (needsCreemProduct && creem.isConfigured) {
-              const product = await creem.createProductForVariant(brandName, variant);
-              hydratedVariants.push({ ...variant, creem_product_id: product.id });
-            } else {
-              hydratedVariants.push(priceOrModelChanged ? { ...variant, creem_product_id: null } : variant);
-            }
-          }
-          const saved = await repo.upsertExperiment({ ...experiment, variants: hydratedVariants });
-          return Response.json(saved, { status: 201 });
-        }
-
-        if (method === "POST" && pathname === "/api/internal/experiments/generate") {
-          const generated = buildGeneratedExperiment(await request.json());
-          const hydratedVariants: Variant[] = [];
-          for (const variant of generated.variants) {
-            if (creem.isConfigured) {
-              const product = await creem.createProductForVariant(brandName, variant);
-              hydratedVariants.push({ ...variant, creem_product_id: product.id });
-            } else {
-              hydratedVariants.push(variant);
-            }
-          }
-          const saved = await repo.upsertExperiment({ ...generated, variants: hydratedVariants });
-          return Response.json(saved, { status: 201 });
-        }
-
-        if (method === "POST" && pathname === "/api/internal/creem/sync") {
-          if (!creem.isConfigured) {
-            return Response.json(
-              { error: "CREEM_API_KEY (creem_test_...) must be configured to sync Creem test products." },
-              { status: 503 },
-            );
-          }
-          const targetExperimentId = url.searchParams.get("experiment_id");
-          const force = url.searchParams.get("force") === "true";
-          const experiments = await repo.listExperiments();
-          const synced: Array<{ experiment_id: string; variant_id: string; creem_product_id: string }> = [];
-
-          for (const exp of experiments) {
-            if (targetExperimentId && exp.id !== targetExperimentId) {
-              continue;
-            }
-            for (const variant of exp.variants) {
-              if (!force && variant.creem_product_id) {
-                continue;
-              }
-              const product = await creem.createProductForVariant(brandName, variant);
-              await repo.setVariantCreemProductId(variant.id, product.id);
-              synced.push({
-                experiment_id: exp.id,
-                variant_id: variant.id,
-                creem_product_id: product.id,
-              });
-            }
-          }
-
-          return Response.json({
-            creem_mode: "test",
-            synced_count: synced.length,
-            synced,
-          });
-        }
-
-        if (method === "POST" && pathname === "/api/internal/sessions") {
-          const input = parseSessionInput(await request.json());
-          const session = await repo.createSession(input);
+        const parsedReq = ApplyPriceRequest.safeParse(rawBody);
+        if (!parsedReq.success) {
           return Response.json(
-            {
-              session_token: session.token,
-              experiment_id: session.experiment_id,
-              variant_id: session.variant_id,
-              run_id: session.run_id,
-              header_name: SESSION_HEADER,
-              header_value: session.token,
-              cookie_name: SESSION_COOKIE,
-              cookie_value: session.token,
-              warmup_url: `${baseUrl}/s/${session.token}`,
-              public_url: baseUrl,
-            },
-            { status: 201 },
+            { error: "invalid_apply_price_request", details: parsedReq.error.flatten() },
+            { status: 400 },
           );
         }
 
-        if (method === "GET" && pathname === "/api/internal/purchases") {
-          const experimentId = url.searchParams.get("experiment_id") ?? undefined;
-          const verifiedOnly = url.searchParams.get("verified") === "true";
-          return Response.json(await repo.listPurchases({ experimentId, verifiedOnly }));
+        const req = parsedReq.data;
+        const previous = await repo.getDefaultVariant(env.MOCK_DEFAULT_VARIANT_ID?.trim() || null);
+        const billingPeriod = req.pricing_model === "subscription" ? (req.billing_period ?? "month") : null;
+        const unit = formatAppliedUnit(req.pricing_model, req.units_included, billingPeriod, req.unit);
+        const label = formatAppliedLabel({
+          pricing_model: req.pricing_model,
+          price_cents: req.price_cents,
+          currency: req.currency,
+          units_included: req.units_included,
+          unit,
+          billing_period: billingPeriod,
+          explicitLabel: req.label,
+        });
+
+        const activeExpId = "exp_liveactive";
+        const shortModel =
+          req.pricing_model === "one_time"
+            ? "once"
+            : req.pricing_model === "subscription"
+              ? "sub"
+              : req.pricing_model === "credits"
+                ? "cred"
+                : "use";
+        const newVariantId = `var_${shortModel}${req.price_cents}${randomHex(3)}`;
+
+        let candidateVariant: Variant = {
+          id: newVariantId,
+          experiment_id: activeExpId,
+          label,
+          pricing_model: req.pricing_model,
+          price_cents: req.price_cents,
+          currency: req.currency,
+          unit,
+          units_included: req.units_included,
+          billing_period: billingPeriod,
+          creem_product_id: null,
+        };
+
+        let creemAction: CreemSyncAction = "offline_fallback";
+        let creemProduct: CreemProductSummary | null = null;
+
+        if (creem.isConfigured) {
+          const synced = await creem.syncActiveProductForVariant({
+            brandName,
+            variant: candidateVariant,
+            existingProductId: previous?.variant.creem_product_id ?? null,
+            strategy: req.creem_strategy,
+          });
+          creemAction = synced.action;
+          creemProduct = synced.product;
+          candidateVariant = { ...candidateVariant, creem_product_id: synced.product.id };
         }
+
+        const now = new Date().toISOString();
+        await repo.upsertExperiment({
+          id: activeExpId,
+          name: `${brandName} Active Live Pricing`,
+          status: "running",
+          created_at: now,
+          seed: Math.floor(Date.now() % 100000),
+          assignment: "active_live",
+          variants: [candidateVariant],
+          parent_experiment_id: req.experiment_id ?? previous?.experimentId ?? null,
+          notes: req.rationale.slice(0, 400),
+        });
+
+        const historyRecord = await repo.applyActivePricing({
+          previousVariant: previous?.variant ?? null,
+          newVariant: candidateVariant,
+          creemAction,
+          updatedBy: req.updated_by,
+          rationale: req.rationale,
+          appliedAt: now,
+        });
+
+        const responsePayload = ApplyPriceResponse.parse({
+          ok: true,
+          history_id: historyRecord.id,
+          previous_variant: previous?.variant ?? null,
+          active_variant: candidateVariant,
+          creem_mode: "test",
+          creem_action: creemAction,
+          creem_product: creemProduct,
+          site_url: baseUrl,
+          updated_at: now,
+        });
+
+        return Response.json(responsePayload, { headers: { "Cache-Control": "no-store" } });
       }
 
-      return Response.json({ error: "not_found" }, { status: 404 });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Internal server error";
-      return Response.json({ error: message }, { status: 500 });
+      if (method === "POST" && pathname === "/api/internal/creem/sync") {
+        if (!creem.isConfigured) {
+          return Response.json(
+            { error: "CREEM_API_KEY (creem_test_...) must be configured to sync Creem test products." },
+            { status: 503 },
+          );
+        }
+        const targetExperimentId = url.searchParams.get("experiment_id");
+        const force = url.searchParams.get("force") === "true";
+        const experiments = await repo.listExperiments();
+        const synced: Array<{ experiment_id: string; variant_id: string; creem_product_id: string }> = [];
+
+        for (const exp of experiments) {
+          if (targetExperimentId && exp.id !== targetExperimentId) {
+            continue;
+          }
+          for (const variant of exp.variants) {
+            if (!force && variant.creem_product_id) {
+              continue;
+            }
+            const product = await creem.createProductForVariant(brandName, variant);
+            await repo.setVariantCreemProductId(variant.id, product.id);
+            synced.push({
+              experiment_id: exp.id,
+              variant_id: variant.id,
+              creem_product_id: product.id,
+            });
+          }
+        }
+
+        return Response.json({
+          creem_mode: "test",
+          synced_count: synced.length,
+          synced,
+        });
+      }
+
+      if (method === "POST" && pathname === "/api/internal/sessions") {
+        const input = parseSessionInput(await request.json());
+        const session = await repo.createSession(input);
+        return Response.json(
+          {
+            session_token: session.token,
+            experiment_id: session.experiment_id,
+            variant_id: session.variant_id,
+            run_id: session.run_id,
+            header_name: SESSION_HEADER,
+            header_value: session.token,
+            cookie_name: SESSION_COOKIE,
+            cookie_value: session.token,
+            warmup_url: `${baseUrl}/s/${session.token}`,
+            public_url: baseUrl,
+          },
+          { status: 201 },
+        );
+      }
+
+      if (method === "GET" && pathname === "/api/internal/purchases") {
+        const experimentId = url.searchParams.get("experiment_id") ?? undefined;
+        const verifiedOnly = url.searchParams.get("verified") === "true";
+        return Response.json(await repo.listPurchases({ experimentId, verifiedOnly }));
+      }
     }
+
+    return Response.json({ error: "not_found" }, { status: 404 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Internal server error";
+    return Response.json({ error: message }, { status: 500 });
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return handleMockRequest(request, env);
   },
 } satisfies ExportedHandler<Env>;
