@@ -27,6 +27,10 @@ const VIEW_EASE_S = 0.42;
 const INSIGHT_OPEN_ZOOM = 0.8;
 const INSIGHT_MIN_SPAN = 0.3;
 const HIT_RADIUS_PX = 14;
+/** How far past the fitted view the centre may travel, as a share of its span, so edge herds can be centred. */
+const PAN_SLACK = 0.32;
+/** Opacity of the herd cloud from agents outside the picked pipeline stage. */
+const FADED_HEAT = 0.2;
 /** Steps of the LumenFrame trail kept on screen. */
 const TRAIL_STEPS = 6;
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -181,7 +185,10 @@ function clampToFit(v: Viewport, fit: Viewport): Viewport {
   const spanPrice = Math.max(fit.spanPrice * INSIGHT_MIN_SPAN, Math.min(fit.spanPrice, v.spanPrice));
   const spanPack = Math.max(fit.spanPack * INSIGHT_MIN_SPAN, Math.min(fit.spanPack, v.spanPack));
   const clampAxis = (c: number, fitC: number, fitSpan: number, span: number) =>
-    Math.max(fitC - fitSpan / 2 + span / 2, Math.min(fitC + fitSpan / 2 - span / 2, c));
+    Math.max(
+      fitC - fitSpan / 2 + span / 2 - fitSpan * PAN_SLACK,
+      Math.min(fitC + fitSpan / 2 - span / 2 + fitSpan * PAN_SLACK, c),
+    );
   return {
     centerPrice: clampAxis(v.centerPrice, fit.centerPrice, fit.spanPrice, spanPrice),
     centerPack: clampAxis(v.centerPack, fit.centerPack, fit.spanPack, spanPack),
@@ -417,100 +424,42 @@ export function DynamicDitherMap({
     packImages: maxPack - ((h - t) / h) * (maxPack - minPack),
   });
 
-  const renderMonochromeContours = useCallback((coarse: Float32Array, confirmed: boolean) => {
-    const canvas = heatmapCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    if (canvas.width !== DITHER_W || canvas.height !== DITHER_H) {
-      canvas.width = DITHER_W;
-      canvas.height = DITHER_H;
-    }
-
-    const lum = new Float32Array(DITHER_W * DITHER_H);
-
-    for (let y = 0; y < DITHER_H; y++) {
-      const gy = (y / (DITHER_H - 1)) * (COARSE_H - 1);
-      const y0 = Math.floor(gy);
-      const y1 = Math.min(COARSE_H - 1, y0 + 1);
-      const fy = gy - y0;
-
-      for (let x = 0; x < DITHER_W; x++) {
-        const gx = (x / (DITHER_W - 1)) * (COARSE_W - 1);
-        const x0 = Math.floor(gx);
-        const x1 = Math.min(COARSE_W - 1, x0 + 1);
-        const fx = gx - x0;
-
-        const c00 = coarse[y0 * COARSE_W + x0] ?? 0;
-        const c10 = coarse[y0 * COARSE_W + x1] ?? 0;
-        const c01 = coarse[y1 * COARSE_W + x0] ?? 0;
-        const c11 = coarse[y1 * COARSE_W + x1] ?? 0;
-
-        const density = (c00 * (1 - fx) + c10 * fx) * (1 - fy) + (c01 * (1 - fx) + c11 * fx) * fy;
-
-        const d = Math.min(1, density);
-        let contourBoost = 0;
-        if (
-          Math.abs(d - 0.18) < 0.014 ||
-          Math.abs(d - 0.36) < 0.015 ||
-          Math.abs(d - 0.56) < 0.016 ||
-          Math.abs(d - 0.76) < 0.016
-        ) {
-          contourBoost = -0.34;
-        }
-
-        const tone = 0.992 - d * 0.68 + contourBoost;
-        lum[y * DITHER_W + x] = Math.max(0.05, Math.min(0.995, tone));
+  const renderMonochromeContours = useCallback(
+    (coarse: Float32Array, confirmed: boolean, focus: Float32Array | null) => {
+      const canvas = heatmapCanvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      if (canvas.width !== DITHER_W || canvas.height !== DITHER_H) {
+        canvas.width = DITHER_W;
+        canvas.height = DITHER_H;
       }
-    }
 
-    const img = ctx.createImageData(DITHER_W, DITHER_H);
-    const data = img.data;
-
-    // Searching: obsidian black (#0B1220). Confirmed: Nordic pine emerald (#0B6E5B)!
-    const inkR = confirmed ? 11 : 11;
-    const inkG = confirmed ? 110 : 18;
-    const inkB = confirmed ? 91 : 32;
-
-    for (let y = 0; y < DITHER_H; y++) {
-      for (let x = 0; x < DITHER_W; x++) {
-        const i = y * DITHER_W + x;
-        const oldVal = lum[i] ?? 1;
-        const newVal = oldVal < 0.55 ? 0 : 1;
-        const err = (oldVal - newVal) / 8;
-
+      const all = ditherMask(coarse);
+      const picked = focus ? ditherMask(focus) : null;
+      const img = ctx.createImageData(DITHER_W, DITHER_H);
+      const data = img.data;
+      // Searching: obsidian black (#0B1220). Confirmed: Nordic pine emerald (#0B6E5B).
+      const ink = confirmed ? [11, 110, 91] : [11, 18, 32];
+      const faded = ink.map((c) => Math.round(255 + (c - 255) * FADED_HEAT));
+      for (let i = 0; i < all.length; i++) {
         const p = i * 4;
-        if (newVal === 0) {
-          data[p] = inkR;
-          data[p + 1] = inkG;
-          data[p + 2] = inkB;
-          data[p + 3] = 255;
-        } else {
-          data[p] = 255;
-          data[p + 1] = 255;
-          data[p + 2] = 255;
-          data[p + 3] = 255;
-        }
-
-        if (x + 1 < DITHER_W) lum[i + 1] = (lum[i + 1] ?? 1) + err;
-        if (x + 2 < DITHER_W) lum[i + 2] = (lum[i + 2] ?? 1) + err;
-        if (y + 1 < DITHER_H) {
-          if (x > 0) lum[i + DITHER_W - 1] = (lum[i + DITHER_W - 1] ?? 1) + err;
-          lum[i + DITHER_W] = (lum[i + DITHER_W] ?? 1) + err;
-          if (x + 1 < DITHER_W) lum[i + DITHER_W + 1] = (lum[i + DITHER_W + 1] ?? 1) + err;
-        }
-        if (y + 2 < DITHER_H) lum[i + 2 * DITHER_W] = (lum[i + 2 * DITHER_W] ?? 1) + err;
+        const color = picked ? (picked[i] ? ink : all[i] ? faded : null) : all[i] ? ink : null;
+        data[p] = color?.[0] ?? 255;
+        data[p + 1] = color?.[1] ?? 255;
+        data[p + 2] = color?.[2] ?? 255;
+        data[p + 3] = 255;
       }
-    }
-
-    ctx.putImageData(img, 0, 0);
-  }, []);
+      ctx.putImageData(img, 0, 0);
+    },
+    [],
+  );
 
   // Constantly active 60fps herding swarm loop
   useEffect(() => {
     let rafId = 0;
     const coarse = new Float32Array(COARSE_W * COARSE_H);
+    const coarseFocus = new Float32Array(COARSE_W * COARSE_H);
     const startTime = performance.now();
     let lastNow = startTime;
     let viewSynced = true;
@@ -629,6 +578,7 @@ export function DynamicDitherMap({
       }
 
       coarse.fill(0);
+      coarseFocus.fill(0);
       // Blobs are sized in world units, so zooming scales the herd's shape instead of splitting it
       // into bubbles. The dither grid stays in screen pixels, so its dots stay small.
       const zoomX = curFit.spanPrice / spanP;
@@ -649,6 +599,8 @@ export function DynamicDitherMap({
           curConfirmed && heatSeed ? Math.cos(elapsedSec * 0.92 + heatSeed.wanderPhase * 1.3) * 7 : 0;
         const gx = ((pt.price + breatheP - vMinP) / spanP) * (COARSE_W - 1);
         const gy = ((vMaxV - pt.pack - breatheV) / spanV) * (COARSE_H - 1);
+        const heatAgent = curAgents[i];
+        const inFocus = Boolean(curFilter && heatAgent && pipelinePhase(heatAgent) === curFilter);
 
         const ix0 = Math.max(0, Math.floor(gx - radX));
         const ix1 = Math.min(COARSE_W - 1, Math.ceil(gx + radX));
@@ -663,18 +615,20 @@ export function DynamicDitherMap({
             const dx = (cx - gx) / (4.8 * zoomX);
             const d2 = dx * dx + dy2;
             if (d2 < 3.4) {
-              coarse[rowOff + cx] = (coarse[rowOff + cx] ?? 0) + Math.exp(-d2 * 1.1) * splatWeight;
+              const add = Math.exp(-d2 * 1.1) * splatWeight;
+              coarse[rowOff + cx] = (coarse[rowOff + cx] ?? 0) + add;
+              if (inFocus) coarseFocus[rowOff + cx] = (coarseFocus[rowOff + cx] ?? 0) + add;
             }
           }
         }
       }
 
       for (let j = 0; j < coarse.length; j++) {
-        const v = coarse[j] ?? 0;
-        coarse[j] = 1 - Math.exp(-v * 1.35);
+        coarse[j] = 1 - Math.exp(-(coarse[j] ?? 0) * 1.35);
+        coarseFocus[j] = 1 - Math.exp(-(coarseFocus[j] ?? 0) * 1.35);
       }
 
-      renderMonochromeContours(coarse, curConfirmed);
+      renderMonochromeContours(coarse, curConfirmed, curFilter ? coarseFocus : null);
 
       const sc = swarmCanvasRef.current;
       const stage = stageRef.current;
@@ -938,6 +892,46 @@ export function DynamicDitherMap({
       setDragMode("none");
     }
   }
+
+  // Picking a pipeline stage eases the view to where that stage's agents are.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the picked stage changes, not on every agent update
+  useEffect(() => {
+    if (!insight || !phaseFilter) return;
+    const particles = particlesRef.current;
+    if (!particles) return;
+    const count = Math.min(particles.length, liveRuns.length, liveAgents.length);
+    let minP = Number.POSITIVE_INFINITY;
+    let maxP = Number.NEGATIVE_INFINITY;
+    let minV = Number.POSITIVE_INFINITY;
+    let maxV = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < count; i++) {
+      const agent = liveAgents[i];
+      const pt = particles[i];
+      if (!agent || !pt || pipelinePhase(agent) !== phaseFilter) continue;
+      minP = Math.min(minP, pt.price);
+      maxP = Math.max(maxP, pt.price);
+      minV = Math.min(minV, pt.pack);
+      maxV = Math.max(maxV, pt.pack);
+    }
+    if (!Number.isFinite(minP)) return;
+    const zoom = Math.min(
+      1,
+      Math.max(
+        INSIGHT_MIN_SPAN + 0.1,
+        ((maxP - minP) * 1.8) / fitView.spanPrice,
+        ((maxV - minV) * 1.8) / fitView.spanPack,
+      ),
+    );
+    targetViewRef.current = clampToFit(
+      {
+        centerPrice: (minP + maxP) / 2,
+        centerPack: (minV + maxV) / 2,
+        spanPrice: fitView.spanPrice * zoom,
+        spanPack: fitView.spanPack * zoom,
+      },
+      fitView,
+    );
+  }, [insight, phaseFilter]);
 
   // Wheel zoom in insight mode, around the cursor. The view eases to the new target.
   useEffect(() => {
@@ -1388,4 +1382,53 @@ function drawPixelLine(
   for (let d = offset; d < len; d += gap) {
     ctx.fillRect(Math.round(ax + ux * d - cell / 2), Math.round(ay + uy * d - cell / 2), cell, cell);
   }
+}
+
+/** Atkinson-dithers a coarse density grid into the screen-sized 1-bit mask: 1 = ink. */
+function ditherMask(coarse: Float32Array): Uint8Array {
+  const lum = new Float32Array(DITHER_W * DITHER_H);
+  for (let y = 0; y < DITHER_H; y++) {
+    const gy = (y / (DITHER_H - 1)) * (COARSE_H - 1);
+    const y0 = Math.floor(gy);
+    const y1 = Math.min(COARSE_H - 1, y0 + 1);
+    const fy = gy - y0;
+    for (let x = 0; x < DITHER_W; x++) {
+      const gx = (x / (DITHER_W - 1)) * (COARSE_W - 1);
+      const x0 = Math.floor(gx);
+      const x1 = Math.min(COARSE_W - 1, x0 + 1);
+      const fx = gx - x0;
+      const c00 = coarse[y0 * COARSE_W + x0] ?? 0;
+      const c10 = coarse[y0 * COARSE_W + x1] ?? 0;
+      const c01 = coarse[y1 * COARSE_W + x0] ?? 0;
+      const c11 = coarse[y1 * COARSE_W + x1] ?? 0;
+      const d = Math.min(1, (c00 * (1 - fx) + c10 * fx) * (1 - fy) + (c01 * (1 - fx) + c11 * fx) * fy);
+      const contour =
+        Math.abs(d - 0.18) < 0.014 ||
+        Math.abs(d - 0.36) < 0.015 ||
+        Math.abs(d - 0.56) < 0.016 ||
+        Math.abs(d - 0.76) < 0.016
+          ? -0.34
+          : 0;
+      lum[y * DITHER_W + x] = Math.max(0.05, Math.min(0.995, 0.992 - d * 0.68 + contour));
+    }
+  }
+  const mask = new Uint8Array(DITHER_W * DITHER_H);
+  for (let y = 0; y < DITHER_H; y++) {
+    for (let x = 0; x < DITHER_W; x++) {
+      const i = y * DITHER_W + x;
+      const oldVal = lum[i] ?? 1;
+      const newVal = oldVal < 0.55 ? 0 : 1;
+      const err = (oldVal - newVal) / 8;
+      mask[i] = newVal === 0 ? 1 : 0;
+      if (x + 1 < DITHER_W) lum[i + 1] = (lum[i + 1] ?? 1) + err;
+      if (x + 2 < DITHER_W) lum[i + 2] = (lum[i + 2] ?? 1) + err;
+      if (y + 1 < DITHER_H) {
+        if (x > 0) lum[i + DITHER_W - 1] = (lum[i + DITHER_W - 1] ?? 1) + err;
+        lum[i + DITHER_W] = (lum[i + DITHER_W] ?? 1) + err;
+        if (x + 1 < DITHER_W) lum[i + DITHER_W + 1] = (lum[i + DITHER_W + 1] ?? 1) + err;
+      }
+      if (y + 2 < DITHER_H) lum[i + 2 * DITHER_W] = (lum[i + 2 * DITHER_W] ?? 1) + err;
+    }
+  }
+  return mask;
 }

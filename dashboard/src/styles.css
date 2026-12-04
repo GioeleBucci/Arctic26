@@ -423,6 +423,7 @@ button {
 .rail-top {
   width: 336px;
   padding: 22px 24px 20px;
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -539,9 +540,13 @@ button {
 
 .rivals-block {
   margin-top: 16px;
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .map-viewport.is-collapsed .left-rail {
@@ -974,10 +979,9 @@ button {
 
 .you-pulse-halo {
   position: absolute;
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(29, 78, 216, 0.35);
+  width: 52px;
+  height: 52px;
+  border: 1.5px solid rgba(29, 78, 216, 0.4);
   pointer-events: none;
   opacity: 0;
 }
@@ -998,32 +1002,36 @@ button {
   }
 }
 
+/* LumenFrame is a seller like the others: the same square box, filled and outlined because it is ours. */
 .you-icon-box {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
+  width: 36px;
+  height: 36px;
   background: var(--cobalt);
-  border: 2.5px solid var(--white);
-  box-shadow:
-    0 0 0 2px var(--cobalt),
-    0 4px 14px rgba(29, 78, 216, 0.32);
+  border: 1.5px solid var(--fjord);
+  outline: 1.5px dashed var(--cobalt);
+  outline-offset: 4px;
+  box-shadow: 0 4px 14px rgba(29, 78, 216, 0.3);
   display: grid;
   place-items: center;
   transition:
     transform 140ms ease,
-    background 280ms ease;
+    background 280ms ease,
+    outline-color 280ms ease;
 }
 
 .you-marker.is-confirmed .you-icon-box {
   background: var(--pine);
-  box-shadow:
-    0 0 0 2px var(--pine),
-    0 4px 14px rgba(11, 110, 91, 0.34);
+  outline-color: var(--pine);
+  box-shadow: 0 4px 14px rgba(11, 110, 91, 0.32);
+}
+
+.you-marker.is-confirmed .you-pulse-halo {
+  border-color: rgba(11, 110, 91, 0.4);
 }
 
 .you-card {
   position: absolute;
-  bottom: 26px;
+  bottom: 32px;
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
@@ -3193,4 +3201,34 @@ button {
   .ai-steps li.is-current .ai-step-box {
     animation: none;
   }
+}
+
+.pipeline-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.powered-creem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px 3px 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--slate);
+  text-decoration: none;
+}
+
+.powered-creem img {
+  height: 11px;
+  width: auto;
+  display: block;
+}
+
+.powered-creem:hover {
+  border-color: var(--fjord);
+  color: var(--fjord);
 }

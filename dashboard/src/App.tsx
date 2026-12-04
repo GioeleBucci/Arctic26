@@ -89,7 +89,7 @@ const AGENT_COUNTS = [1, 25, 50] as const;
 const MAX_BOAT_AGENTS = 50;
 const RIVAL_ROW_H = 44;
 /** The live market DB can list dozens of discovered vendors; the rail shows the leaders. */
-const MAX_RIVAL_ROWS = 6;
+const MAX_RIVAL_ROWS = 14;
 const DEFAULT_UNIT_COST_EUR = 0.01;
 
 function formatAgentCount(n: number): string {

@@ -143,8 +143,10 @@ function PipelineAgentHeat({
           const ag = agents[i];
           const tgt = targets[i];
           if (!ag || !tgt) continue;
-          const wanderX = running ? Math.sin(elapsed * 1.4 + ag.phaseOffset) * 0.012 : 0;
-          const wanderY = running ? Math.cos(elapsed * 1.2 + ag.phaseOffset) * 0.032 : 0;
+          // A finished run keeps a slower, smaller drift so the heat stays alive instead of freezing.
+          const amp = running ? 1 : 0.5;
+          const wanderX = Math.sin(elapsed * (running ? 1.4 : 0.8) + ag.phaseOffset) * 0.012 * amp;
+          const wanderY = Math.cos(elapsed * (running ? 1.2 : 0.7) + ag.phaseOffset) * 0.032 * amp;
           const gx = tgt.tx + ag.jitterX + wanderX;
           const gy = tgt.ty + ag.jitterY + wanderY;
           ag.vx = (ag.vx + (gx - ag.x) * ag.agility) * 0.74;
@@ -244,15 +246,13 @@ function PipelineAgentHeat({
 
       ctx.putImageData(img, 0, 0);
 
-      if (running) {
-        rafId = window.requestAnimationFrame((t) => stepAndRender(t, false));
-      }
+      rafId = window.requestAnimationFrame((t) => stepAndRender(t, false));
     };
 
     if (isRunning) {
       rafId = window.requestAnimationFrame((t) => stepAndRender(t, false));
     } else {
-      // Re-settle and draw the crisp frozen green heat frame once complete
+      // Settle the agents on their final stages at once, then keep the slow drift going.
       void isConverged;
       void stageCounts;
       void rivalDiverted;
@@ -282,7 +282,13 @@ export function CheckoutPipeline({
   return (
     <section className={`pipeline-dock ${compact ? "is-compact" : ""}`} aria-label="Checkout pipeline">
       <div className="viz-head mono">
-        <strong>CHECKOUT PIPELINE</strong>
+        <span className="pipeline-head-left">
+          <strong>CHECKOUT PIPELINE</strong>
+          <a className="powered-creem" href="https://www.creem.io" target="_blank" rel="noreferrer">
+            POWERED BY
+            <img src="/logos/creem-wordmark.svg" alt="Creem" />
+          </a>
+        </span>
         {onSelectPhase ? (
           <span>
             {selectedPhase
@@ -384,48 +390,52 @@ export function CheckoutPipeline({
             const boxW = 72;
             const boxH = 48;
             return (
-              <g key={ph.id} opacity={dimmed ? 0.4 : isActiveNode || isRunning ? 1 : 0.45}>
-                <rect
-                  x={cx - boxW / 2}
-                  y={STAGE_Y - boxH / 2}
-                  width={boxW}
-                  height={boxH}
-                  fill={isCheckout ? accent : "#FFFFFF"}
-                  stroke={isCheckout ? accent : "#0A1322"}
-                  strokeWidth="1.8"
-                />
-                <text
-                  x={cx}
-                  y={STAGE_Y + 6}
-                  textAnchor="middle"
-                  fill={isCheckout ? "#FFFFFF" : "#0A1322"}
-                  fontFamily="IBM Plex Mono, monospace"
-                  fontSize="16"
-                  fontWeight="700"
-                >
-                  {fmtCompact(count)}
-                </text>
-                <text
-                  x={cx}
-                  y={STAGE_Y - 34}
-                  textAnchor="middle"
-                  fill="#0A1322"
-                  fontFamily="Schibsted Grotesk, sans-serif"
-                  fontSize="12.5"
-                  fontWeight="700"
-                >
-                  {ph.label}
-                </text>
-                <text
-                  x={cx}
-                  y={STAGE_Y + 42}
-                  textAnchor="middle"
-                  fill="#64748B"
-                  fontFamily="IBM Plex Mono, monospace"
-                  fontSize="9.5"
-                >
-                  {ph.sub}
-                </text>
+              <g key={ph.id}>
+                {/* Opaque backing, so the pipe line never shows through a faded box. */}
+                <rect x={cx - boxW / 2} y={STAGE_Y - boxH / 2} width={boxW} height={boxH} fill="#FFFFFF" />
+                <g opacity={dimmed ? 0.4 : isActiveNode || isRunning ? 1 : 0.45}>
+                  <rect
+                    x={cx - boxW / 2}
+                    y={STAGE_Y - boxH / 2}
+                    width={boxW}
+                    height={boxH}
+                    fill={isCheckout ? accent : "#FFFFFF"}
+                    stroke={isCheckout ? accent : "#0A1322"}
+                    strokeWidth="1.8"
+                  />
+                  <text
+                    x={cx}
+                    y={STAGE_Y + 6}
+                    textAnchor="middle"
+                    fill={isCheckout ? "#FFFFFF" : "#0A1322"}
+                    fontFamily="IBM Plex Mono, monospace"
+                    fontSize="16"
+                    fontWeight="700"
+                  >
+                    {fmtCompact(count)}
+                  </text>
+                  <text
+                    x={cx}
+                    y={STAGE_Y - 34}
+                    textAnchor="middle"
+                    fill="#0A1322"
+                    fontFamily="Schibsted Grotesk, sans-serif"
+                    fontSize="12.5"
+                    fontWeight="700"
+                  >
+                    {ph.label}
+                  </text>
+                  <text
+                    x={cx}
+                    y={STAGE_Y + 42}
+                    textAnchor="middle"
+                    fill="#64748B"
+                    fontFamily="IBM Plex Mono, monospace"
+                    fontSize="9.5"
+                  >
+                    {ph.sub}
+                  </text>
+                </g>
               </g>
             );
           })}
