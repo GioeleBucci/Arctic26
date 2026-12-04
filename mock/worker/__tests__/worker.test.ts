@@ -867,6 +867,8 @@ describe("LumenFrame Cloudflare Worker", () => {
     expect(livePricingHtml).toContain("€3.20");
     expect(livePricingHtml).toContain("Pay-As-You-Go Meter");
     expect(livePricingHtml).not.toContain("€3.90");
+    expect(livePricingHtml).toContain("Dynamic price");
+    expect(livePricingHtml).toMatch(/class="dyn-value num">€0\.\d{3}</);
 
     // 4. History endpoint returns the audit record.
     const histRes = await handleMockRequest(

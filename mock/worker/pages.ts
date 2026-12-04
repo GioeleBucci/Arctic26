@@ -209,6 +209,21 @@ function renderArtCarousel(): string {
   `;
 }
 
+/** The per-image price, highlighted: it is the figure that moves when the price is recalibrated. */
+function renderDynamicPrice(variant: Variant): string {
+  const units = variant.units_included ?? 0;
+  if (units <= 0) return "";
+  const perImage = variant.price_cents / 100 / units;
+  return `
+    <div class="dyn-price">
+      <span class="dyn-tag"><span class="dyn-dot" aria-hidden="true"></span>Dynamic price</span>
+      <span class="dyn-row">
+        <span class="dyn-value num">${escapeHtml(currencySymbol(variant.currency))}${perImage.toFixed(3)}</span>
+        <span class="dyn-unit">per image</span>
+      </span>
+    </div>`;
+}
+
 function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
   const activeSlot = getActiveTierSlot(variant.pricing_model);
   const priceText = formatMoney(variant.price_cents, variant.currency);
@@ -280,8 +295,9 @@ function renderPricingCardsGrid(variant: Variant, compact: boolean): string {
 
       const priceHtml = isActive
         ? `
+          ${renderDynamicPrice(variant)}
           <div class="tier-price-row">
-            <span class="tier-price num">${escapeHtml(priceText)}</span>
+            <span class="tier-price tier-price-pack num">${escapeHtml(priceText)}</span>
             <span class="tier-cadence">${escapeHtml(plan.cadence)}</span>
           </div>
           <p class="tier-meta mono num">${escapeHtml(plan.unitBadge)} · ${escapeHtml(plan.planName)}</p>
@@ -723,6 +739,75 @@ function layout(brandName: string, title: string, activeNav: string, ctaHref: st
       font-weight: 700;
       line-height: 1.05;
       letter-spacing: -0.03em;
+    }
+
+    .tier-price-pack {
+      font-size: 1.3rem;
+      color: var(--ink-secondary);
+    }
+
+    .dyn-price {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(255, 61, 104, 0.08) 0%, rgba(255, 122, 24, 0.07) 52%, rgba(114, 9, 183, 0.08) 100%);
+      border: 1px solid rgba(114, 9, 183, 0.22);
+    }
+
+    .dyn-tag {
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fff;
+      background: linear-gradient(135deg, #ff3d68 0%, #ff7a18 52%, #7209b7 100%);
+    }
+
+    .dyn-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fff;
+      animation: dyn-pulse 1.6s ease-in-out infinite;
+    }
+
+    @keyframes dyn-pulse {
+      50% {
+        opacity: 0.3;
+      }
+    }
+
+    .dyn-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .dyn-value {
+      font-size: 2.4rem;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #ff3d68 0%, #ff7a18 52%, #7209b7 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .dyn-unit {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
     }
 
     .tier-price-muted {
@@ -1240,8 +1325,9 @@ export function renderPricingPage(brandName: string, variant: Variant): string {
               <p class="muted" style="margin:0 0 18px;">${escapeHtml(plan.tagline)}</p>
 
               <div class="tier-pricing">
+                ${renderDynamicPrice(variant)}
                 <div class="tier-price-row">
-                  <span class="tier-price num">${escapeHtml(priceText)}</span>
+                  <span class="tier-price tier-price-pack num">${escapeHtml(priceText)}</span>
                   <span class="tier-cadence">${escapeHtml(plan.cadence)}</span>
                 </div>
                 <p class="tier-meta mono num">${escapeHtml(plan.unitBadge)} · ${escapeHtml(plan.headlineDetail)}</p>
