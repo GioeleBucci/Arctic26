@@ -323,6 +323,21 @@ export function isRealMarketCompetitor(comp: Pick<Competitor, "id" | "name">): b
  * When `realOnly` is true (default for Market DB mode), excludes controlled-demo competitors
  * (e.g. NovaPulse AI) and all `source === "fixture"` records so only live Keenable data renders.
  */
+/** Site icon for discovered vendors without a curated logo, from the vendor's homepage. */
+export function faviconFor(homepage: string | null | undefined): string | undefined {
+  try {
+    const host = new URL(homepage ?? "").hostname;
+    return host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Rivals with a hand-picked logo: always on the map. Discovered vendors appear once agents meet them. */
+export function isCuratedCompetitor(id: string): boolean {
+  return id in COMPETITOR_LOGOS;
+}
+
 export function buildCompetitorsFromSnapshot(
   snapshot: MarketSnapshotResponse,
   options: { realOnly?: boolean } = {},
@@ -422,7 +437,7 @@ export function buildCompetitorsFromSnapshot(
     specs.push({
       id: comp.id,
       name: preset.shortName,
-      logoSrc: COMPETITOR_LOGOS[comp.id],
+      logoSrc: COMPETITOR_LOGOS[comp.id] ?? faviconFor(comp.homepage),
       pricePerImg: lastKf?.pricePerImg ?? preset.fallbackPricePerImg,
       packImages: lastKf?.packImages ?? preset.packImages,
       billingMode: latestMode,

@@ -48,9 +48,6 @@ interface DynamicDitherMapProps {
   empiricalBias?: number;
   hoveredCompetitorId?: string | null;
   onHoverCompetitor?: (id: string | null) => void;
-  onMoveOffer?: (next: { pricePerImg: number; packImages: number }) => void;
-  onResetAll?: () => void;
-  canReset?: boolean;
   /** Your cost per image in €. Prices left of its break-even curve lose money. */
   unitCostEur?: number | null;
   /** Called on every move of the break-even handle. */
@@ -215,9 +212,6 @@ export function DynamicDitherMap({
   empiricalBias = 0,
   hoveredCompetitorId = null,
   onHoverCompetitor,
-  onMoveOffer,
-  onResetAll,
-  canReset = false,
   unitCostEur = null,
   onSetUnitCost,
   revealed = true,
@@ -238,7 +232,7 @@ export function DynamicDitherMap({
   );
 
   const [view, setView] = useState<Viewport>(() => defaultViewForScale(scale));
-  const [dragMode, setDragMode] = useState<"none" | "offer" | "cost">("none");
+  const [dragMode, setDragMode] = useState<"none" | "cost">("none");
   const [localHoveredCompId, setLocalHoveredCompId] = useState<string | null>(null);
   const [draftCost, setDraftCost] = useState<number | null>(null);
   const draftCostRef = useRef<number | null>(null);
@@ -345,27 +339,6 @@ export function DynamicDitherMap({
     pricePerImg: minPrice + (t / w) * (maxPrice - minPrice),
     packImages: maxPack - ((h - t) / h) * (maxPack - minPack),
   });
-
-  const clientToWorld = useCallback(
-    (clientX: number, clientY: number) => {
-      const el = stageRef.current;
-      if (!el) return null;
-      const rect = el.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return null;
-      const nx = (clientX - rect.left) / rect.width;
-      const ny = (clientY - rect.top) / rect.height;
-      const rawPrice = Math.max(
-        scale.minPrice,
-        Math.min(scale.maxPrice, minPrice + nx * (maxPrice - minPrice)),
-      );
-      const packImages = Math.max(15, Math.min(460, maxPack - ny * (maxPack - minPack)));
-      return {
-        pricePerImg: Math.round(rawPrice * 500) / 500,
-        packImages: Math.round(packImages / 5) * 5,
-      };
-    },
-    [minPrice, maxPrice, minPack, maxPack, scale.minPrice, scale.maxPrice],
-  );
 
   const renderMonochromeContours = useCallback((coarse: Float32Array, confirmed: boolean) => {
     const canvas = heatmapCanvasRef.current;
@@ -524,8 +497,11 @@ export function DynamicDitherMap({
           goalV = decision.targetPack;
         }
 
-        const wanderP = Math.sin(elapsedSec * 1.15 + seed.wanderPhase) * curScale.defaultSpanPrice * 0.022;
-        const wanderV = Math.cos(elapsedSec * 0.92 + seed.wanderPhase * 1.3) * 11;
+        // Once confirmed the agents settle and stand still; only the heat keeps breathing (see the splat).
+        const wanderAmp = curConfirmed ? 0 : 1;
+        const wanderP =
+          Math.sin(elapsedSec * 1.15 + seed.wanderPhase) * curScale.defaultSpanPrice * 0.022 * wanderAmp;
+        const wanderV = Math.cos(elapsedSec * 0.92 + seed.wanderPhase * 1.3) * 11 * wanderAmp;
 
         const pullK = seed.agility;
         const damping = 0.79;
@@ -549,8 +525,15 @@ export function DynamicDitherMap({
       for (let i = 0; i < activeCount; i++) {
         const pt = particles[i];
         if (!pt) continue;
-        const gx = ((pt.price - vMinP) / spanP) * (COARSE_W - 1);
-        const gy = ((vMaxV - pt.pack) / spanV) * (COARSE_H - 1);
+        const heatSeed = AGENT_SEEDS[i];
+        const breatheP =
+          curConfirmed && heatSeed
+            ? Math.sin(elapsedSec * 1.15 + heatSeed.wanderPhase) * curScale.defaultSpanPrice * 0.014
+            : 0;
+        const breatheV =
+          curConfirmed && heatSeed ? Math.cos(elapsedSec * 0.92 + heatSeed.wanderPhase * 1.3) * 7 : 0;
+        const gx = ((pt.price + breatheP - vMinP) / spanP) * (COARSE_W - 1);
+        const gy = ((vMaxV - pt.pack - breatheV) / spanV) * (COARSE_H - 1);
 
         const ix0 = Math.max(0, Math.floor(gx - radX));
         const ix1 = Math.min(COARSE_W - 1, Math.ceil(gx + radX));
@@ -648,13 +631,6 @@ export function DynamicDitherMap({
     return () => window.cancelAnimationFrame(rafId);
   }, [renderMonochromeContours]);
 
-  function handleOfferDown(e: React.PointerEvent<HTMLButtonElement>) {
-    if (!onMoveOffer) return;
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDragMode("offer");
-  }
-
   function handleCostDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (!onSetUnitCost || !costEditable || unitCostEur === null) return;
     e.stopPropagation();
@@ -678,11 +654,6 @@ export function DynamicDitherMap({
       onSetUnitCost?.(next);
       return;
     }
-
-    if (dragMode === "offer" && onMoveOffer) {
-      const pt = clientToWorld(e.clientX, e.clientY);
-      if (pt) onMoveOffer(pt);
-    }
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLElement>) {
@@ -700,11 +671,6 @@ export function DynamicDitherMap({
       }
       setDragMode("none");
     }
-  }
-
-  function handleReset() {
-    setView(defaultViewForScale(scale));
-    onResetAll?.();
   }
 
   const offerScreen = worldToPct(offer.pricePerImg, offer.packImages);
@@ -1080,15 +1046,12 @@ export function DynamicDitherMap({
       })}
 
       {/* Live Moving LUMENFRAME Character Marker */}
-      <button
-        type="button"
+      <div
         data-handle="offer"
-        className={`you-marker ${dragMode === "offer" ? "dragging" : ""} ${isOptimizing ? "is-searching" : ""} ${isConfirmed ? "is-confirmed" : ""}`}
+        className={`you-marker ${isOptimizing ? "is-searching" : ""} ${isConfirmed ? "is-confirmed" : ""}`}
         style={{ left: `${offerScreen.xPct}%`, top: `${offerScreen.yPct}%` }}
-        onPointerDown={handleOfferDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        aria-label="LumenFrame price position — drag to perturb"
+        role="img"
+        aria-label={`LumenFrame at €${offer.pricePerImg.toFixed(3)} per image`}
       >
         <span className="you-pulse-halo" />
         <span className="you-icon-box">
@@ -1103,15 +1066,7 @@ export function DynamicDitherMap({
             €{offer.pricePerImg.toFixed(3)}/img · {formatOfferHeadline(offer)}
           </span>
         </span>
-      </button>
-
-      {canReset ? (
-        <div className="map-controls mono" data-handle="control">
-          <button type="button" className="reset-btn" onClick={handleReset}>
-            Reset
-          </button>
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }

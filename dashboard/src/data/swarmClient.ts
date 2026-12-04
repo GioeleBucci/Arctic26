@@ -101,7 +101,10 @@ export interface SwarmVariantDraft {
 export interface LaunchSwarmRequest {
   name: string;
   sandbox_in_boat: boolean;
+  /** Parallel VMs. */
   agent_count: number;
+  /** Runs each VM works through back to back (1 to 4). */
+  runs_per_vm?: number;
   max_concurrency?: number;
   seed: number;
   max_steps: number;

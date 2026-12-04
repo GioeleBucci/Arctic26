@@ -973,7 +973,13 @@ button {
   flex-direction: column;
   gap: 1px;
   box-shadow: 0 2px 6px rgba(10, 19, 34, 0.08);
+  /* Hidden until hover: the marker's position already shows price and pack. */
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
   transition:
+    opacity 120ms ease,
+    visibility 120ms ease,
     background 120ms ease,
     border-color 120ms ease,
     box-shadow 120ms ease;
@@ -990,6 +996,8 @@ button {
 
 .comp-marker:hover .comp-card,
 .comp-marker.is-hovered .comp-card {
+  opacity: 1;
+  visibility: visible;
   background: var(--white);
   border-color: var(--cobalt);
   box-shadow: 0 8px 22px rgba(10, 19, 34, 0.22);
@@ -1026,14 +1034,12 @@ button {
   border: none;
   background: transparent;
   padding: 0;
-  cursor: move;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.you-marker:hover,
-.you-marker.dragging {
+.you-marker:hover {
   z-index: 16;
 }
 
@@ -1086,10 +1092,6 @@ button {
     0 4px 14px rgba(11, 110, 91, 0.34);
 }
 
-.you-marker.dragging .you-icon-box {
-  transform: scale(1.15);
-}
-
 .you-card {
   position: absolute;
   bottom: 26px;
@@ -1103,6 +1105,17 @@ button {
   align-items: center;
   gap: 8px;
   box-shadow: 0 3px 12px rgba(10, 19, 34, 0.22);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 120ms ease,
+    visibility 120ms ease;
+}
+
+.you-marker:hover .you-card {
+  opacity: 1;
+  visibility: visible;
 }
 
 .you-marker.is-confirmed .you-card {
@@ -2380,4 +2393,106 @@ button {
   border: 1px solid var(--pine);
   color: var(--pine);
   font-size: 11px;
+}
+
+/* Live data that has not arrived yet: spinners and skeletons, no placeholder text. */
+.spinner {
+  display: inline-block;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--cobalt);
+  animation: spin 0.8s linear infinite;
+  vertical-align: middle;
+}
+
+.spinner-sm {
+  width: 12px;
+  height: 12px;
+  border-width: 1.5px;
+}
+
+.spinner-md {
+  width: 18px;
+  height: 18px;
+}
+
+.spinner-lg {
+  width: 34px;
+  height: 34px;
+  border-width: 3px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.live-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.pipeline-stage.is-loading {
+  opacity: 0.45;
+  transition: opacity 400ms ease;
+}
+
+.rival-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.skeleton-row {
+  height: 32px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--ice) 0%, var(--snow) 50%, var(--ice) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.insight-line {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--slate);
+}
+
+.insight-k {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: var(--pine);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner,
+  .skeleton-row {
+    animation-duration: 2.4s;
+  }
+}
+
+.herd-other {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
 }

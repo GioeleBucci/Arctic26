@@ -332,7 +332,7 @@ describe("Billing mode transitions during optimization", () => {
       />,
     );
     expect(html).toContain("REAL BOAT / VERDA RUNS ONLY");
-    expect(html).toContain("No real buyer agent runs completed yet");
+    expect(html).toContain("No agent runs yet.");
     expect(html).not.toContain("qwen-32b");
     expect(html).not.toContain("ag_");
   });

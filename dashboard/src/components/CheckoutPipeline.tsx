@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import { CHECKOUT_PHASES, type LiveTelemetry } from "../data/liveOptimizer.ts";
+import { Spinner } from "./Spinner.tsx";
 
 interface CheckoutPipelineProps {
   telemetry: LiveTelemetry;
   isRunning: boolean;
   isConverged: boolean;
+  /** True while a live run has no agent state yet. */
+  loading?: boolean;
 }
 
 function fmtCompact(n: number): string {
@@ -259,7 +262,12 @@ function PipelineAgentHeat({
   return <canvas ref={canvasRef} className="pipeline-dither-bg" />;
 }
 
-export function CheckoutPipeline({ telemetry, isRunning, isConverged }: CheckoutPipelineProps) {
+export function CheckoutPipeline({
+  telemetry,
+  isRunning,
+  isConverged,
+  loading = false,
+}: CheckoutPipelineProps) {
   const accent = isConverged ? "#0B6E5B" : "#1D4ED8";
   const stageCounts = CHECKOUT_PHASES.map((ph) => telemetry.phaseCounts[ph.id]);
 
@@ -267,13 +275,17 @@ export function CheckoutPipeline({ telemetry, isRunning, isConverged }: Checkout
     <section className="pipeline-dock" aria-label="Checkout pipeline">
       <div className="viz-head mono">
         <strong>CHECKOUT PIPELINE</strong>
-        <span>
-          {isRunning ? "LIVE AGENT FLOW" : "SETTLED"} · {fmtCompact(telemetry.creemCheckouts)} CREEM ·{" "}
-          {fmtCompact(telemetry.rivalDiverted)} RIVALS
-        </span>
+        {loading ? (
+          <Spinner size="sm" label="Waiting for the first agent" />
+        ) : (
+          <span>
+            {isRunning ? "LIVE AGENT FLOW" : "SETTLED"} · {fmtCompact(telemetry.creemCheckouts)} CREEM ·{" "}
+            {fmtCompact(telemetry.rivalDiverted)} RIVALS
+          </span>
+        )}
       </div>
 
-      <div className="pipeline-stage">
+      <div className={`pipeline-stage ${loading ? "is-loading" : ""}`}>
         <PipelineAgentHeat
           stageCounts={stageCounts}
           rivalDiverted={telemetry.rivalDiverted}

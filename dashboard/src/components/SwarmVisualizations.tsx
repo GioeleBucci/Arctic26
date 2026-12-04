@@ -1,5 +1,6 @@
 import type { ActiveSitePrice, ApplyPriceResponse, PricingAgentDecisionResponse } from "@arctic/contracts";
 import type { LiveTelemetry, TriedPricePoint } from "../data/liveOptimizer.ts";
+import { Spinner } from "./Spinner.tsx";
 
 interface SwarmVisualizationsProps {
   telemetry: LiveTelemetry;
@@ -11,6 +12,8 @@ interface SwarmVisualizationsProps {
   isConverged: boolean;
   swarmOnline: boolean;
   realOnly?: boolean;
+  /** True while a live run has no agent state yet. */
+  loading?: boolean;
   boatNote: string | null;
   onLaunchBoatBatch: () => void;
   keenableContextLoading?: boolean;
@@ -47,6 +50,7 @@ export function SwarmVisualizations({
   isConverged,
   swarmOnline,
   realOnly = false,
+  loading = false,
   boatNote,
   onLaunchBoatBatch,
   keenableContextLoading = false,
@@ -177,8 +181,7 @@ export function SwarmVisualizations({
             <div className="feed-list">
               {telemetry.recentTickets.length === 0 ? (
                 <div className="feed-empty mono">
-                  No real buyer agent runs completed yet — launch a Boat batch or wait for active VMs to
-                  report back.
+                  {loading ? <Spinner label="Waiting for the first agent" /> : "No agent runs yet."}
                 </div>
               ) : (
                 telemetry.recentTickets.slice(0, realOnly ? 8 : 5).map((t) => (

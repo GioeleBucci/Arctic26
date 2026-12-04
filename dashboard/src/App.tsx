@@ -9,15 +9,20 @@ import { CheckoutPipeline } from "./components/CheckoutPipeline.tsx";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
+import { Spinner } from "./components/Spinner.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
+import { aggregateLive, liveStateAsRun, matchCompetitorId, telemetryFromLive } from "./data/liveAggregate.ts";
 import {
   buildLiveTelemetry,
   computeNextOptimizationStep,
   type TriedPricePoint,
 } from "./data/liveOptimizer.ts";
+import { useLiveRoom } from "./data/liveRoom.ts";
 import {
   BILLING_MODES,
   type CompetitorSpec,
+  CREEM_FEE_FIXED_EUR,
+  CREEM_FEE_PCT,
   clampAboveCostFloor,
   computeMarketCut,
   formatDateFromStart,
@@ -35,6 +40,7 @@ import {
   buildCompetitorsFromSnapshot,
   enrichMarketFromRuns,
   fetchMarketSnapshot,
+  isCuratedCompetitor,
   type KeenableEnrichResponse,
   LIVE_START_UTC,
   LIVE_TOTAL_DAYS,
@@ -72,6 +78,8 @@ const START_MOCK_OFFER: OfferPosition = {
 const AGENT_COUNTS = [1, 25, 50] as const;
 const MAX_BOAT_AGENTS = 50;
 const RIVAL_ROW_H = 44;
+/** The live market DB can list dozens of discovered vendors; the rail shows the leaders. */
+const MAX_RIVAL_ROWS = 6;
 const DEFAULT_UNIT_COST_EUR = 0.01;
 
 function formatAgentCount(n: number): string {
@@ -111,6 +119,9 @@ export function App() {
     active: persistent.run.active,
     swarmExperimentId: persistent.run.swarmExperimentId,
   });
+  const liveRoom = useLiveRoom(
+    persistent.run.active && persistent.run.dataMode === "market" ? persistent.run.swarmExperimentId : null,
+  );
 
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>([]);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
@@ -162,6 +173,15 @@ export function App() {
   const scale = isMarket ? LIVE_SCALE : MOCK_SCALE;
   const competitors = isMarket ? liveCompetitors : MOCK_COMPETITORS;
   const clampedDay = Math.min(day, totalDays);
+  /** Market DB runs follow the live swarm: the marker, cut and herd come from real agent states. */
+  const liveMode = isMarket && phase === "running" && swarm.swarmOnline;
+  const liveModeRef = useRef<boolean>(liveMode);
+  liveModeRef.current = liveMode;
+  const liveAgg = useMemo(
+    () => aggregateLive(liveRoom.agents, liveRoom.init, competitors),
+    [liveRoom.agents, liveRoom.init, competitors],
+  );
+  const liveWaiting = liveMode && !liveAgg.hasSignal;
 
   const empiricalBias = useMemo(() => {
     if (swarm.analytics.validRuns < 3) return 0;
@@ -322,9 +342,10 @@ export function App() {
   }, [started, isOptimizing]);
 
   // Every ~2.3s, LumenFrame steps along a noisy optimization vector until confirmed green.
+  // Mock mode (and Market DB without a reachable swarm) only; live runs step from agent states below.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runEpoch intentionally resets the interval phase
   useEffect(() => {
-    if (!started || !isOptimizing) return;
+    if (!started || !isOptimizing || liveMode) return;
 
     const timer = window.setInterval(() => {
       const cur = offerRef.current;
@@ -402,6 +423,7 @@ export function App() {
   }, [
     started,
     isOptimizing,
+    liveMode,
     runEpoch,
     dataMode,
     clampedDay,
@@ -412,6 +434,69 @@ export function App() {
     glideToOffer,
     persistent.patchRun,
   ]);
+
+  // Live runs: when the agents' conviction-weighted demand for LumenFrame shifts across the variants,
+  // the marker steps there with an arrow. Debounced so a burst of updates becomes one step.
+  const liveTarget = liveAgg.markerTarget;
+  const liveTargetKey = liveTarget ? `${liveTarget.pricePerImg.toFixed(4)}:${liveTarget.packImages}` : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the rounded target so equal targets do not re-step
+  useEffect(() => {
+    if (!liveMode || !started || !isOptimizing || !liveTarget) return;
+    const timer = window.setTimeout(() => {
+      const cur = offerRef.current;
+      const target = clampAboveCostFloor(
+        {
+          pricePerImg: liveTarget.pricePerImg,
+          packImages: liveTarget.packImages,
+          billingMode: cur.billingMode,
+        },
+        unitCostEur,
+      );
+      const moved = Math.hypot(
+        (target.pricePerImg - cur.pricePerImg) / scale.defaultSpanPrice,
+        (target.packImages - cur.packImages) / 465,
+      );
+      if (moved < 0.01) return;
+      const nextIter = iterationRef.current + 1;
+      iterationRef.current = nextIter;
+      setIteration(nextIter);
+      setStepVector({ from: cur, to: target });
+      const nextHistory: TriedPricePoint[] = [
+        {
+          step: nextIter,
+          pricePerImg: target.pricePerImg,
+          packImages: target.packImages,
+          youPct: liveAgg.targetPct,
+          profitPerAgentEur: 0,
+          noiseDelta: 0,
+          timestamp: nowClock(),
+        },
+        ...triedHistoryRef.current.filter((h) => h.step !== nextIter),
+      ].slice(0, 12);
+      triedHistoryRef.current = nextHistory;
+      setTriedHistory(nextHistory);
+      glideToOffer(cur, target);
+      void persistent.patchRun({
+        phase: "optimizing",
+        offer: target,
+        youPct: liveAgg.targetPct,
+        iteration: nextIter,
+        triedHistory: nextHistory,
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [liveMode, started, isOptimizing, liveTargetKey]);
+
+  // Live runs are confirmed once enough agents have decided (see aggregateLive).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fires on the convergence edge only
+  useEffect(() => {
+    if (!liveMode || !started || !isOptimizing || !liveAgg.converged) return;
+    setIsOptimizing(false);
+    setIsConfirmed(true);
+    setPopupDismissed(false);
+    setStepVector(null);
+    void persistent.patchRun({ phase: "confirmed", offer: offerRef.current, youPct: liveAgg.targetPct });
+  }, [liveMode, started, isOptimizing, liveAgg.converged]);
 
   function beginOptimization(
     requestedStart: OfferPosition,
@@ -441,16 +526,11 @@ export function App() {
     setRunEpoch((prev) => prev + 1);
 
     const firstEval = computeMarketCut(startPt, evalDay, evalComps, evalScale, empiricalBias, unitCostEur);
-    const firstNext = computeNextOptimizationStep(
-      startPt,
-      1,
-      evalDay,
-      evalComps,
-      evalScale,
-      empiricalBias,
-      unitCostEur,
-    );
-    setStepVector({ from: startPt, to: firstNext.nextOffer });
+    const liveDriven = liveModeRef.current;
+    const firstNext = liveDriven
+      ? null
+      : computeNextOptimizationStep(startPt, 1, evalDay, evalComps, evalScale, empiricalBias, unitCostEur);
+    setStepVector(firstNext ? { from: startPt, to: firstNext.nextOffer } : null);
     const initialHistory: TriedPricePoint[] = [
       {
         step: 1,
@@ -465,11 +545,13 @@ export function App() {
     triedHistoryRef.current = initialHistory;
     setTriedHistory(initialHistory);
 
-    kickoffTimeoutRef.current = window.setTimeout(() => {
-      kickoffTimeoutRef.current = 0;
-      if (motionGenRef.current !== gen) return;
-      glideToOffer(startPt, firstNext.nextOffer, gen);
-    }, 520);
+    if (firstNext) {
+      kickoffTimeoutRef.current = window.setTimeout(() => {
+        kickoffTimeoutRef.current = 0;
+        if (motionGenRef.current !== gen) return;
+        glideToOffer(startPt, firstNext.nextOffer, gen);
+      }, 520);
+    }
 
     return { firstEval, initialHistory };
   }
@@ -510,6 +592,8 @@ export function App() {
         boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
         vm_type: "small",
         agent_count: boatCount,
+        // Each VM buys, then starts a fresh run: 2 runs per VM doubles the sample without more VMs.
+        runs_per_vm: boatCount > 1 ? 2 : 1,
         max_concurrency: Math.min(10, boatCount),
         seed: freshSeed,
         max_steps: 24,
@@ -750,30 +834,76 @@ export function App() {
     }
   }
 
-  const stats = useMemo(
+  const simStats = useMemo(
     () => computeMarketCut(offer, clampedDay, competitors, scale, empiricalBias, unitCostEur),
     [offer, clampedDay, competitors, scale, empiricalBias, unitCostEur],
   );
+  const stats = useMemo(() => {
+    if (!liveMode) return simStats;
+    const saleProfit =
+      offer.pricePerImg * offer.packImages * (1 - CREEM_FEE_PCT) -
+      CREEM_FEE_FIXED_EUR -
+      unitCostEur * offer.packImages;
+    return {
+      ...simStats,
+      youPct: liveAgg.targetPct,
+      rivalCounts: liveAgg.rivalPct,
+      expectedProfitPerAgentEur: (liveAgg.targetPct / 100) * saleProfit,
+    };
+  }, [liveMode, simStats, liveAgg.targetPct, liveAgg.rivalPct, offer, unitCostEur]);
 
   const activeCompetitors = useMemo(
     () => competitors.map((c) => getCompetitorAtDay(c, clampedDay)).filter((c) => c.presence > 0.1),
     [competitors, clampedDay],
   );
 
+  // Vendors agents have met in this run: considered, leaned toward or chosen.
+  const discoveredIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of liveRoom.agents) {
+      for (const vendor of [a.inclination.vendor, a.chosen_vendor, ...a.considering]) {
+        const id = vendor ? matchCompetitorId(vendor, competitors) : null;
+        if (id) ids.add(id);
+      }
+    }
+    return ids;
+  }, [liveRoom.agents, competitors]);
+
+  // The live market DB can hold dozens of discovered vendors. The map shows the curated rivals,
+  // then adds each vendor as agents meet it during the run, so markers do not pile up.
+  const mapCompetitors = useMemo(
+    () =>
+      isMarket && competitors.length > 8
+        ? competitors.filter(
+            (c) => isCuratedCompetitor(c.id) || discoveredIds.has(c.id) || (stats.rivalCounts[c.id] ?? 0) > 0,
+          )
+        : competitors,
+    [isMarket, competitors, discoveredIds, stats.rivalCounts],
+  );
+
+  // Live runs list only the rivals agents actually lean toward; the simulator lists every rival.
+  const herdRivals = useMemo(
+    () =>
+      liveMode ? activeCompetitors.filter((c) => (stats.rivalCounts[c.id] ?? 0) > 0) : activeCompetitors,
+    [liveMode, activeCompetitors, stats.rivalCounts],
+  );
+
   const rivalRanks = useMemo(() => {
-    const ordered = [...activeCompetitors].sort(
+    const ordered = [...herdRivals].sort(
       (a, b) =>
         (stats.rivalCounts[b.id] ?? 0) - (stats.rivalCounts[a.id] ?? 0) || a.name.localeCompare(b.name),
     );
     return new Map(ordered.map((c, i) => [c.id, i]));
-  }, [activeCompetitors, stats.rivalCounts]);
+  }, [herdRivals, stats.rivalCounts]);
 
   const displayableRuns = useMemo(
     () => (isMarket ? swarm.realRuns : swarm.selectedRuns).filter(isDisplayableAgentRun),
     [isMarket, swarm.realRuns, swarm.selectedRuns],
   );
 
-  const telemetry = useMemo(
+  const liveRunsForMap = useMemo(() => liveRoom.agents.map(liveStateAsRun), [liveRoom.agents]);
+
+  const simTelemetry = useMemo(
     () =>
       buildLiveTelemetry(
         tick,
@@ -802,6 +932,27 @@ export function App() {
       isConfirmed,
       isMarket,
       swarm.verifiedOrders.length,
+    ],
+  );
+  const telemetry = useMemo(
+    () =>
+      liveMode
+        ? telemetryFromLive(
+            liveAgg,
+            liveRoom.agents,
+            offer.pricePerImg,
+            iteration,
+            swarm.verifiedOrders.length,
+          )
+        : simTelemetry,
+    [
+      liveMode,
+      liveAgg,
+      liveRoom.agents,
+      offer.pricePerImg,
+      iteration,
+      swarm.verifiedOrders.length,
+      simTelemetry,
     ],
   );
 
@@ -1175,7 +1326,11 @@ export function App() {
                 <span
                   className={`cut-num mono ${isConfirmed || stats.youPct >= 50 ? "is-high" : stats.youPct <= 25 ? "is-low" : ""}`}
                 >
-                  {stats.youPct}%
+                  {liveWaiting ? (
+                    <Spinner size="lg" label="Waiting for the first agent" />
+                  ) : (
+                    `${stats.youPct}%`
+                  )}
                 </span>
                 <span className="cut-ci mono">
                   €{stats.expectedProfitPerAgentEur.toFixed(2)}/agent · {stats.marginPct}% margin
@@ -1220,20 +1375,31 @@ export function App() {
               <div className="block-label mono">
                 HERD DISTRIBUTION ({formatAgentCount(telemetry.activeAgents)} AGENTS)
               </div>
-              <div className="rival-list" style={{ height: rivalRanks.size * RIVAL_ROW_H }}>
-                {activeCompetitors.map((comp) => {
+              {herdRivals.length === 0 && (liveWaiting || activeCompetitors.length === 0) ? (
+                <div className="rival-skeleton" aria-hidden="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span key={i} className="skeleton-row" />
+                  ))}
+                </div>
+              ) : null}
+              <div
+                className="rival-list"
+                style={{ height: Math.min(rivalRanks.size, MAX_RIVAL_ROWS) * RIVAL_ROW_H }}
+              >
+                {herdRivals.map((comp) => {
                   const share = stats.rivalCounts[comp.id] ?? 0;
                   const isHovered = hoveredCompetitorId === comp.id;
                   const rank = rivalRanks.get(comp.id) ?? 0;
+                  if (rank >= MAX_RIVAL_ROWS) return null;
                   const isLeader = rank === 0 && share > 0;
-                  const isLast = rank === rivalRanks.size - 1;
+                  const isLast = rank === Math.min(rivalRanks.size, MAX_RIVAL_ROWS) - 1;
                   return (
                     <div
                       key={comp.id}
                       className={`rival-row ${isHovered ? "is-hovered" : ""} ${isLast ? "is-last" : ""}`}
                       style={{
                         transform: `translateY(${rank * RIVAL_ROW_H}px)`,
-                        zIndex: rivalRanks.size - rank,
+                        zIndex: MAX_RIVAL_ROWS - rank,
                       }}
                       onPointerEnter={() => setHoveredCompetitorId(comp.id)}
                       onPointerLeave={() =>
@@ -1247,11 +1413,25 @@ export function App() {
                           <div className="r-meta mono">{comp.liveTag}</div>
                         </div>
                       </div>
-                      <span className={`r-val mono ${isLeader ? "is-lead" : ""}`}>{share}%</span>
+                      <span className={`r-val mono ${isLeader && !liveWaiting ? "is-lead" : ""}`}>
+                        {liveWaiting ? <Spinner size="sm" /> : `${share}%`}
+                      </span>
                     </div>
                   );
                 })}
               </div>
+              {liveMode && liveAgg.otherPct > 0 ? (
+                <div className="herd-other mono">Other vendors · {liveAgg.otherPct}%</div>
+              ) : null}
+              {liveMode && liveAgg.targetBuyers > 0 ? (
+                <div className="insight-line mono">
+                  <span className="insight-k">AGENT-READY CHECKOUT</span>
+                  <span>
+                    {liveAgg.agentApiBuyers}/{liveAgg.targetBuyers} LumenFrame buyers paid through it ·{" "}
+                    {liveAgg.agentReadyCites} cite it
+                  </span>
+                </div>
+              ) : null}
             </div>
           </div>
         </aside>
@@ -1261,7 +1441,7 @@ export function App() {
             <DynamicDitherMap
               day={clampedDay}
               offer={offer}
-              competitors={competitors}
+              competitors={mapCompetitors}
               scale={scale}
               showHistoryTrails={false}
               triedHistory={triedHistory}
@@ -1269,7 +1449,7 @@ export function App() {
               isOptimizing={isOptimizing}
               isConfirmed={isConfirmed}
               realOnly={isMarket}
-              liveRuns={displayableRuns}
+              liveRuns={liveMode ? liveRunsForMap : displayableRuns}
               empiricalBias={empiricalBias}
               hoveredCompetitorId={hoveredCompetitorId}
               onHoverCompetitor={setHoveredCompetitorId}
@@ -1277,34 +1457,13 @@ export function App() {
               onSetUnitCost={handleSetUnitCost}
               revealed={phase === "running"}
               costEditable={phase === "setup"}
-              canReset={true}
-              onMoveOffer={(pos) => {
-                cancelActiveMotion();
-                const nextPt = clampAboveCostFloor(
-                  {
-                    pricePerImg: pos.pricePerImg,
-                    packImages: pos.packImages,
-                    billingMode: offerRef.current.billingMode,
-                  },
-                  unitCostEur,
-                );
-                offerRef.current = nextPt;
-                setOffer(nextPt);
-                setStepVector(null);
-                iterationRef.current = 1;
-                setIteration(1);
-                setIsConfirmed(false);
-                setIsOptimizing(true);
-                setRunEpoch((prev) => prev + 1);
-              }}
-              onResetAll={() => {
-                setDay(totalDays);
-                beginOptimization(isMarket ? START_LIVE_OFFER : START_MOCK_OFFER, {
-                  dayOverride: totalDays,
-                });
-              }}
             />
 
+            {liveMode && liveRoom.agents.length === 0 ? (
+              <div className="live-wait">
+                <Spinner size="lg" label="Waiting for the first agent" />
+              </div>
+            ) : null}
             {phase === "setup" ? (
               <SetupPanel
                 unitCostEur={unitCostEur}
@@ -1353,7 +1512,12 @@ export function App() {
           </div>
         </div>
 
-        <CheckoutPipeline telemetry={telemetry} isRunning={isOptimizing} isConverged={isConfirmed} />
+        <CheckoutPipeline
+          telemetry={telemetry}
+          isRunning={isOptimizing}
+          isConverged={isConfirmed}
+          loading={liveMode && liveRoom.agents.length === 0}
+        />
       </section>
 
       {/* COHESIVE, SIMPLIFIED NORDIC DITHERED BREAKDOWN BELOW */}
@@ -1368,6 +1532,7 @@ export function App() {
           isConverged={isConfirmed}
           swarmOnline={swarm.swarmOnline}
           realOnly={isMarket}
+          loading={liveMode && liveRoom.agents.length === 0}
           boatNote={boatLaunchNote}
           onLaunchBoatBatch={() => void handleLaunchRealBoatBatch()}
           keenableContextLoading={keenableEnrichLoading}
