@@ -844,36 +844,29 @@ export function App() {
               </div>
             </div>
           ) : (
-            <>
-              <div className="hero-controls">
-                <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
-                  {AGENT_COUNTS.map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      className={agentTarget === n ? "hero-chip active" : "hero-chip"}
-                      onClick={() => setAgentTarget(n)}
-                    >
-                      {n} {n === 1 ? "agent" : "agents"}
-                    </button>
-                  ))}
-                </fieldset>
+            <div className="hero-controls">
+              <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
+                {AGENT_COUNTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={agentTarget === n ? "hero-chip active" : "hero-chip"}
+                    onClick={() => setAgentTarget(n)}
+                  >
+                    {n} {n === 1 ? "agent" : "agents"}
+                  </button>
+                ))}
+              </fieldset>
 
-                <button
-                  type="button"
-                  className="hero-start-btn mono"
-                  disabled={persistent.loading || persistent.busy}
-                  onClick={() => void startSwarmRun(undefined, true)}
-                >
-                  {persistent.busy ? "Starting…" : "Start swarm →"}
-                </button>
-              </div>
-
-              <p className="hero-explain mono">
-                No run is active. Starting launches {agentTarget} Boat buyer{" "}
-                {agentTarget === 1 ? "VM" : "VMs"} and maps your clearing price live until stopped.
-              </p>
-            </>
+              <button
+                type="button"
+                className="hero-start-btn mono"
+                disabled={persistent.loading || persistent.busy}
+                onClick={() => void startSwarmRun(undefined, true)}
+              >
+                {persistent.busy ? "Starting…" : "Start swarm →"}
+              </button>
+            </div>
           )}
         </main>
       </div>
