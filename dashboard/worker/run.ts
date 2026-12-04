@@ -1,6 +1,7 @@
 import { type PricingModel, Purchase } from "@arctic/contracts";
 import type { RunEstimate } from "../src/data/runEstimate.ts";
 import { type EstimateEnv, loadRunEstimate } from "./estimate.ts";
+import { saveReplayForExperiment } from "./replays.ts";
 
 export type PersistentRunPhase = "idle" | "optimizing" | "confirmed";
 export type PersistentDataMode = "market" | "mock";
@@ -331,6 +332,28 @@ async function syncRunFromEstimate(
   return (await readPrimaryRow(db)) ?? row;
 }
 
+/** Saves the run's replay unless it already has one. A failed save never blocks the run itself. */
+async function autoSaveReplay(
+  env: EstimateEnv,
+  row: DashboardRunDbRow,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  try {
+    await saveReplayForExperiment(
+      env,
+      {
+        experimentId: row.swarm_experiment_id,
+        unitCostEur: unitCostOf(row),
+        agentTarget: row.agent_target,
+        onlyIfAbsent: true,
+      },
+      fetchImpl,
+    );
+  } catch {
+    // The run carries on; the replay can still be rebuilt later from the saved runs.
+  }
+}
+
 function rowToPurchase(row: PurchaseDbRow): Purchase {
   return Purchase.parse({
     id: row.id,
@@ -380,7 +403,14 @@ export async function handlePersistentRunRequest(
     if (row?.active === 1 && row.data_mode === "market" && row.swarm_experiment_id) {
       try {
         estimate = await loadRunEstimate(env, row.swarm_experiment_id, unitCostOf(row), fetchImpl);
-        if (estimate) row = await syncRunFromEstimate(db, row, estimate);
+        if (estimate) {
+          const wasConfirmed = row.phase === "confirmed";
+          row = await syncRunFromEstimate(db, row, estimate);
+          // A finished run saves its own replay once; nobody has to press a button.
+          if (!wasConfirmed && row.phase === "confirmed" && row.swarm_experiment_id) {
+            await autoSaveReplay(env, row, fetchImpl);
+          }
+        }
       } catch {
         estimate = null;
       }
@@ -627,6 +657,9 @@ export async function handlePersistentRunRequest(
   if (method === "POST" && url.pathname === "/api/run/stop") {
     const now = new Date().toISOString();
     const existing = await readPrimaryRow(db);
+    if (existing?.active === 1 && existing.data_mode === "market" && existing.swarm_experiment_id) {
+      await autoSaveReplay(env, existing, fetchImpl);
+    }
     if (existing) {
       await db
         .prepare(

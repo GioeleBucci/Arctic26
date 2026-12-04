@@ -2,13 +2,27 @@ import { useEffect, useRef } from "react";
 
 const W = 320;
 const H = 180;
+/** How long the dither takes to crawl from the centre to the corners when the hero leaves. */
+export const HERO_LEAVE_MS = 900;
+
+/** Normalised distance from the screen centre: 0 at the centre, 1 at the corners. */
+export function radialDistance(nx: number, ny: number): number {
+  return Math.hypot((nx - 0.5) * 2, (ny - 0.5) * 2) / Math.SQRT2;
+}
+
+export function easeInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+}
 
 /**
  * Full-bleed animated Atkinson 1-bit dithered Nordic glacier & contour shader
  * used as atmospheric background embellishment for the opening hero.
  */
-export function HeroShaderCanvas() {
+export function HeroShaderCanvas({ leaving = false }: { leaving?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const leavingAtRef = useRef<number | null>(null);
+  if (leaving && leavingAtRef.current === null) leavingAtRef.current = performance.now();
+  if (!leaving) leavingAtRef.current = null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -28,14 +42,17 @@ export function HeroShaderCanvas() {
     const start = performance.now();
 
     const render = (now: number) => {
-      // Smooth ~24fps analogue print-shader cadence (calm, zero CPU spike)
-      if (now - lastFrame < 42) {
+      const leftAt = leavingAtRef.current;
+      // Calm ~24 fps while idle; every frame while the dither crawls out.
+      if (leftAt === null && now - lastFrame < 42) {
         rafId = window.requestAnimationFrame(render);
         return;
       }
       lastFrame = now;
 
       const t = (now - start) * 0.00055;
+      // Leaving: a clear disc grows from the centre and pushes a ring of ink out to the corners.
+      const front = leftAt === null ? -1 : easeInOut(Math.min(1, (now - leftAt) / HERO_LEAVE_MS)) * 1.3;
 
       for (let y = 0; y < H; y++) {
         const ny = y / H;
@@ -60,8 +77,13 @@ export function HeroShaderCanvas() {
           // Gentle darker glacial framing along outer perimeter & bottom ridges
           const edgeDensity = Math.min(1, Math.hypot((nx - 0.5) * 1.45, (ny - 0.48) * 1.35)) * 0.38;
 
-          const tone = 0.96 - edgeDensity - field * 0.14 + contour + centerClear;
-          lum[y * W + x] = Math.max(0.12, Math.min(0.995, tone));
+          let tone = 0.96 - edgeDensity - field * 0.14 + contour + centerClear;
+          if (front >= 0) {
+            const r = radialDistance(nx, ny);
+            const ring = (r - front) / 0.07;
+            tone = r < front - 0.05 ? 1 : tone - 0.55 * Math.exp(-ring * ring);
+          }
+          lum[y * W + x] = Math.max(0.12, Math.min(front >= 0 ? 1 : 0.995, tone));
         }
       }
 

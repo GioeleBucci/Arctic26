@@ -352,6 +352,239 @@ function parseSummary(raw: string): ReplaySummary {
   }
 }
 
+export interface SaveReplayInput {
+  experimentId?: string | null;
+  title?: unknown;
+  unitCostEur?: unknown;
+  agentTarget?: unknown;
+  clientEvents?: unknown;
+  clientInit?: unknown;
+  /** Skip the save when this experiment already has a replay. Used by the automatic save. */
+  onlyIfAbsent?: boolean;
+}
+
+/** Builds a replay for one experiment from the room history (or saved runs) and stores it in D1. */
+export async function saveReplayForExperiment(
+  env: EstimateEnv,
+  input: SaveReplayInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ recording: RunRecording } | { error: string; message: string }> {
+  const db = env.DB;
+  const body = {
+    experiment_id: input.experimentId,
+    title: input.title,
+    unit_cost_eur: input.unitCostEur,
+    agent_target: input.agentTarget,
+    client_events: input.clientEvents,
+    client_init: input.clientInit,
+  };
+  const activeRow = await db
+    .prepare(
+      "SELECT swarm_experiment_id, agent_target, unit_cost_micro_eur, data_mode FROM dashboard_run WHERE id = 'primary'",
+    )
+    .first<{
+      swarm_experiment_id: string | null;
+      agent_target: number;
+      unit_cost_micro_eur?: number | null;
+      data_mode: string;
+    }>()
+    .catch(() => null);
+
+  const experimentId =
+    typeof body.experiment_id === "string" && EXP_ID_RE.test(body.experiment_id)
+      ? body.experiment_id
+      : (activeRow?.swarm_experiment_id ?? null);
+
+  if (!experimentId) {
+    return { error: "missing_experiment_id", message: "No active or specified experiment_id to save." };
+  }
+
+  const [roomHist, expRow, variantRows, purchaseRows, runRows] = await Promise.all([
+    fetchRoomHistory(env, experimentId, fetchImpl),
+    db
+      .prepare("SELECT id, name, status, expected_runs, created_at FROM swarm_experiments WHERE id = ?")
+      .bind(experimentId)
+      .first<{ id: string; name: string; status: string; expected_runs: number; created_at: string }>()
+      .catch(() => null),
+    db
+      .prepare("SELECT * FROM mock_variants WHERE experiment_id = ?")
+      .bind(experimentId)
+      .all<VariantRow>()
+      .then((r) => r.results)
+      .catch(() => [] as VariantRow[]),
+    db
+      .prepare("SELECT * FROM mock_purchases WHERE experiment_id = ? ORDER BY created_at ASC LIMIT 400")
+      .bind(experimentId)
+      .all<PurchaseRow>()
+      .then((r) => r.results)
+      .catch(() => [] as PurchaseRow[]),
+    db
+      .prepare("SELECT id, variant_id, outcome, payload_json FROM swarm_runs WHERE experiment_id = ?")
+      .bind(experimentId)
+      .all<SwarmRunPayloadRow>()
+      .then((r) => r.results)
+      .catch(() => [] as SwarmRunPayloadRow[]),
+  ]);
+
+  const variants: Variant[] = [];
+  for (const row of variantRows) {
+    const parsed = Variant.safeParse(row);
+    if (parsed.success) variants.push(parsed.data);
+  }
+  const clientInitParsed = LiveRoomInit.safeParse(body.client_init);
+  const resolvedInit = roomHist?.init ?? (clientInitParsed.success ? clientInitParsed.data : null);
+  if (variants.length === 0 && resolvedInit) {
+    variants.push(...resolvedInit.variants);
+  }
+
+  const purchases: Purchase[] = [];
+  for (const row of purchaseRows) {
+    const parsed = Purchase.safeParse({ ...row, verified: row.verified === 1 });
+    if (parsed.success) purchases.push(parsed.data);
+  }
+
+  const parsedRuns: AgentRun[] = [];
+  for (const row of runRows) {
+    try {
+      const parsed = AgentRun.safeParse(JSON.parse(row.payload_json));
+      if (parsed.success) parsedRuns.push(parsed.data);
+    } catch {
+      // Ignore malformed run rows.
+    }
+  }
+
+  // Parse optional client-buffered live events.
+  const clientEvents: ReplayTimelineEvent[] = [];
+  if (Array.isArray(body.client_events)) {
+    for (const item of body.client_events.slice(0, 2000)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as { offset_ms?: unknown; state?: unknown };
+      const parsed = AgentLiveState.safeParse(rec.state);
+      if (typeof rec.offset_ms === "number" && Number.isFinite(rec.offset_ms) && parsed.success) {
+        clientEvents.push({ offset_ms: Math.max(0, Math.round(rec.offset_ms)), state: parsed.data });
+      }
+    }
+  }
+
+  let source: ReplaySourceKind = "reconstructed";
+  let events: ReplayTimelineEvent[] = [];
+  let startedAt = expRow?.created_at ?? resolvedInit?.started_at ?? new Date().toISOString();
+  let durationMs = 0;
+
+  if (roomHist && roomHist.events.length > 0) {
+    source = "realtime";
+    const sorted = [...roomHist.events].sort((a, b) => a.t_ms - b.t_ms || a.state.seq - b.state.seq);
+    const t0 = sorted[0]?.t_ms ?? Date.now();
+    startedAt = new Date(t0).toISOString();
+    events = sorted.map((e) => ({
+      offset_ms: Math.max(0, Math.round(e.t_ms - t0)),
+      state: e.state,
+    }));
+    durationMs = events[events.length - 1]?.offset_ms ?? 0;
+  } else if (clientEvents.length > 0) {
+    source = "client";
+    clientEvents.sort((a, b) => a.offset_ms - b.offset_ms || a.state.seq - b.state.seq);
+    const baseOffset = clientEvents[0]?.offset_ms ?? 0;
+    events = clientEvents.map((e) => ({
+      offset_ms: Math.max(0, e.offset_ms - baseOffset),
+      state: e.state,
+    }));
+    durationMs = events[events.length - 1]?.offset_ms ?? 0;
+  } else {
+    source = "reconstructed";
+    const rebuilt = reconstructTimelineFromRuns(parsedRuns, roomHist?.agents ?? []);
+    startedAt = rebuilt.startedAt;
+    events = rebuilt.events;
+    durationMs = rebuilt.durationMs;
+  }
+
+  if (events.length === 0) {
+    return {
+      error: "empty_recording",
+      message: `Experiment ${experimentId} has no live events or saved agent runs yet.`,
+    };
+  }
+
+  const unitCostEur =
+    typeof body.unit_cost_eur === "number" && Number.isFinite(body.unit_cost_eur) && body.unit_cost_eur >= 0
+      ? Math.round(body.unit_cost_eur * 10_000) / 10_000
+      : typeof activeRow?.unit_cost_micro_eur === "number"
+        ? activeRow.unit_cost_micro_eur / 1_000_000
+        : 0.01;
+
+  const agentTarget =
+    typeof body.agent_target === "number" && Number.isFinite(body.agent_target) && body.agent_target > 0
+      ? Math.round(body.agent_target)
+      : expRow?.expected_runs || resolvedInit?.planned_runs || activeRow?.agent_target || 25;
+
+  const now = new Date().toISOString();
+  const id = generateReplayId();
+  const title =
+    typeof body.title === "string" && body.title.trim()
+      ? body.title.trim().slice(0, 80)
+      : expRow?.name?.trim() || `Swarm run ${experimentId}`;
+
+  const baseRecording: Omit<RunRecording, "summary"> = {
+    version: 1,
+    id,
+    experiment_id: experimentId,
+    title,
+    created_at: now,
+    started_at: startedAt,
+    duration_ms: durationMs,
+    unit_cost_eur: unitCostEur,
+    data_mode: "market",
+    agent_target: agentTarget,
+    init:
+      resolvedInit ??
+      (variants.length > 0
+        ? {
+            experiment_id: experimentId,
+            planned_runs: agentTarget,
+            vm_count: agentTarget,
+            started_at: startedAt,
+            variants,
+          }
+        : null),
+    variants,
+    purchases,
+    events,
+  };
+
+  const summary = summarizeRecording(baseRecording, source);
+  const recording: RunRecording = { ...baseRecording, summary };
+
+  // Automatic saves keep one replay per experiment: the WHERE NOT EXISTS makes the check and the
+  // insert one statement, so two tabs finishing the same run at once cannot both save it.
+  const insert = await db
+    .prepare(
+      `INSERT INTO dashboard_run_replays (
+         id, experiment_id, title, agent_target, unit_cost_micro_eur, data_mode,
+         duration_ms, event_count, summary_json, recording_json, created_at
+       ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE ? = 0 OR NOT EXISTS (SELECT 1 FROM dashboard_run_replays WHERE experiment_id = ?)`,
+    )
+    .bind(
+      recording.id,
+      recording.experiment_id,
+      recording.title,
+      recording.agent_target,
+      Math.round(recording.unit_cost_eur * 1_000_000),
+      recording.data_mode,
+      recording.duration_ms,
+      recording.events.length,
+      JSON.stringify(recording.summary),
+      JSON.stringify(recording),
+      recording.created_at,
+      input.onlyIfAbsent ? 1 : 0,
+      recording.experiment_id,
+    )
+    .run();
+  if (input.onlyIfAbsent && !insert.meta.changes)
+    return { error: "already_saved", message: "This run already has a replay." };
+  return { recording };
+}
+
 export async function handleReplaysRequest(
   request: Request,
   url: URL,
@@ -429,212 +662,20 @@ export async function handleReplaysRequest(
     } catch {
       return jsonNoStore({ error: "invalid_json", message: "Request body must be valid JSON." }, 400);
     }
-
-    const activeRow = await db
-      .prepare(
-        "SELECT swarm_experiment_id, agent_target, unit_cost_micro_eur, data_mode FROM dashboard_run WHERE id = 'primary'",
-      )
-      .first<{
-        swarm_experiment_id: string | null;
-        agent_target: number;
-        unit_cost_micro_eur?: number | null;
-        data_mode: string;
-      }>()
-      .catch(() => null);
-
-    const experimentId =
-      typeof body.experiment_id === "string" && EXP_ID_RE.test(body.experiment_id)
-        ? body.experiment_id
-        : (activeRow?.swarm_experiment_id ?? null);
-
-    if (!experimentId) {
-      return jsonNoStore(
-        { error: "missing_experiment_id", message: "No active or specified experiment_id to save." },
-        400,
-      );
-    }
-
-    const [roomHist, expRow, variantRows, purchaseRows, runRows] = await Promise.all([
-      fetchRoomHistory(env, experimentId, fetchImpl),
-      db
-        .prepare("SELECT id, name, status, expected_runs, created_at FROM swarm_experiments WHERE id = ?")
-        .bind(experimentId)
-        .first<{ id: string; name: string; status: string; expected_runs: number; created_at: string }>()
-        .catch(() => null),
-      db
-        .prepare("SELECT * FROM mock_variants WHERE experiment_id = ?")
-        .bind(experimentId)
-        .all<VariantRow>()
-        .then((r) => r.results)
-        .catch(() => [] as VariantRow[]),
-      db
-        .prepare("SELECT * FROM mock_purchases WHERE experiment_id = ? ORDER BY created_at ASC LIMIT 400")
-        .bind(experimentId)
-        .all<PurchaseRow>()
-        .then((r) => r.results)
-        .catch(() => [] as PurchaseRow[]),
-      db
-        .prepare("SELECT id, variant_id, outcome, payload_json FROM swarm_runs WHERE experiment_id = ?")
-        .bind(experimentId)
-        .all<SwarmRunPayloadRow>()
-        .then((r) => r.results)
-        .catch(() => [] as SwarmRunPayloadRow[]),
-    ]);
-
-    const variants: Variant[] = [];
-    for (const row of variantRows) {
-      const parsed = Variant.safeParse(row);
-      if (parsed.success) variants.push(parsed.data);
-    }
-    const clientInitParsed = LiveRoomInit.safeParse(body.client_init);
-    const resolvedInit = roomHist?.init ?? (clientInitParsed.success ? clientInitParsed.data : null);
-    if (variants.length === 0 && resolvedInit) {
-      variants.push(...resolvedInit.variants);
-    }
-
-    const purchases: Purchase[] = [];
-    for (const row of purchaseRows) {
-      const parsed = Purchase.safeParse({ ...row, verified: row.verified === 1 });
-      if (parsed.success) purchases.push(parsed.data);
-    }
-
-    const parsedRuns: AgentRun[] = [];
-    for (const row of runRows) {
-      try {
-        const parsed = AgentRun.safeParse(JSON.parse(row.payload_json));
-        if (parsed.success) parsedRuns.push(parsed.data);
-      } catch {
-        // Ignore malformed run rows.
-      }
-    }
-
-    // Parse optional client-buffered live events.
-    const clientEvents: ReplayTimelineEvent[] = [];
-    if (Array.isArray(body.client_events)) {
-      for (const item of body.client_events.slice(0, 2000)) {
-        if (!item || typeof item !== "object") continue;
-        const rec = item as { offset_ms?: unknown; state?: unknown };
-        const parsed = AgentLiveState.safeParse(rec.state);
-        if (typeof rec.offset_ms === "number" && Number.isFinite(rec.offset_ms) && parsed.success) {
-          clientEvents.push({ offset_ms: Math.max(0, Math.round(rec.offset_ms)), state: parsed.data });
-        }
-      }
-    }
-
-    let source: ReplaySourceKind = "reconstructed";
-    let events: ReplayTimelineEvent[] = [];
-    let startedAt = expRow?.created_at ?? resolvedInit?.started_at ?? new Date().toISOString();
-    let durationMs = 0;
-
-    if (roomHist && roomHist.events.length > 0) {
-      source = "realtime";
-      const sorted = [...roomHist.events].sort((a, b) => a.t_ms - b.t_ms || a.state.seq - b.state.seq);
-      const t0 = sorted[0]?.t_ms ?? Date.now();
-      startedAt = new Date(t0).toISOString();
-      events = sorted.map((e) => ({
-        offset_ms: Math.max(0, Math.round(e.t_ms - t0)),
-        state: e.state,
-      }));
-      durationMs = events[events.length - 1]?.offset_ms ?? 0;
-    } else if (clientEvents.length > 0) {
-      source = "client";
-      clientEvents.sort((a, b) => a.offset_ms - b.offset_ms || a.state.seq - b.state.seq);
-      const baseOffset = clientEvents[0]?.offset_ms ?? 0;
-      events = clientEvents.map((e) => ({
-        offset_ms: Math.max(0, e.offset_ms - baseOffset),
-        state: e.state,
-      }));
-      durationMs = events[events.length - 1]?.offset_ms ?? 0;
-    } else {
-      source = "reconstructed";
-      const rebuilt = reconstructTimelineFromRuns(parsedRuns, roomHist?.agents ?? []);
-      startedAt = rebuilt.startedAt;
-      events = rebuilt.events;
-      durationMs = rebuilt.durationMs;
-    }
-
-    if (events.length === 0) {
-      return jsonNoStore(
-        {
-          error: "empty_recording",
-          message: `Experiment ${experimentId} has no live events or saved agent runs yet.`,
-        },
-        400,
-      );
-    }
-
-    const unitCostEur =
-      typeof body.unit_cost_eur === "number" && Number.isFinite(body.unit_cost_eur) && body.unit_cost_eur >= 0
-        ? Math.round(body.unit_cost_eur * 10_000) / 10_000
-        : typeof activeRow?.unit_cost_micro_eur === "number"
-          ? activeRow.unit_cost_micro_eur / 1_000_000
-          : 0.01;
-
-    const agentTarget =
-      typeof body.agent_target === "number" && Number.isFinite(body.agent_target) && body.agent_target > 0
-        ? Math.round(body.agent_target)
-        : expRow?.expected_runs || resolvedInit?.planned_runs || activeRow?.agent_target || 25;
-
-    const now = new Date().toISOString();
-    const id = generateReplayId();
-    const title =
-      typeof body.title === "string" && body.title.trim()
-        ? body.title.trim().slice(0, 80)
-        : expRow?.name?.trim() || `Swarm run ${experimentId}`;
-
-    const baseRecording: Omit<RunRecording, "summary"> = {
-      version: 1,
-      id,
-      experiment_id: experimentId,
-      title,
-      created_at: now,
-      started_at: startedAt,
-      duration_ms: durationMs,
-      unit_cost_eur: unitCostEur,
-      data_mode: "market",
-      agent_target: agentTarget,
-      init:
-        resolvedInit ??
-        (variants.length > 0
-          ? {
-              experiment_id: experimentId,
-              planned_runs: agentTarget,
-              vm_count: agentTarget,
-              started_at: startedAt,
-              variants,
-            }
-          : null),
-      variants,
-      purchases,
-      events,
-    };
-
-    const summary = summarizeRecording(baseRecording, source);
-    const recording: RunRecording = { ...baseRecording, summary };
-
-    await db
-      .prepare(
-        `INSERT INTO dashboard_run_replays (
-           id, experiment_id, title, agent_target, unit_cost_micro_eur, data_mode,
-           duration_ms, event_count, summary_json, recording_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        recording.id,
-        recording.experiment_id,
-        recording.title,
-        recording.agent_target,
-        Math.round(recording.unit_cost_eur * 1_000_000),
-        recording.data_mode,
-        recording.duration_ms,
-        recording.events.length,
-        JSON.stringify(recording.summary),
-        JSON.stringify(recording),
-        recording.created_at,
-      )
-      .run();
-
-    return jsonNoStore({ ok: true, replay: recording }, 201);
+    const result = await saveReplayForExperiment(
+      env,
+      {
+        experimentId: typeof body.experiment_id === "string" ? body.experiment_id : null,
+        title: body.title,
+        unitCostEur: body.unit_cost_eur,
+        agentTarget: body.agent_target,
+        clientEvents: body.client_events,
+        clientInit: body.client_init,
+      },
+      fetchImpl,
+    );
+    if ("error" in result) return jsonNoStore(result, 400);
+    return jsonNoStore({ ok: true, replay: result.recording }, 201);
   }
 
   const itemMatch = url.pathname.match(/^\/api\/replays\/(rep_[A-Za-z0-9]+)$/);

@@ -6,10 +6,12 @@ import type {
 } from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckoutPipeline } from "./components/CheckoutPipeline.tsx";
+import { DitherTransition } from "./components/DitherTransition.tsx";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
-import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
+import { HERO_LEAVE_MS, HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
-import { ReplayBar, ReplayPickerModal, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
+import { ReplayChip, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
+import { RunPicker } from "./components/RunPicker.tsx";
 import { Spinner } from "./components/Spinner.tsx";
 import { SwarmCompletionPopup } from "./components/SwarmCompletionPopup.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
@@ -55,16 +57,7 @@ import {
   usePersistentRun,
 } from "./data/persistentRun.ts";
 import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
-import {
-  deleteReplay,
-  evaluateReplayAt,
-  fetchReplayById,
-  fetchReplays,
-  type ReplayExperimentOption,
-  type ReplayListItem,
-  type RunRecording,
-  saveReplay,
-} from "./data/replayPlayer.ts";
+import { evaluateReplayAt, fetchReplayById, type RunRecording } from "./data/replayPlayer.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -72,7 +65,6 @@ type DataMode = "market" | "mock";
 /** landing → leaving (hero flies out) → setup (set your cost) → loading (agents deploy) → running */
 type Phase = "landing" | "leaving" | "setup" | "loading" | "running";
 
-const LEAVE_MS = 700;
 const LOADING_MS = 2600;
 
 const START_LIVE_OFFER: OfferPosition = {
@@ -136,7 +128,6 @@ export function App() {
   );
 
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>([]);
-  const [liveConnected, setLiveConnected] = useState<boolean>(false);
   const [demoPriceCents, setDemoPriceCents] = useState<number>(450);
   const [triggerBusy, setTriggerBusy] = useState<boolean>(false);
 
@@ -181,13 +172,9 @@ export function App() {
   const [replayPlayheadMs, setReplayPlayheadMs] = useState<number>(0);
   const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
   const [replaySpeed, setReplaySpeed] = useState<ReplaySpeedMode>("fit25");
-  const [replayModalOpen, setReplayModalOpen] = useState<boolean>(false);
-  const [replayList, setReplayList] = useState<ReplayListItem[]>([]);
-  const [replayExperiments, setReplayExperiments] = useState<ReplayExperimentOption[]>([]);
-  const [replayListLoading, setReplayListLoading] = useState<boolean>(false);
-  const [replaySaving, setReplaySaving] = useState<boolean>(false);
   const [replayError, setReplayError] = useState<string | null>(null);
-  const [replaySaveNotice, setReplaySaveNotice] = useState<string | null>(null);
+  /** A running dither curtain between the live view and a replay, with what to do once covered. */
+  const [curtain, setCurtain] = useState<{ id: number; swap: () => void } | null>(null);
 
   const glideRafRef = useRef<number>(0);
   const kickoffTimeoutRef = useRef<number>(0);
@@ -246,10 +233,7 @@ export function App() {
       const built = buildCompetitorsFromSnapshot(snap, { realOnly: true });
       setLiveCompetitors(built);
       if (snap.demo_competitor) setDemoPriceCents(snap.demo_competitor.price_cents);
-      setLiveConnected(true);
-    } catch {
-      setLiveConnected(false);
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -577,29 +561,9 @@ export function App() {
     setIsOptimizing(!done);
   }, [isReplay, replayFrame]);
 
-  const loadReplayList = useCallback(async () => {
-    setReplayListLoading(true);
-    setReplayError(null);
-    try {
-      const data = await fetchReplays();
-      setReplayList(data.replays);
-      setReplayExperiments(data.experiments);
-    } catch (err) {
-      setReplayError(err instanceof Error ? err.message : "Failed to load replays");
-    } finally {
-      setReplayListLoading(false);
-    }
-  }, []);
-
-  const openReplayPicker = useCallback(() => {
-    setReplayModalOpen(true);
-    void loadReplayList();
-  }, [loadReplayList]);
-
   const startReplayRecording = useCallback(
     (recording: RunRecording) => {
       cancelActiveMotion();
-      setReplayModalOpen(false);
       setReplayError(null);
       setDataMode("market");
       setAgentTarget(recording.agent_target);
@@ -627,72 +591,36 @@ export function App() {
     [cancelActiveMotion],
   );
 
+  /** Runs a view change behind the dither curtain on the map page, or behind the hero's crawl-out. */
+  const changeView = useCallback(
+    (swap: () => void) => {
+      if (phase === "landing") {
+        setPhase("leaving");
+        window.clearTimeout(phaseTimerRef.current);
+        phaseTimerRef.current = window.setTimeout(() => {
+          phaseTimerRef.current = 0;
+          swap();
+        }, HERO_LEAVE_MS);
+        return;
+      }
+      setCurtain({ id: Date.now(), swap });
+    },
+    [phase],
+  );
+
+  // Replays play in this tab only: they never write to the live run, Creem or the swarm.
   const handlePlaySavedReplay = useCallback(
     async (id: string) => {
-      setReplayListLoading(true);
       setReplayError(null);
       try {
         const rec = await fetchReplayById(id);
-        startReplayRecording(rec);
+        changeView(() => startReplayRecording(rec));
       } catch (err) {
         setReplayError(err instanceof Error ? err.message : "Failed to load replay");
-      } finally {
-        setReplayListLoading(false);
       }
     },
-    [startReplayRecording],
+    [startReplayRecording, changeView],
   );
-
-  const handleSaveReplay = useCallback(
-    async (experimentIdOverride?: string | null, titleOverride?: string, openAfter = false) => {
-      const targetExpId = experimentIdOverride ?? persistent.run.swarmExperimentId;
-      if (!targetExpId) {
-        setReplayError("No swarm experiment active to save.");
-        return;
-      }
-      setReplaySaving(true);
-      setReplayError(null);
-      setReplaySaveNotice(null);
-      try {
-        const isCurrent = targetExpId === persistent.run.swarmExperimentId;
-        const saved = await saveReplay({
-          experiment_id: targetExpId,
-          title: titleOverride,
-          unit_cost_eur: unitCostEur,
-          agent_target: agentTarget,
-          client_events: isCurrent ? liveRoom.getRecordedEvents() : undefined,
-          client_init: isCurrent ? liveRoom.init : undefined,
-        });
-        setReplaySaveNotice(`Saved "${saved.title}" (${saved.events.length} events)`);
-        window.setTimeout(() => setReplaySaveNotice(null), 4000);
-        void loadReplayList();
-        if (openAfter) {
-          startReplayRecording(saved);
-        }
-      } catch (err) {
-        setReplayError(err instanceof Error ? err.message : "Failed to save replay");
-      } finally {
-        setReplaySaving(false);
-      }
-    },
-    [
-      persistent.run.swarmExperimentId,
-      unitCostEur,
-      agentTarget,
-      liveRoom,
-      loadReplayList,
-      startReplayRecording,
-    ],
-  );
-
-  const handleDeleteSavedReplay = useCallback(async (id: string) => {
-    try {
-      await deleteReplay(id);
-      setReplayList((prev) => prev.filter((r) => r.id !== id));
-    } catch (err) {
-      setReplayError(err instanceof Error ? err.message : "Failed to delete replay");
-    }
-  }, []);
 
   const exitReplay = useCallback(() => {
     cancelActiveMotion();
@@ -956,7 +884,7 @@ export function App() {
     setLaunchError(null);
     setPhase("leaving");
     clearPhaseTimer();
-    phaseTimerRef.current = window.setTimeout(() => setPhase("setup"), LEAVE_MS);
+    phaseTimerRef.current = window.setTimeout(() => setPhase("setup"), HERO_LEAVE_MS);
   }
 
   function releaseSwarm() {
@@ -993,43 +921,6 @@ export function App() {
 
   function handleSetUnitCost(next: number) {
     if (phase === "setup") setUnitCostEur(next);
-  }
-
-  function switchDataMode(next: DataMode) {
-    if (next === dataMode) return;
-    cancelActiveMotion();
-    setDataMode(next);
-    setHoveredCompetitorId(null);
-    const nextDay = next === "market" ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
-    const nextStart = next === "market" ? START_LIVE_OFFER : START_MOCK_OFFER;
-    const nextComps = next === "market" ? liveCompetitors : MOCK_COMPETITORS;
-    const nextScale = next === "market" ? LIVE_SCALE : MOCK_SCALE;
-    setDay(nextDay);
-    if (started && persistent.run.active) {
-      const { firstEval, initialHistory } = beginOptimization(nextStart, {
-        dayOverride: nextDay,
-        competitorsOverride: nextComps,
-        scaleOverride: nextScale,
-      });
-      void persistent.patchRun({
-        phase: "optimizing",
-        dataMode: next,
-        day: nextDay,
-        offer: nextStart,
-        youPct: firstEval.youPct,
-        marginPct: firstEval.marginPct,
-        profitPerAgentEur: firstEval.expectedProfitPerAgentEur,
-        iteration: 1,
-        triedHistory: initialHistory,
-      });
-    } else {
-      offerRef.current = nextStart;
-      setOffer(nextStart);
-      setIsConfirmed(false);
-      setTriedHistory([]);
-      triedHistoryRef.current = [];
-      setStepVector(null);
-    }
   }
 
   function handleSelectBillingMode(mode: PricingModel) {
@@ -1388,12 +1279,27 @@ export function App() {
     swarm.selectedRuns.length,
   ]);
 
+  const liveLabel = persistent.run.active
+    ? persistent.run.phase === "confirmed"
+      ? `Run complete · €${persistent.run.offer.pricePerImg.toFixed(3)}/img`
+      : `Run active · started ${formatRunElapsed(persistent.run.startedAt)}`
+    : "No run right now";
+
+  /** Back to the real run: leaves a replay, or opens the active run from the hero. */
+  function selectLive() {
+    if (isReplay) {
+      changeView(exitReplay);
+      return;
+    }
+    if (phase === "landing" && persistent.run.active) changeView(() => hydrateActiveRun(persistent.run));
+  }
+
   if (phase === "landing" || phase === "leaving") {
     const runActive = persistent.run.active;
 
     return (
       <div className={`hero-landing ${phase === "leaving" ? "is-leaving" : ""}`}>
-        <HeroShaderCanvas />
+        <HeroShaderCanvas leaving={phase === "leaving"} />
 
         <header className="hero-topbar">
           <div className="brand hero-brand">
@@ -1414,27 +1320,16 @@ export function App() {
               {persistent.loading ? "Checking run…" : runActive ? "Run active" : "No active run"}
             </span>
 
-            <div className="source-toggle mono" role="tablist" aria-label="Market data source">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isMarket}
-                className={isMarket ? "src-btn active" : "src-btn"}
-                onClick={() => switchDataMode("market")}
-              >
-                <span className={liveConnected ? "dot-live" : "dot-amber"} />
-                Market DB
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isMarket}
-                className={!isMarket ? "src-btn active" : "src-btn"}
-                onClick={() => switchDataMode("mock")}
-              >
-                Mock
-              </button>
-            </div>
+            <RunPicker
+              activeReplay={
+                replayRecording ? { id: replayRecording.id, created_at: replayRecording.created_at } : null
+              }
+              liveActive={persistent.run.active}
+              liveLabel={liveLabel}
+              onSelectLive={selectLive}
+              onSelectReplay={(id) => void handlePlaySavedReplay(id)}
+              error={replayError}
+            />
           </div>
         </header>
 
@@ -1465,20 +1360,15 @@ export function App() {
                 <span>
                   {persistent.run.agentTarget} {persistent.run.agentTarget === 1 ? "agent" : "agents"}
                 </span>
-                <span>·</span>
-                <span>{persistent.run.dataMode === "market" ? "Market DB" : "Mock"}</span>
               </div>
               <div className="hac-boat mono">{boatStatusSummary}</div>
               <div className="hac-actions mono">
                 <button
                   type="button"
                   className="hero-start-btn"
-                  onClick={() => hydrateActiveRun(persistent.run)}
+                  onClick={() => changeView(() => hydrateActiveRun(persistent.run))}
                 >
                   Open active run →
-                </button>
-                <button type="button" className="hero-replay-btn" onClick={openReplayPicker}>
-                  ▶ Replays
                 </button>
                 <button
                   type="button"
@@ -1486,7 +1376,11 @@ export function App() {
                   disabled={persistent.busy}
                   onClick={() => void handleStopRun()}
                 >
-                  {persistent.busy ? "Stopping…" : "Stop run"}
+                  {persistent.busy
+                    ? "Stopping…"
+                    : persistent.run.phase === "confirmed"
+                      ? "New run"
+                      : "Stop run"}
                 </button>
               </div>
             </div>
@@ -1513,29 +1407,9 @@ export function App() {
               >
                 {persistent.busy ? "Starting…" : "Start swarm →"}
               </button>
-
-              <button type="button" className="hero-replay-btn mono" onClick={openReplayPicker}>
-                ▶ Replays
-              </button>
             </div>
           )}
         </main>
-
-        <ReplayPickerModal
-          open={replayModalOpen}
-          loading={replayListLoading}
-          saving={replaySaving}
-          error={replayError}
-          replays={replayList}
-          experiments={replayExperiments}
-          activeExperimentId={persistent.run.swarmExperimentId}
-          onClose={() => setReplayModalOpen(false)}
-          onRefresh={() => void loadReplayList()}
-          onPlaySaved={(id) => void handlePlaySavedReplay(id)}
-          onDeleteSaved={(id) => void handleDeleteSavedReplay(id)}
-          onSaveAndPlayExperiment={(expId, title) => void handleSaveReplay(expId, title, true)}
-          onImportRecording={startReplayRecording}
-        />
       </div>
     );
   }
@@ -1544,7 +1418,7 @@ export function App() {
     <div className={`unified-page phase-${phase}`}>
       <header className="topbar">
         <div className="brand-left">
-          <button type="button" className="brand" onClick={returnToLanding}>
+          <button type="button" className="brand" onClick={isReplay ? exitReplay : returnToLanding}>
             <img
               src="/calibre-icon.gif"
               alt=""
@@ -1593,20 +1467,6 @@ export function App() {
         ) : null}
 
         <div className={`top-actions mono ${phase === "running" ? "" : "is-hidden"}`}>
-          {replaySaveNotice ? <span className="replay-save-toast">{replaySaveNotice}</span> : null}
-          {!isReplay && persistent.run.swarmExperimentId ? (
-            <button
-              type="button"
-              className="trigger-btn mono"
-              disabled={replaySaving}
-              onClick={() => void handleSaveReplay(persistent.run.swarmExperimentId, undefined, false)}
-            >
-              {replaySaving ? "Saving…" : "● Save replay"}
-            </button>
-          ) : null}
-          <button type="button" className="trigger-btn mono" onClick={openReplayPicker}>
-            ▶ Replays
-          </button>
           {!isReplay && isMarket && competitors.some((c) => c.id === "cmp_novapulse") ? (
             <button
               type="button"
@@ -1628,31 +1488,19 @@ export function App() {
               disabled={persistent.busy}
               onClick={() => void handleStopRun()}
             >
-              {persistent.busy ? "Stopping…" : "Stop run"}
+              {persistent.busy ? "Stopping…" : isConfirmed ? "New run" : "Stop run"}
             </button>
           ) : null}
-
-          <div className="source-toggle" role="tablist" aria-label="Market data source">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isMarket}
-              className={isMarket ? "src-btn active" : "src-btn"}
-              onClick={() => switchDataMode("market")}
-            >
-              <span className={liveConnected ? "dot-live" : "dot-amber"} />
-              Market DB
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!isMarket}
-              className={!isMarket ? "src-btn active" : "src-btn"}
-              onClick={() => switchDataMode("mock")}
-            >
-              Mock
-            </button>
-          </div>
+          <RunPicker
+            activeReplay={
+              replayRecording ? { id: replayRecording.id, created_at: replayRecording.created_at } : null
+            }
+            liveActive={persistent.run.active}
+            liveLabel={liveLabel}
+            onSelectLive={selectLive}
+            onSelectReplay={(id) => void handlePlaySavedReplay(id)}
+            error={replayError}
+          />
         </div>
 
         {/* Hairline Top-Bar Progress Track */}
@@ -1665,33 +1513,6 @@ export function App() {
           />
         </div>
       </header>
-
-      {isReplay && replayRecording && replayFrame ? (
-        <ReplayBar
-          recording={replayRecording}
-          frame={replayFrame}
-          playing={replayPlaying}
-          speed={replaySpeed}
-          onTogglePlay={() => {
-            if (replayFrame.playheadMs >= replayFrame.durationMs) {
-              setReplayPlayheadMs(0);
-              setReplayPlaying(true);
-            } else {
-              setReplayPlaying((p) => !p);
-            }
-          }}
-          onRestart={() => {
-            setReplayPlayheadMs(0);
-            setReplayPlaying(true);
-          }}
-          onSeek={(ms) => {
-            setReplayPlaying(false);
-            setReplayPlayheadMs(ms);
-          }}
-          onSpeedChange={setReplaySpeed}
-          onExit={exitReplay}
-        />
-      ) : null}
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section
@@ -1822,6 +1643,30 @@ export function App() {
 
         <div className="map-column">
           <div className="map-stage-wrap">
+            {isReplay && replayFrame ? (
+              <ReplayChip
+                frame={replayFrame}
+                playing={replayPlaying}
+                speed={replaySpeed}
+                onTogglePlay={() => {
+                  if (replayFrame.playheadMs >= replayFrame.durationMs) {
+                    setReplayPlayheadMs(0);
+                    setReplayPlaying(true);
+                  } else {
+                    setReplayPlaying((p) => !p);
+                  }
+                }}
+                onRestart={() => {
+                  setReplayPlayheadMs(0);
+                  setReplayPlaying(true);
+                }}
+                onSeek={(ms) => {
+                  setReplayPlaying(false);
+                  setReplayPlayheadMs(ms);
+                }}
+                onSpeedChange={setReplaySpeed}
+              />
+            ) : null}
             <DynamicDitherMap
               day={clampedDay}
               offer={offer}
@@ -1945,21 +1790,13 @@ export function App() {
         />
       ) : null}
 
-      <ReplayPickerModal
-        open={replayModalOpen}
-        loading={replayListLoading}
-        saving={replaySaving}
-        error={replayError}
-        replays={replayList}
-        experiments={replayExperiments}
-        activeExperimentId={persistent.run.swarmExperimentId}
-        onClose={() => setReplayModalOpen(false)}
-        onRefresh={() => void loadReplayList()}
-        onPlaySaved={(id) => void handlePlaySavedReplay(id)}
-        onDeleteSaved={(id) => void handleDeleteSavedReplay(id)}
-        onSaveAndPlayExperiment={(expId, title) => void handleSaveReplay(expId, title, true)}
-        onImportRecording={startReplayRecording}
-      />
+      {curtain ? (
+        <DitherTransition
+          runId={curtain.id}
+          onCovered={curtain.swap}
+          onDone={() => setCurtain((c) => (c?.id === curtain.id ? null : c))}
+        />
+      ) : null}
     </div>
   );
 }

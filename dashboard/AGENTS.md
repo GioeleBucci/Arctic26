@@ -18,6 +18,9 @@ TypeScript.
   - **`/simulation` (Swarm Runner):** Dedicated control surface that launches the real Boat buyer
     swarm against the mock product (`LumenFrame` + Creem test mode) and inspects `AgentRun` traces
     and verified `Purchase` webhooks.
+- Replays: a run saves its own replay to D1 (`dashboard_run_replays`) when it is confirmed or stopped
+  (`worker/replays.ts`, one per experiment). The picker in the top right lists Live and past runs by
+  date. A replay plays in the browser only (`src/data/replayPlayer.ts`) and never writes to the run.
 - The run estimate: `GET /api/run` returns the backend's price, progress, credits and tokens for a live run
   (`worker/estimate.ts`, `src/data/runEstimate.ts`). The client never computes the live price itself.
 - The live view: in Market DB mode the herd and pipeline follow the live room
