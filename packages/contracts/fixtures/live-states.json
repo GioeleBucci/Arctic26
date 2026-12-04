@@ -23,7 +23,10 @@
     "cites_agent_ready": true,
     "outcome": null,
     "chosen_vendor": null,
-    "tokens_used": 18450
+    "tokens_used": 18450,
+    "thought": "Requesting the checkout through the documented API, then paying on the hosted page.",
+    "reasons": ["agent-ready checkout", "pack fits the job"],
+    "checkout_stage": "requesting"
   },
   {
     "run_id": "run_a2",
@@ -49,6 +52,9 @@
     "cites_agent_ready": false,
     "outcome": null,
     "chosen_vendor": null,
-    "tokens_used": 9120
+    "tokens_used": 9120,
+    "thought": "fal.ai charges per image with no pack; still weighing it against the 150-image pack.",
+    "reasons": ["lowest price per image", "no signup"],
+    "checkout_stage": null
   }
 ]

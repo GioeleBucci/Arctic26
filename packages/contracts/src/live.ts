@@ -19,6 +19,13 @@ export const AgentPhase = z.enum([
 ]);
 export type AgentPhase = z.infer<typeof AgentPhase>;
 
+/**
+ * Checkout progress, read from the pages the agent sees.
+ * requesting (checkout API call) → details (name, address) → payment (card form) → processing → paid
+ */
+export const CheckoutStage = z.enum(["requesting", "details", "payment", "processing", "paid"]);
+export type CheckoutStage = z.infer<typeof CheckoutStage>;
+
 /** Which vendor the agent leans toward right now, and how sure it is. */
 export const AgentInclination = z.object({
   /** The vendor as the agent names it. Null before the agent leans anywhere. */
@@ -59,6 +66,12 @@ export const AgentLiveState = z.object({
   chosen_vendor: z.string().nullable(),
   /** LLM tokens (in + out) the buyer agent has used so far in this run. Absent from older agents. */
   tokens_used: z.number().int().nonnegative().optional(),
+  /** The agent's latest words, shortened. Card numbers and keys are redacted before it leaves the VM. */
+  thought: z.string().max(240).nullable().optional(),
+  /** Short factors behind the current leaning, from the judge, for example "lowest price per image". */
+  reasons: z.array(z.string().max(60)).max(5).optional(),
+  /** How far the agent got through a checkout. Null before it reaches one. */
+  checkout_stage: CheckoutStage.nullable().optional(),
 });
 export type AgentLiveState = z.infer<typeof AgentLiveState>;
 
