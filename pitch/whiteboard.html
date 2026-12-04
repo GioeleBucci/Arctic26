@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CALIBRE — Full Project Whiteboard (Road to Lapland)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --snow: #f6f8fb;
+      --white: #ffffff;
+      --ice: #edf2f8;
+      --fjord: #0a1322;
+      --slate: #4f6075;
+      --muted: #7f8fa4;
+      --line: #d6e0ec;
+      --line-strong: #b4c4d6;
+      --cobalt: #1d4ed8;
+      --cobalt-soft: #eff6ff;
+      --pine: #0b6e5b;
+      --pine-soft: #ecfdf5;
+      --shock: #c93a2b;
+      --creem: #e85a3c;
+      --creem-soft: #fff3f0;
+      --amber: #a86b12;
+      --amber-soft: #fffbeb;
+      --violet: #6d28d9;
+      --violet-soft: #f5f3ff;
+      --font-sans: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-serif: "Newsreader", Georgia, serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background-color: var(--snow);
+      background-image: radial-gradient(rgba(180, 196, 214, 0.7) 1.1px, transparent 1.1px);
+      background-size: 22px 22px;
+      color: var(--fjord);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Top Toolbar */
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 24px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.14em;
+    }
+
+    .brand-sub {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--slate);
+      padding-left: 10px;
+      border-left: 1px solid var(--line);
+      letter-spacing: 0.04em;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: var(--white);
+      color: var(--fjord);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover { border-color: var(--fjord); }
+    .btn.active { background: var(--fjord); color: var(--white); border-color: var(--fjord); }
+    .btn.cobalt { background: var(--cobalt); color: var(--white); border-color: var(--cobalt); }
+    .btn.step-lit { background: var(--cobalt-soft); color: var(--cobalt); border-color: var(--cobalt); }
+
+    /* Container */
+    .wrap {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 26px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 34px;
+    }
+
+    /* Board Section Frame */
+    .section-board {
+      position: relative;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1.5px dashed var(--line-strong);
+      border-radius: 22px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .section-board.hidden { display: none; }
+
+    .board-badge {
+      position: absolute;
+      top: -12px;
+      left: 24px;
+      background: var(--fjord);
+      color: var(--white);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 4px 12px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+
+    .sec-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .sec-head h2 {
+      font-size: clamp(24px, 2.5vw, 34px);
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+    }
+
+    .sec-head h2 em {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-weight: 500;
+      color: var(--cobalt);
+    }
+
+    .sec-sub {
+      font-size: 14.5px;
+      color: var(--slate);
+      max-width: 68ch;
+      line-height: 1.45;
+      margin-top: 6px;
+    }
+
+    /* Grids & Cards */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+
+    @media (max-width: 1080px) {
+      .grid-4 { grid-template-columns: 1fr 1fr; }
+      .grid-3 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      .grid-2, .grid-4 { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--white);
+      border: 1.5px solid var(--line-strong);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 8px 22px rgba(10, 19, 34, 0.04);
+    }
+
+    .card.dark {
+      background: var(--fjord);
+      color: var(--white);
+      border-color: var(--fjord);
+    }
+
+    .card.cobalt { background: var(--cobalt-soft); border-color: #93c5fd; }
+    .card.creem { background: var(--creem-soft); border-color: #fca5a5; }
+    .card.pine { background: var(--pine-soft); border-color: #6ee7b7; }
+    .card.amber { background: var(--amber-soft); border-color: #fcd34d; }
+    .card.violet { background: var(--violet-soft); border-color: #c4b5fd; }
+
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cobalt);
+    }
+
+    .card.dark .kicker { color: #60a5fa; }
+    .card.creem .kicker { color: var(--creem); }
+    .card.pine .kicker { color: var(--pine); }
+    .card.amber .kicker { color: var(--amber); }
+    .card.violet .kicker { color: var(--violet); }
+
+    .card h3 {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .card p, .card li {
+      font-size: 13.5px;
+      color: var(--slate);
+      line-height: 1.48;
+    }
+
+    .card.dark p, .card.dark li { color: #cbd5e1; }
+
+    .card ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .card li::before {
+      content: "→ ";
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--cobalt);
+    }
+
+    .card.dark li::before { color: #60a5fa; }
+    .card.creem li::before { color: var(--creem); }
+    .card.pine li::before { color: var(--pine); }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid var(--line);
+      color: var(--fjord);
+    }
+
+    .chip.live {
+      background: var(--pine-soft);
+      border-color: #a7f3d0;
+      color: var(--pine);
+    }
+
+    /* SPECIAL WINK CALLOUT FOR THE OTHER 13 TEAMS */
+    .wink-banner {
+      background: var(--fjord);
+      color: var(--white);
+      border-radius: 18px;
+      padding: 22px 26px;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 20px;
+      align-items: center;
+      border: 2px solid var(--cobalt);
+      box-shadow: 0 18px 44px rgba(29, 78, 216, 0.2);
+    }
+
+    @media (max-width: 820px) {
+      .wink-banner { grid-template-columns: 1fr; }
+    }
+
+    .wink-icon {
+      font-size: 38px;
+      width: 64px;
+      height: 64px;
+      border-radius: 14px;
+      background: rgba(96, 165, 250, 0.16);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .wink-quote {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-size: clamp(18px, 1.8vw, 24px);
+      line-height: 1.3;
+      color: #ffffff;
+      margin-top: 4px;
+    }
+
+    .wink-sub {
+      font-size: 13px;
+      color: #93c5fd;
+      font-family: var(--font-mono);
+      margin-top: 8px;
+    }
+
+    /* BOARD 2: INTERACTIVE CLOSED LOOP */
+    .loop-layout {
+      display: grid;
+      grid-template-columns: 1fr 330px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1080px) {
+      .loop-layout { grid-template-columns: 1fr; }
+    }
+
+    .loop-canvas {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .loop-row {
+      display: grid;
+      grid-template-columns: 1fr 56px 1fr;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .mid-connectors {
+      display: grid;
+      grid-template-columns: 1fr 56px 1fr;
+      gap: 10px;
+      align-items: center;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    @media (max-width: 720px) {
+      .loop-row, .mid-connectors { grid-template-columns: 1fr; }
+    }
+
+    .edge-h {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--muted);
+      transition: all 0.2s ease;
+    }
+
+    .edge-h .edge-lbl {
+      font-size: 9.5px;
+      text-transform: uppercase;
+      line-height: 1.15;
+      text-align: center;
+    }
+
+    .edge-h.lit { color: var(--cobalt); transform: scale(1.1); }
+
+    .edge-v {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--white);
+      border: 1px solid var(--line-strong);
+      color: var(--slate);
+      margin: 0 auto;
+      transition: all 0.2s ease;
+    }
+
+    .edge-v.lit {
+      background: var(--cobalt);
+      color: var(--white);
+      border-color: var(--cobalt);
+    }
+
+    .node-btn {
+      background: var(--white);
+      border: 2px solid var(--line-strong);
+      border-radius: 16px;
+      padding: 18px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      text-align: left;
+      width: 100%;
+    }
+
+    .node-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(10, 19, 34, 0.08); }
+    .node-btn.selected {
+      border-color: var(--cobalt);
+      box-shadow: 0 0 0 4px rgba(29, 78, 216, 0.15);
+    }
+
+    .node-btn.t-amber { background: var(--amber-soft); border-color: #fcd34d; }
+    .node-btn.t-violet { background: var(--violet-soft); border-color: #c4b5fd; }
+    .node-btn.t-cobalt { background: var(--cobalt-soft); border-color: #93c5fd; }
+    .node-btn.t-creem { background: var(--creem-soft); border-color: #fca5a5; }
+
+    .node-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--fjord);
+      color: var(--white);
+    }
+
+    .node-logo { height: 22px; width: auto; border-radius: 5px; display: block; }
+    .node-btn h3 { font-size: 18px; font-weight: 700; color: var(--fjord); }
+    .node-btn p { font-size: 13px; color: var(--slate); line-height: 1.4; }
+
+    .inspector {
+      background: var(--fjord);
+      color: var(--white);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .inspector .kicker { color: #60a5fa; }
+    .inspector h3 { font-size: 18px; }
+    .inspector p, .inspector li { font-size: 13px; color: #cbd5e1; line-height: 1.45; }
+    .inspector ul { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .inspector li::before { content: "→ "; color: #60a5fa; font-family: var(--font-mono); font-weight: 700; }
+
+    .code-ref {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 8px 10px;
+      border-radius: 8px;
+      color: #93c5fd;
+      word-break: break-all;
+    }
+
+    .editable {
+      outline: none;
+      border-radius: 8px;
+      padding: 4px;
+    }
+    .editable:focus {
+      background: rgba(255, 255, 255, 0.65);
+      box-shadow: 0 0 0 2px var(--cobalt);
+    }
+
+    .logo-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .logo-inline img { height: 22px; width: auto; border-radius: 5px; }
+
+    .score-num {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--cobalt);
+    }
+    .card.pine .score-num { color: var(--pine); }
+    .card.amber .score-num { color: var(--amber); }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div style="display:flex;align-items:center;">
+      <span class="brand">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" stroke="#0A1322" stroke-width="1.4" />
+          <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+        </svg>
+        CALIBRE
+      </span>
+      <span class="brand-sub">MASTER WHITEBOARD · ROAD TO LAPLAND</span>
+    </div>
+
+    <nav class="tabs" aria-label="Whiteboard boards">
+      <button type="button" class="btn active" data-board="all">All Boards</button>
+      <button type="button" class="btn" data-board="b1">1 · Overview &amp; Wink 👀</button>
+      <button type="button" class="btn" data-board="b2">2 · Agent Loop</button>
+      <button type="button" class="btn" data-board="b3">3 · Stack &amp; Sponsors</button>
+      <button type="button" class="btn" data-board="b4">4 · Business &amp; Pitch</button>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <!-- ========================================================= -->
+    <!-- BOARD 1: FULL PROJECT OVERVIEW + THE WINK TO OTHER TEAMS  -->
+    <!-- ========================================================= -->
+    <section class="section-board" data-section="b1">
+      <span class="board-badge">BOARD 01 · BIG PICTURE &amp; STORY</span>
+      <div class="sec-head">
+        <div>
+          <h2>What <em>CALIBRE</em> is — in one glance</h2>
+          <p class="sec-sub">
+            AI agents already search, compare, and pay for APIs &amp; tools autonomously. CALIBRE lets any founder find their clearing price for autonomous buyers <strong>before</strong> they arrive — with zero gap between simulation and production.
+          </p>
+        </div>
+        <div class="chips">
+          <span class="chip live">Vertical Demo: Generative AI (LumenFrame)</span>
+          <span class="chip">Category-Agnostic Engine</span>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card creem">
+          <span class="kicker">01 · THE PROBLEM (ICE CREAM SELLERS)</span>
+          <h3>One price cut steals the beach</h3>
+          <p>When Seller B drops from €4.50 to €2.20, customers walk across the street immediately. With AI agents buying APIs, that switch happens in <strong>milliseconds</strong> — and you only learn after losing traffic.</p>
+        </div>
+
+        <div class="card violet">
+          <span class="kicker">02 · THE UNLOCK (SIM2REAL = 0 GAP)</span>
+          <h3>Agents are simulatable &amp; replicable</h3>
+          <p>You can’t clone 1,000 real human buyers. You <strong>can</strong> clone 50 real AI buyer agents in isolated VMs and let them shop your exact <strong>Creem</strong> checkout blindly. Simulation <em>is</em> reality.</p>
+        </div>
+
+        <div class="card cobalt">
+          <span class="kicker">03 · GENERALIZABILITY (KEENABLE)</span>
+          <h3>Any product, any niche</h3>
+          <p>Today we demo on <strong>LumenFrame</strong> (image generation API). Because <strong>Keenable</strong> does surgical vertical web search, CALIBRE works for dev APIs, datasets, MCP servers, or any SaaS sold to agents.</p>
+        </div>
+      </div>
+
+      <!-- THE WINK TO THE OTHER 13 TEAMS AT KAAMOS LODGE -->
+      <div class="wink-banner">
+        <div class="wink-icon" aria-hidden="true">👀</div>
+        <div>
+          <span class="kicker" style="color:#93c5fd;">PITCH MOMENT · A WINK TO THE OTHER 13 TEAMS IN THE ROOM</span>
+          <div class="wink-quote">
+            “Every team on this train spent 8 hours building and selling on Creem. Awesome sales — now ask yourself: did you actually pick the best price? With CALIBRE, all 13 of you could find your true clearing price before your next launch.”
+          </div>
+          <div class="wink-sub">
+            Why it lands at Kaamos Lodge (21:15): turns the entire room of competing Creem merchants into our exact target customers on the spot.
+          </div>
+        </div>
+        <span class="chip live" style="white-space:nowrap;">KAAMOS LODGE HOOK</span>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- BOARD 2: THE CLOSED 4-STEP AGENT LOOP                     -->
+    <!-- ========================================================= -->
+    <section class="section-board" data-section="b2">
+      <span class="board-badge">BOARD 02 · THE CLOSED AGENT LOOP</span>
+      <div class="sec-head">
+        <div>
+          <h2><em>Trigger → Swarm → Keenable → Creem Hook</em></h2>
+          <p class="sec-sub">
+            Click any block or press <strong>Play Loop</strong> to trace how data flows across the autonomous pricing loop (keeping Keenable strictly outside the buyer prompt).
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn cobalt" id="playBtn">▶ Play Loop</button>
+          <button type="button" class="btn" data-jump="step1">1 · Trigger</button>
+          <button type="button" class="btn" data-jump="step2">2 · Swarm</button>
+          <button type="button" class="btn" data-jump="step3">3 · Keenable</button>
+          <button type="button" class="btn" data-jump="step4">4 · Creem Hook</button>
+        </div>
+      </div>
+
+      <div class="loop-layout">
+        <div class="loop-canvas">
+          <div class="loop-row">
+            <button type="button" class="node-btn t-amber selected" data-node="step1">
+              <div class="node-top">
+                <span class="step-pill">01 · TRIGGER</span>
+                <img class="node-logo" src="./assets/keenable-icon.png" alt="Keenable" />
+              </div>
+              <h3>Daily Schedule or Keenable Alert</h3>
+              <p>Wakes up daily, on a new LLM release, or when a <strong>Keenable Page Monitor</strong> fires a signed webhook on a rival price cut.</p>
+              <div class="chips">
+                <span class="chip live">8 Monitor Webhooks Live</span>
+                <span class="chip">Daily / Event-driven</span>
+              </div>
+            </button>
+
+            <div class="edge-h" data-edge="e12">
+              <span>⟶</span>
+              <span class="edge-lbl">launch<br />run</span>
+            </div>
+
+            <button type="button" class="node-btn t-violet" data-node="step2">
+              <div class="node-top">
+                <span class="step-pill">02 · SWARM</span>
+                <span class="chip">1 · 25 · 50 VMs</span>
+              </div>
+              <h3>Blind Buyer Agents (Boat + Verda)</h3>
+              <p>Parallel Boat Ubuntu VMs run Verda open-weight LLMs with personas, budgets &amp; 5 prompt paraphrases. Zero hints it’s a test.</p>
+              <div class="chips">
+                <span class="chip">Real Web Search</span>
+                <span class="chip">Real Creem Checkout</span>
+              </div>
+            </button>
+          </div>
+
+          <div class="mid-connectors">
+            <div class="edge-v" data-edge="e41">↑ loops back (monitor watches next rival move)</div>
+            <div></div>
+            <div class="edge-v" data-edge="e23">↓ simulation results (AgentRun[] + Verified Purchases)</div>
+          </div>
+
+          <div class="loop-row">
+            <button type="button" class="node-btn t-creem" data-node="step4">
+              <div class="node-top">
+                <span class="step-pill">04 · CREEM HOOK</span>
+                <img class="node-logo" src="./assets/creem-logo.svg" alt="Creem" />
+              </div>
+              <h3>Change Live Prices on Creem</h3>
+              <p>Pushes the winning price &amp; billing model (<code>credits</code>, <code>usage</code>, <code>one-time</code>, <code>monthly</code>) directly to Creem.</p>
+              <div class="chips">
+                <span class="chip">POST /v1/products</span>
+                <span class="chip live">HMAC Verified Ledger</span>
+              </div>
+            </button>
+
+            <div class="edge-h" data-edge="e34">
+              <span>⟵</span>
+              <span class="edge-lbl">winning<br />price</span>
+            </div>
+
+            <button type="button" class="node-btn t-cobalt" data-node="step3">
+              <div class="node-top">
+                <span class="step-pill">03 · KEENABLE</span>
+                <img class="node-logo" src="./assets/keenable-icon.png" alt="Keenable" />
+              </div>
+              <h3>Find &amp; Justify Results (Post-Run)</h3>
+              <p>Profiles every rival agents chose via Search, Fetch &amp; Time Machine — auto-discovers new rivals and explains <em>why</em> share moved.</p>
+              <div class="chips">
+                <span class="chip live">POST /api/enrich-from-runs</span>
+                <span class="chip">36 Live D1 Records</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <aside class="inspector">
+          <span class="kicker" id="ins-kicker">STEP 01 · TRIGGER</span>
+          <h3 id="ins-title">Daily Schedule or Keenable Alert</h3>
+          <p id="ins-desc"></p>
+          <ul id="ins-bullets"></ul>
+          <div class="code-ref" id="ins-ref"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- BOARD 3: FULL STACK, 4 WORKSTREAMS & SPONSORS             -->
+    <!-- ========================================================= -->
+    <section class="section-board" data-section="b3">
+      <span class="board-badge">BOARD 03 · FULL ARCHITECTURE &amp; SPONSORS</span>
+      <div class="sec-head">
+        <div>
+          <h2>All 4 Workstreams &amp; <em>Live Production Stack</em></h2>
+          <p class="sec-sub">
+            Three Cloudflare Workers sharing one D1 database (<code>arctic26</code>), isolated Boat Ubuntu VMs, Verda inference, and strict <code>@arctic/contracts</code> Zod schemas (integer cents everywhere).
+          </p>
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div class="card creem">
+          <span class="kicker">WS1 · mock/ (TARGET)</span>
+          <h3>LumenFrame API</h3>
+          <ul>
+            <li>Plain-HTML site readable without JS (zero test/mock hints).</li>
+            <li>Opaque <code>x-lf-session</code> cookie/header isolates each price variant.</li>
+            <li>4 live Creem test products + HMAC-SHA256 webhooks → D1 <code>mock_purchases</code>.</li>
+          </ul>
+          <div class="chips"><span class="chip">generative.derewah.workers.dev</span></div>
+        </div>
+
+        <div class="card violet">
+          <span class="kicker">WS2 · swarm/ (BUYERS)</span>
+          <h3>Boat + Verda Swarm</h3>
+          <ul>
+            <li>Scales <strong>1 / 25 / 50</strong> parallel Boat Ubuntu VMs.</li>
+            <li>Open-weight LLMs on Verda across personas, budgets &amp; 5 prompt paraphrases.</li>
+            <li>Neutral web search + real Creem checkout + <code>mentions_test</code> audit.</li>
+          </ul>
+          <div class="chips"><span class="chip">AgentRun[]</span><span class="chip">Seeded PRNG</span></div>
+        </div>
+
+        <div class="card cobalt">
+          <span class="kicker">WS3 · market/ (INTEL)</span>
+          <h3>Keenable History DB</h3>
+          <ul>
+            <li>All 4 Keenable APIs live: <strong>13 Search, 5 Fetch, 10 Time Machine, 8 Monitor hooks</strong>.</li>
+            <li>Controlled demo page + live <code>trigger()</code> webhook receiver.</li>
+            <li><strong>New Day 2:</strong> <code>POST /api/enrich-from-runs</code> &amp; <code>GET /api/insights</code>.</li>
+          </ul>
+          <div class="chips"><span class="chip">arctic26-market.derewah.workers.dev</span></div>
+        </div>
+
+        <div class="card pine">
+          <span class="kicker">WS4 · dashboard/ (UI)</span>
+          <h3>CALIBRE Control Room</h3>
+          <ul>
+            <li>1-bit dithered interactive <strong>Price Map</strong> + live optimizer.</li>
+            <li>Smooth Bezier Creem demand curve + History Timeline (<code>Oct 1 → Dec 3</code>).</li>
+            <li><strong>New Day 2:</strong> persistent run state (<code>409</code> guard) + Boat live telemetry.</li>
+          </ul>
+          <div class="chips"><span class="chip">arctic26-dashboard.derewah.workers.dev</span></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="kicker">WHY KEENABLE IS CORE</span>
+          <h3 class="logo-inline"><img src="./assets/keenable-icon.png" alt="Keenable" />Hyper-Vertical Search = Generalizability</h3>
+          <p>Keenable turns any product niche into structured competitor intelligence (Search, Fetch, Time Machine <code>as_of</code>, Page Monitors) — kept strictly outside the agent prompt so simulation stays blind while post-run explanations stay grounded in real web facts.</p>
+        </div>
+
+        <div class="card">
+          <span class="kicker">WHY CREEM IS CORE</span>
+          <h3 class="logo-inline"><img src="./assets/creem-logo.svg" alt="Creem" />Agentic Shop = Zero Sim2Real Gap</h3>
+          <p>Every simulated purchase goes through a real Creem checkout verified by HMAC webhook — identical to production. And Creem is our own Merchant of Record for real customer sales today on the train.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- BOARD 4: BUSINESS MODEL, MOAT & TONIGHT'S 30-PT SCORECARD -->
+    <!-- ========================================================= -->
+    <section class="section-board" data-section="b4">
+      <span class="board-badge">BOARD 04 · BUSINESS MODEL &amp; KAAMOS LODGE SCORECARD (21:15)</span>
+      <div class="sec-head">
+        <div>
+          <h2>Monetization, Moat &amp; <em>Tonight’s 30-Point Plan</em></h2>
+          <p class="sec-sub">
+            Final pitch is <strong>2:00 Pitch &amp; Demo + 2:00 Q&amp;A</strong>. Click inside the yellow/green cards below to edit your live Day-2 numbers right on the train.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <span class="kicker">HOW WE MAKE MONEY</span>
+          <h3>Credits + Autopilot on Creem</h3>
+          <ul>
+            <li><strong>Simulation Credits:</strong> pay per swarm run (e.g. 25–100 agent missions).</li>
+            <li><strong>Autopilot Subscription:</strong> Keenable monitors rivals + triggers re-runs automatically.</li>
+            <li><strong>Distribution:</strong> every Creem merchant selling to agents (starting with the 13 teams in this room!).</li>
+          </ul>
+        </div>
+
+        <div class="card dark">
+          <span class="kicker">WHY REVENUE RECURS &amp; COMPOUNDS</span>
+          <h3>Every New LLM Shifts Buying Behavior</h3>
+          <ul>
+            <li>New Claude, GPT, or open-weight models compare prices differently → sellers re-test on every release.</li>
+            <li><strong>Data Moat:</strong> the first real dataset of autonomous willingness-to-pay across models, billing structures, and verticals.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <span class="kicker">2:00 FINAL PITCH FLOW (21:15)</span>
+          <h3>4 Tight Beats</h3>
+          <ul>
+            <li><strong>0:00–0:20:</strong> Ice cream hook + wink to the other 13 teams selling on Creem today 👀.</li>
+            <li><strong>0:20–0:55:</strong> Closed Agent Loop (Trigger → Swarm → Keenable → Creem) + what improved since yesterday.</li>
+            <li><strong>0:55–1:30:</strong> Quick live demo (Price Map, Timeline, Swarm Telemetry).</li>
+            <li><strong>1:30–2:00:</strong> Real train sales on Creem + punchy close.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="card amber">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="kicker">TECHNICAL IMPROVEMENT</span>
+            <span class="score-num">/ 10</span>
+          </div>
+          <div class="editable" contenteditable="true">
+            <ul>
+              <li>Boat VM swarm scaled to <strong>1 / 25 / 50</strong> agents.</li>
+              <li>Persistent active/inactive run state with <code>409</code> conflict guard.</li>
+              <li>Real post-run Keenable vendor discovery &amp; causal insights (<code>/api/enrich-from-runs</code>).</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card cobalt">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="kicker">PRODUCT MATURITY</span>
+            <span class="score-num">/ 10</span>
+          </div>
+          <div class="editable" contenteditable="true">
+            <ul>
+              <li>3 live Cloudflare Workers + shared D1 + strict Zod contracts.</li>
+              <li>All 4 Keenable products live (36 records) + real Creem HMAC webhooks.</li>
+              <li>Polished Nordic editorial UI ready for paying founders.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card pine">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="kicker">SALES 💵 (VIA CREEM TODAY)</span>
+            <span class="score-num">/ 10</span>
+          </div>
+          <div class="editable" contenteditable="true">
+            <ul>
+              <li><strong>Paying customers (after 08:20):</strong> [ fill in ]</li>
+              <li><strong>Total Creem revenue:</strong> [ € amount ]</li>
+              <li><strong>Best customer story:</strong> [ who bought &amp; why ]</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Top board filter tabs
+    const tabBtns = Array.from(document.querySelectorAll("[data-board]"));
+    const sections = Array.from(document.querySelectorAll("[data-section]"));
+
+    for (const btn of tabBtns) {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.board;
+        for (const b of tabBtns) b.classList.toggle("active", b === btn);
+        for (const sec of sections) {
+          sec.classList.toggle("hidden", target !== "all" && sec.dataset.section !== target);
+        }
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
+    // Board 2 interactive Agent Loop
+    const DETAILS = {
+      step1: {
+        kicker: "STEP 01 · TRIGGER (DAILY OR KEENABLE)",
+        title: "Daily Schedule or Keenable Page Monitor",
+        desc: "Two ways the pricing loop wakes up automatically without human babysitting:",
+        bullets: [
+          "Scheduled cadence: daily check or whenever a new frontier LLM ships.",
+          "Event-driven: Keenable Page Monitor watches rival pricing pages and fires a signed Standard Webhook (`monitor.page.changed`).",
+          "Dashboard also exposes a live trigger (`POST /api/monitors/trigger`) to demonstrate a competitor price drop live."
+        ],
+        ref: "arctic26-market.derewah.workers.dev · /api/webhooks/keenable · mon_5e4b03ed..."
+      },
+      step2: {
+        kicker: "STEP 02 · BLIND BUYER SWARM",
+        title: "Boat Ubuntu VMs + Verda Open-Weight LLMs",
+        desc: "Simulates real autonomous buyers with zero gap to production:",
+        bullets: [
+          "Spins up 1, 25, or 50 isolated Boat Ubuntu VMs running Verda open-weight models.",
+          "Varies personas, budgets, and 5 master-prompt paraphrases with seeded PRNG replay.",
+          "Agents search the public web, compare real rivals, and complete real Creem checkouts — zero test hints (`mentions_test` audited)."
+        ],
+        ref: "swarm/src/boat/client.ts · swarm/src/agent/runner.ts · AgentRun[]"
+      },
+      step3: {
+        kicker: "STEP 03 · KEENABLE POST-RUN ENGINE",
+        title: "Find New Rivals & Justify Why Share Moved",
+        desc: "Runs strictly AFTER the simulation so agents never cheat:",
+        bullets: [
+          "Receives `AgentRun[]` via `POST /api/enrich-from-runs` and tallies `chosen_vendor`, `vendors_seen`, and verbatim `reason` quotes.",
+          "Auto-discovers any brand-new competitor the swarm encountered via Keenable Search + Fetch (integer cents) + Time Machine (`as_of`).",
+          "Returns causal insights explaining why agents picked a rival and stores everything in Cloudflare D1."
+        ],
+        ref: "market/worker/enrich.ts · POST /api/enrich-from-runs · GET /api/insights"
+      },
+      step4: {
+        kicker: "STEP 04 · CREEM AGENTIC SHOP HOOK",
+        title: "Change Live Prices on Creem (Sim2Real = 0 Gap)",
+        desc: "Turns simulation findings directly into live production pricing:",
+        bullets: [
+          "Every tested variant is backed by a real Creem product (`credits`, `usage`, `one_time`, `subscription`).",
+          "Every simulated purchase is verified via Creem HMAC-SHA256 webhook (`verified: true` in `mock_purchases`).",
+          "Winning price & billing model is pushed live on Creem between experiments — and Calibre bills founders through Creem."
+        ],
+        ref: "mock/worker/creem.ts · POST /v1/products · POST /api/webhooks/creem"
+      }
+    };
+
+    const STEP_SEQUENCE = [
+      { node: "step1", edge: "e12" },
+      { node: "step2", edge: "e23" },
+      { node: "step3", edge: "e34" },
+      { node: "step4", edge: "e41" }
+    ];
+
+    const nodes = Array.from(document.querySelectorAll("[data-node]"));
+    const edges = Array.from(document.querySelectorAll("[data-edge]"));
+    const jumpBtns = Array.from(document.querySelectorAll("[data-jump]"));
+    const playBtn = document.getElementById("playBtn");
+
+    let playTimer = null;
+    let playIdx = 0;
+
+    function selectNode(key, litEdge = null) {
+      const info = DETAILS[key];
+      if (!info) return;
+      for (const el of nodes) el.classList.toggle("selected", el.dataset.node === key);
+      for (const el of edges) el.classList.toggle("lit", el.dataset.edge === litEdge);
+      for (const b of jumpBtns) b.classList.toggle("step-lit", b.dataset.jump === key);
+
+      document.getElementById("ins-kicker").textContent = info.kicker;
+      document.getElementById("ins-title").textContent = info.title;
+      document.getElementById("ins-desc").textContent = info.desc;
+      document.getElementById("ins-ref").textContent = info.ref;
+
+      const ul = document.getElementById("ins-bullets");
+      ul.innerHTML = "";
+      for (const item of info.bullets) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        ul.appendChild(li);
+      }
+    }
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      playBtn.textContent = "▶ Play Loop";
+    }
+
+    playBtn.addEventListener("click", () => {
+      if (playTimer) {
+        stopPlay();
+        return;
+      }
+      playBtn.textContent = "❚❚ Pause Loop";
+      const tick = () => {
+        const cur = STEP_SEQUENCE[playIdx % STEP_SEQUENCE.length];
+        selectNode(cur.node, cur.edge);
+        playIdx += 1;
+      };
+      tick();
+      playTimer = setInterval(tick, 2200);
+    });
+
+    for (const el of nodes) {
+      el.addEventListener("click", () => {
+        stopPlay();
+        const match = STEP_SEQUENCE.find((s) => s.node === el.dataset.node);
+        selectNode(el.dataset.node, match ? match.edge : null);
+      });
+    }
+
+    for (const btn of jumpBtns) {
+      btn.addEventListener("click", () => {
+        stopPlay();
+        const match = STEP_SEQUENCE.find((s) => s.node === btn.dataset.jump);
+        selectNode(btn.dataset.jump, match ? match.edge : null);
+      });
+    }
+
+    selectNode("step1", "e12");
+  </script>
+</body>
+</html>
