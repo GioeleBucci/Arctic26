@@ -1,4 +1,4 @@
-import { Competitor, MarketRecord } from "@arctic/contracts";
+import { ACTIVE_PRODUCT, Competitor, MarketRecord } from "@arctic/contracts";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DEMO_COMPETITOR_STATE,
@@ -8,6 +8,9 @@ import {
 } from "../fixtures.ts";
 import { createMarketHandler, type Env } from "../index.ts";
 import { signKeenableWebhookForTest, verifyKeenableWebhookSignature } from "../keenable.ts";
+
+/** These tests pin the LumenFrame demo; a fork with another active profile skips them. */
+const LUMENFRAME = ACTIVE_PRODUCT.slug === "lumenframe";
 
 interface MemoryMarketStore {
   competitors: Array<Record<string, unknown>>;
@@ -181,55 +184,61 @@ function createMemoryMarketD1(seedInitial = true): { db: D1Database; store: Memo
 const TEST_WEBHOOK_SECRET = `whsec_${btoa("arctic26-keenable-test-signing-key-32b")}`;
 
 describe("market worker, Keenable integration, and Standard Webhooks", () => {
-  it("validates every seeded competitor and historical fixture record against @arctic/contracts", () => {
-    expect(SEED_COMPETITORS.length).toBeGreaterThanOrEqual(5);
-    for (const comp of SEED_COMPETITORS) {
-      expect(() => Competitor.parse(comp)).not.toThrow();
-    }
-    expect(FIXTURE_MARKET_RECORDS.length).toBeGreaterThanOrEqual(8);
-    for (const rec of FIXTURE_MARKET_RECORDS) {
-      const parsed = MarketRecord.parse(rec);
-      expect(parsed.source).toBe("fixture");
-      const plans = parsed.data.plans;
-      if (Array.isArray(plans)) {
-        for (const p of plans as Array<Record<string, unknown>>) {
-          expect(Number.isInteger(p.price_cents)).toBe(true);
+  it.runIf(LUMENFRAME)(
+    "validates every seeded competitor and historical fixture record against @arctic/contracts",
+    () => {
+      expect(SEED_COMPETITORS.length).toBeGreaterThanOrEqual(5);
+      for (const comp of SEED_COMPETITORS) {
+        expect(() => Competitor.parse(comp)).not.toThrow();
+      }
+      expect(FIXTURE_MARKET_RECORDS.length).toBeGreaterThanOrEqual(8);
+      for (const rec of FIXTURE_MARKET_RECORDS) {
+        const parsed = MarketRecord.parse(rec);
+        expect(parsed.source).toBe("fixture");
+        const plans = parsed.data.plans;
+        if (Array.isArray(plans)) {
+          for (const p of plans as Array<Record<string, unknown>>) {
+            expect(Number.isInteger(p.price_cents)).toBe(true);
+          }
         }
       }
-    }
-  });
+    },
+  );
 
-  it("serves health, time-filtered records, snapshot, and fixture fallback when D1 is empty", async () => {
-    const { db: emptyDb } = createMemoryMarketD1(false);
-    const handler = createMarketHandler();
-    const env: Env = { DB: emptyDb };
+  it.runIf(LUMENFRAME)(
+    "serves health, time-filtered records, snapshot, and fixture fallback when D1 is empty",
+    async () => {
+      const { db: emptyDb } = createMemoryMarketD1(false);
+      const handler = createMarketHandler();
+      const env: Env = { DB: emptyDb };
 
-    const healthRes = await handler.fetch(new Request("https://market.example/api/health"), env);
-    expect(healthRes.status).toBe(200);
-    expect(await healthRes.json()).toEqual({
-      ok: true,
-      db: true,
-      keenable_key_configured: false,
-      webhook_secret_configured: false,
-    });
+      const healthRes = await handler.fetch(new Request("https://market.example/api/health"), env);
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({
+        ok: true,
+        db: true,
+        keenable_key_configured: false,
+        webhook_secret_configured: false,
+      });
 
-    const novRes = await handler.fetch(
-      new Request("https://market.example/api/records?from=2026-11-01T00:00:00Z&to=2026-11-30T23:59:59Z"),
-      env,
-    );
-    expect(novRes.status).toBe(200);
-    const novBody = (await novRes.json()) as {
-      records: MarketRecord[];
-      meta: { db_fallback: boolean; has_fixture_data: boolean };
-    };
-    expect(novBody.meta.db_fallback).toBe(true);
-    expect(novBody.meta.has_fixture_data).toBe(true);
-    expect(novBody.records.length).toBeGreaterThanOrEqual(3);
-    for (const r of novBody.records) {
-      MarketRecord.parse(r);
-      expect(r.observed_at.startsWith("2026-11-")).toBe(true);
-    }
-  });
+      const novRes = await handler.fetch(
+        new Request("https://market.example/api/records?from=2026-11-01T00:00:00Z&to=2026-11-30T23:59:59Z"),
+        env,
+      );
+      expect(novRes.status).toBe(200);
+      const novBody = (await novRes.json()) as {
+        records: MarketRecord[];
+        meta: { db_fallback: boolean; has_fixture_data: boolean };
+      };
+      expect(novBody.meta.db_fallback).toBe(true);
+      expect(novBody.meta.has_fixture_data).toBe(true);
+      expect(novBody.records.length).toBeGreaterThanOrEqual(3);
+      for (const r of novBody.records) {
+        MarketRecord.parse(r);
+        expect(r.observed_at.startsWith("2026-11-")).toBe(true);
+      }
+    },
+  );
 
   it("verifies Standard Webhooks HMAC-SHA256 signatures and rejects tampered or stale payloads", async () => {
     const rawBody = JSON.stringify({
@@ -487,84 +496,87 @@ describe("market worker, Keenable integration, and Standard Webhooks", () => {
     expect(store.records.length).toBe(recordsCountBeforeRetry);
   });
 
-  it("syncs Keenable Fetch + Search records and handles 403 Time Machine gracefully", async () => {
-    const { db, store } = createMemoryMarketD1(true);
-    const mockFetch: typeof fetch = async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.endsWith("/v1/fetch")) {
-        return Response.json({
-          results: [
-            {
-              url: "https://fal.ai/pricing",
-              title: "fal.ai Pricing",
-              structured: {
-                currency: "USD",
-                headline_summary: "FLUX.1 [pro] API costs $0.05 per image.",
-                plans: [{ name: "FLUX.1 [pro]", price_amount: 0.05, unit: "image" }],
+  it.runIf(LUMENFRAME)(
+    "syncs Keenable Fetch + Search records and handles 403 Time Machine gracefully",
+    async () => {
+      const { db, store } = createMemoryMarketD1(true);
+      const mockFetch: typeof fetch = async (input) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/v1/fetch")) {
+          return Response.json({
+            results: [
+              {
+                url: "https://fal.ai/pricing",
+                title: "fal.ai Pricing",
+                structured: {
+                  currency: "USD",
+                  headline_summary: "FLUX.1 [pro] API costs $0.05 per image.",
+                  plans: [{ name: "FLUX.1 [pro]", price_amount: 0.05, unit: "image" }],
+                },
               },
-            },
-          ],
-        });
-      }
-      if (url.endsWith("/v1/search")) {
-        return Response.json({
-          query: "fal.ai pricing",
-          results: [
+            ],
+          });
+        }
+        if (url.endsWith("/v1/search")) {
+          return Response.json({
+            query: "fal.ai pricing",
+            results: [
+              {
+                title: "Recraft V3 launches new image API",
+                url: "https://www.recraft.ai/blog/recraft-v3",
+                snippet: "Recraft V3 tops public benchmarks and launches API pricing at $0.04 per image.",
+                published_at: "2026-11-03T10:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.endsWith("/v1/time-machine/fetch")) {
+          return Response.json(
             {
-              title: "Recraft V3 launches new image API",
-              url: "https://www.recraft.ai/blog/recraft-v3",
-              snippet: "Recraft V3 tops public benchmarks and launches API pricing at $0.04 per image.",
-              published_at: "2026-11-03T10:00:00Z",
+              error: "Feature not enabled",
+              code: "time_machine_not_enabled",
+              message: "Time Machine is not enabled for your organization.",
             },
-          ],
-        });
-      }
-      if (url.endsWith("/v1/time-machine/fetch")) {
-        return Response.json(
-          {
-            error: "Feature not enabled",
-            code: "time_machine_not_enabled",
-            message: "Time Machine is not enabled for your organization.",
-          },
-          { status: 403, headers: { "x-request-id": "req_tm403" } },
-        );
-      }
-      throw new Error(`Unexpected URL in sync test: ${url}`);
-    };
-
-    const handler = createMarketHandler({ fetchFn: mockFetch });
-    const env: Env = { DB: db, KEENABLE_API_KEY: "keen_test_key_do_not_log" };
-
-    const syncRes = await handler.fetch(
-      new Request("https://market.example/api/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ include_time_machine: true, include_search: true }),
-      }),
-      env,
-    );
-    expect(syncRes.status).toBe(200);
-    const syncBody = (await syncRes.json()) as {
-      ok: boolean;
-      summary: {
-        by_source: Record<string, number>;
-        time_machine: { enabled: boolean; reason: string; request_id: string };
+            { status: 403, headers: { "x-request-id": "req_tm403" } },
+          );
+        }
+        throw new Error(`Unexpected URL in sync test: ${url}`);
       };
-    };
-    expect(syncBody.ok).toBe(true);
-    expect(syncBody.summary.by_source.keenable_fetch).toBe(1);
-    expect(syncBody.summary.by_source.keenable_search).toBeGreaterThanOrEqual(1);
-    expect(syncBody.summary.time_machine.enabled).toBe(false);
-    expect(syncBody.summary.time_machine.reason).toBe("time_machine_not_enabled");
-    expect(syncBody.summary.time_machine.request_id).toBe("req_tm403");
 
-    // Live synced rows store `live_plans` (not `plans`) so calibrated dashboard map curves never shift.
-    const liveFetchRow = store.records.find((r) => r.source === "keenable_fetch");
-    expect(liveFetchRow).toBeDefined();
-    const liveData = JSON.parse(String(liveFetchRow?.data_json));
-    expect("plans" in liveData).toBe(false);
-    expect(liveData.live_plans[0].price_cents).toBe(5);
-  });
+      const handler = createMarketHandler({ fetchFn: mockFetch });
+      const env: Env = { DB: db, KEENABLE_API_KEY: "keen_test_key_do_not_log" };
+
+      const syncRes = await handler.fetch(
+        new Request("https://market.example/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ include_time_machine: true, include_search: true }),
+        }),
+        env,
+      );
+      expect(syncRes.status).toBe(200);
+      const syncBody = (await syncRes.json()) as {
+        ok: boolean;
+        summary: {
+          by_source: Record<string, number>;
+          time_machine: { enabled: boolean; reason: string; request_id: string };
+        };
+      };
+      expect(syncBody.ok).toBe(true);
+      expect(syncBody.summary.by_source.keenable_fetch).toBe(1);
+      expect(syncBody.summary.by_source.keenable_search).toBeGreaterThanOrEqual(1);
+      expect(syncBody.summary.time_machine.enabled).toBe(false);
+      expect(syncBody.summary.time_machine.reason).toBe("time_machine_not_enabled");
+      expect(syncBody.summary.time_machine.request_id).toBe("req_tm403");
+
+      // Live synced rows store `live_plans` (not `plans`) so calibrated dashboard map curves never shift.
+      const liveFetchRow = store.records.find((r) => r.source === "keenable_fetch");
+      expect(liveFetchRow).toBeDefined();
+      const liveData = JSON.parse(String(liveFetchRow?.data_json));
+      expect("plans" in liveData).toBe(false);
+      expect(liveData.live_plans[0].price_cents).toBe(5);
+    },
+  );
 
   it("calls global fetch with unbound/globalThis receiver so Cloudflare Workers never throw Illegal invocation", async () => {
     const originalFetch = globalThis.fetch;
@@ -590,181 +602,184 @@ describe("market worker, Keenable integration, and Standard Webhooks", () => {
     }
   });
 
-  it("enriches market DB from post-simulation AgentRuns, discovers new rivals via Keenable, and returns causal insights", async () => {
-    const { db, store } = createMemoryMarketD1(true);
-    const mockFetch: typeof fetch = async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.endsWith("/v1/search")) {
-        return Response.json({
-          query: "Together AI AI image generation API pricing",
-          results: [
-            {
-              title: "Together AI Pricing — FLUX Image API",
-              url: "https://www.together.ai/pricing",
-              snippet: "FLUX.1 schnell and pro image generation starting at $0.02 per image.",
-            },
-          ],
-        });
-      }
-      if (url.endsWith("/v1/fetch")) {
-        return Response.json({
-          results: [
-            {
-              url: "https://www.together.ai/pricing",
-              title: "Together AI Pricing",
-              structured: {
-                currency: "USD",
-                headline_summary: "Pay-as-you-go FLUX image API at $0.02 per image.",
-                plans: [{ name: "FLUX.1 API", price_amount: 0.02, unit: "image" }],
+  it.runIf(LUMENFRAME)(
+    "enriches market DB from post-simulation AgentRuns, discovers new rivals via Keenable, and returns causal insights",
+    async () => {
+      const { db, store } = createMemoryMarketD1(true);
+      const mockFetch: typeof fetch = async (input) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/v1/search")) {
+          return Response.json({
+            query: "Together AI AI image generation API pricing",
+            results: [
+              {
+                title: "Together AI Pricing — FLUX Image API",
+                url: "https://www.together.ai/pricing",
+                snippet: "FLUX.1 schnell and pro image generation starting at $0.02 per image.",
               },
-            },
-          ],
-        });
-      }
-      if (url.endsWith("/v1/time-machine/fetch")) {
-        return Response.json({
-          as_of: "2026-11-15T00:00:00Z",
-          results: [
-            {
-              url: "https://www.together.ai/pricing",
-              status: "ok",
-              acquired_at: "2026-11-14T10:00:00Z",
-              title: "Together AI Pricing (Nov)",
-              content: "FLUX.1 API $0.03 per image pay as you go.",
-            },
-          ],
-        });
-      }
-      throw new Error(`Unexpected URL in enrich test: ${url}`);
-    };
-
-    const handler = createMarketHandler({ fetchFn: mockFetch });
-    const env: Env = { DB: db, KEENABLE_API_KEY: "keen_test_key_do_not_log" };
-
-    const sampleRuns = [
-      {
-        id: "run_101",
-        experiment_id: "exp_live01",
-        variant_id: "var_credits390",
-        agent: {
-          persona_id: "indie_dev",
-          persona_label: "Solo developer",
-          prompt_variant: 0,
-          model: "verda-qwen",
-          budget_cents: 1000,
-        },
-        mission: "Generate 10 hero images.",
-        sandbox_id: "sbx_1",
-        started_at: "2026-12-04T09:00:00Z",
-        ended_at: "2026-12-04T09:01:00Z",
-        outcome: "bought_target",
-        chosen_vendor: "LumenFrame",
-        reason: "Credit pack fit my budget.",
-        vendors_seen: ["LumenFrame", "fal.ai"],
-        mentions_test: false,
-        tokens_in: 5000,
-        tokens_out: 400,
-        cost_cents: 1,
-        trace_url: null,
-      },
-      {
-        id: "run_102",
-        experiment_id: "exp_live01",
-        variant_id: "var_sub1200",
-        agent: {
-          persona_id: "agency",
-          persona_label: "Agency dev",
-          prompt_variant: 1,
-          model: "verda-qwen",
-          budget_cents: 1000,
-        },
-        mission: "Generate 10 hero images.",
-        sandbox_id: "sbx_2",
-        started_at: "2026-12-04T09:00:00Z",
-        ended_at: "2026-12-04T09:01:00Z",
-        outcome: "bought_competitor",
-        chosen_vendor: "Together AI",
-        reason: "Together AI charges $0.02/image with no monthly subscription.",
-        vendors_seen: ["LumenFrame", "Together AI", "fal.ai"],
-        mentions_test: false,
-        tokens_in: 5200,
-        tokens_out: 450,
-        cost_cents: 1,
-        trace_url: null,
-      },
-      {
-        id: "run_103",
-        experiment_id: "exp_live01",
-        variant_id: "var_sub1200",
-        agent: {
-          persona_id: "indie_dev",
-          persona_label: "Solo developer",
-          prompt_variant: 2,
-          model: "verda-llama",
-          budget_cents: 800,
-        },
-        mission: "Generate 6 hero images.",
-        sandbox_id: "sbx_3",
-        started_at: "2026-12-04T09:00:00Z",
-        ended_at: "2026-12-04T09:01:00Z",
-        outcome: "bought_competitor",
-        chosen_vendor: "Together AI",
-        reason: "Cheaper pay-as-you-go rate than €12/month.",
-        vendors_seen: ["LumenFrame", "Together AI"],
-        mentions_test: false,
-        tokens_in: 4900,
-        tokens_out: 390,
-        cost_cents: 1,
-        trace_url: null,
-      },
-    ];
-
-    const res = await handler.fetch(
-      new Request("https://market.example/api/enrich-from-runs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ runs: sampleRuns }),
-      }),
-      env,
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      ok: boolean;
-      summary: {
-        total_runs: number;
-        bought_target: number;
-        bought_competitor: number;
-        new_competitors_discovered: number;
-        new_records_written: number;
+            ],
+          });
+        }
+        if (url.endsWith("/v1/fetch")) {
+          return Response.json({
+            results: [
+              {
+                url: "https://www.together.ai/pricing",
+                title: "Together AI Pricing",
+                structured: {
+                  currency: "USD",
+                  headline_summary: "Pay-as-you-go FLUX image API at $0.02 per image.",
+                  plans: [{ name: "FLUX.1 API", price_amount: 0.02, unit: "image" }],
+                },
+              },
+            ],
+          });
+        }
+        if (url.endsWith("/v1/time-machine/fetch")) {
+          return Response.json({
+            as_of: "2026-11-15T00:00:00Z",
+            results: [
+              {
+                url: "https://www.together.ai/pricing",
+                status: "ok",
+                acquired_at: "2026-11-14T10:00:00Z",
+                title: "Together AI Pricing (Nov)",
+                content: "FLUX.1 API $0.03 per image pay as you go.",
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected URL in enrich test: ${url}`);
       };
-      insights: Array<{
-        vendor_name: string;
-        discovered_now: boolean;
-        chosen_count: number;
-        latest_pricing: { price_cents: number; source: string } | null;
-      }>;
-    };
 
-    expect(body.ok).toBe(true);
-    expect(body.summary.total_runs).toBe(3);
-    expect(body.summary.bought_target).toBe(1);
-    expect(body.summary.bought_competitor).toBe(2);
-    expect(body.summary.new_competitors_discovered).toBe(1);
-    expect(body.summary.new_records_written).toBe(2);
+      const handler = createMarketHandler({ fetchFn: mockFetch });
+      const env: Env = { DB: db, KEENABLE_API_KEY: "keen_test_key_do_not_log" };
 
-    const together = body.insights.find((i) => i.vendor_name === "Together AI");
-    expect(together?.discovered_now).toBe(true);
-    expect(together?.chosen_count).toBe(2);
-    expect(together?.latest_pricing?.price_cents).toBe(2);
-    expect(together?.latest_pricing?.source).toBe("keenable_fetch");
+      const sampleRuns = [
+        {
+          id: "run_101",
+          experiment_id: "exp_live01",
+          variant_id: "var_credits390",
+          agent: {
+            persona_id: "indie_dev",
+            persona_label: "Solo developer",
+            prompt_variant: 0,
+            model: "verda-qwen",
+            budget_cents: 1000,
+          },
+          mission: "Generate 10 hero images.",
+          sandbox_id: "sbx_1",
+          started_at: "2026-12-04T09:00:00Z",
+          ended_at: "2026-12-04T09:01:00Z",
+          outcome: "bought_target",
+          chosen_vendor: "LumenFrame",
+          reason: "Credit pack fit my budget.",
+          vendors_seen: ["LumenFrame", "fal.ai"],
+          mentions_test: false,
+          tokens_in: 5000,
+          tokens_out: 400,
+          cost_cents: 1,
+          trace_url: null,
+        },
+        {
+          id: "run_102",
+          experiment_id: "exp_live01",
+          variant_id: "var_sub1200",
+          agent: {
+            persona_id: "agency",
+            persona_label: "Agency dev",
+            prompt_variant: 1,
+            model: "verda-qwen",
+            budget_cents: 1000,
+          },
+          mission: "Generate 10 hero images.",
+          sandbox_id: "sbx_2",
+          started_at: "2026-12-04T09:00:00Z",
+          ended_at: "2026-12-04T09:01:00Z",
+          outcome: "bought_competitor",
+          chosen_vendor: "Together AI",
+          reason: "Together AI charges $0.02/image with no monthly subscription.",
+          vendors_seen: ["LumenFrame", "Together AI", "fal.ai"],
+          mentions_test: false,
+          tokens_in: 5200,
+          tokens_out: 450,
+          cost_cents: 1,
+          trace_url: null,
+        },
+        {
+          id: "run_103",
+          experiment_id: "exp_live01",
+          variant_id: "var_sub1200",
+          agent: {
+            persona_id: "indie_dev",
+            persona_label: "Solo developer",
+            prompt_variant: 2,
+            model: "verda-llama",
+            budget_cents: 800,
+          },
+          mission: "Generate 6 hero images.",
+          sandbox_id: "sbx_3",
+          started_at: "2026-12-04T09:00:00Z",
+          ended_at: "2026-12-04T09:01:00Z",
+          outcome: "bought_competitor",
+          chosen_vendor: "Together AI",
+          reason: "Cheaper pay-as-you-go rate than €12/month.",
+          vendors_seen: ["LumenFrame", "Together AI"],
+          mentions_test: false,
+          tokens_in: 4900,
+          tokens_out: 390,
+          cost_cents: 1,
+          trace_url: null,
+        },
+      ];
 
-    // LumenFrame (the target) must never be added to market_competitors.
-    expect(store.competitors.some((c) => String(c.name).toLowerCase().includes("lumenframe"))).toBe(false);
+      const res = await handler.fetch(
+        new Request("https://market.example/api/enrich-from-runs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ runs: sampleRuns }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        ok: boolean;
+        summary: {
+          total_runs: number;
+          bought_target: number;
+          bought_competitor: number;
+          new_competitors_discovered: number;
+          new_records_written: number;
+        };
+        insights: Array<{
+          vendor_name: string;
+          discovered_now: boolean;
+          chosen_count: number;
+          latest_pricing: { price_cents: number; source: string } | null;
+        }>;
+      };
 
-    // GET /api/insights reflects the newly discovered swarm competitor.
-    const insightsRes = await handler.fetch(new Request("https://market.example/api/insights"), env);
-    expect(insightsRes.status).toBe(200);
-    const insightsJson = (await insightsRes.json()) as { swarm_discovered_count: number };
-    expect(insightsJson.swarm_discovered_count).toBe(1);
-  });
+      expect(body.ok).toBe(true);
+      expect(body.summary.total_runs).toBe(3);
+      expect(body.summary.bought_target).toBe(1);
+      expect(body.summary.bought_competitor).toBe(2);
+      expect(body.summary.new_competitors_discovered).toBe(1);
+      expect(body.summary.new_records_written).toBe(2);
+
+      const together = body.insights.find((i) => i.vendor_name === "Together AI");
+      expect(together?.discovered_now).toBe(true);
+      expect(together?.chosen_count).toBe(2);
+      expect(together?.latest_pricing?.price_cents).toBe(2);
+      expect(together?.latest_pricing?.source).toBe("keenable_fetch");
+
+      // LumenFrame (the target) must never be added to market_competitors.
+      expect(store.competitors.some((c) => String(c.name).toLowerCase().includes("lumenframe"))).toBe(false);
+
+      // GET /api/insights reflects the newly discovered swarm competitor.
+      const insightsRes = await handler.fetch(new Request("https://market.example/api/insights"), env);
+      expect(insightsRes.status).toBe(200);
+      const insightsJson = (await insightsRes.json()) as { swarm_discovered_count: number };
+      expect(insightsJson.swarm_discovered_count).toBe(1);
+    },
+  );
 });

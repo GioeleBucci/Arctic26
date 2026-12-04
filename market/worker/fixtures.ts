@@ -1,4 +1,5 @@
 import { Competitor, MarketRecord } from "@arctic/contracts";
+import { ACTIVE_MARKET } from "@arctic/contracts/market-profile";
 
 export const CONTROLLED_DEMO_COMPETITOR_ID = "cmp_novapulse";
 
@@ -30,50 +31,9 @@ export const DEFAULT_DEMO_COMPETITOR_STATE: DemoCompetitorState = {
   updated_at: "2026-12-02T12:00:00+02:00",
 };
 
-const RAW_COMPETITORS: Competitor[] = [
-  {
-    id: "cmp_falai",
-    name: "fal.ai",
-    homepage: "https://fal.ai",
-    pricing_url: "https://fal.ai/pricing",
-    category: "image_generation",
-  },
-  {
-    id: "cmp_replicate",
-    name: "Replicate",
-    homepage: "https://replicate.com",
-    pricing_url: "https://replicate.com/pricing",
-    category: "image_generation",
-  },
-  {
-    id: "cmp_recraft",
-    name: "Recraft",
-    homepage: "https://www.recraft.ai",
-    pricing_url: "https://www.recraft.ai/pricing",
-    category: "image_generation",
-  },
-  {
-    id: "cmp_ideogram",
-    name: "Ideogram",
-    homepage: "https://ideogram.ai",
-    pricing_url: "https://about.ideogram.ai/api-pricing",
-    category: "image_generation",
-  },
-  {
-    id: "cmp_bfl",
-    name: "Black Forest Labs",
-    homepage: "https://bfl.ai",
-    pricing_url: "https://docs.bfl.ml/pricing",
-    category: "image_generation",
-  },
-  {
-    id: CONTROLLED_DEMO_COMPETITOR_ID,
-    name: "NovaPulse AI (Controlled Demo)",
-    homepage: "https://arctic26-market.derewah.workers.dev/demo-competitor",
-    pricing_url: "https://arctic26-market.derewah.workers.dev/demo-competitor/pricing",
-    category: "image_generation",
-  },
-];
+const RAW_COMPETITORS: Competitor[] = ACTIVE_MARKET.competitors.map(
+  ({ logo: _logo, ...competitor }) => competitor,
+);
 
 const RAW_FIXTURE_RECORDS: MarketRecord[] = [
   {
@@ -256,4 +216,10 @@ const RAW_FIXTURE_RECORDS: MarketRecord[] = [
 ];
 
 export const SEED_COMPETITORS: Competitor[] = RAW_COMPETITORS.map((c) => Competitor.parse(c));
-export const FIXTURE_MARKET_RECORDS: MarketRecord[] = RAW_FIXTURE_RECORDS.map((r) => MarketRecord.parse(r));
+
+const seededIds = new Set(SEED_COMPETITORS.map((c) => c.id));
+
+/** The hand-written LumenFrame timeline. Another profile's competitors have no fixture history. */
+export const FIXTURE_MARKET_RECORDS: MarketRecord[] = RAW_FIXTURE_RECORDS.filter((r) =>
+  seededIds.has(r.competitor_id),
+).map((r) => MarketRecord.parse(r));

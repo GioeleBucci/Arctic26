@@ -1,4 +1,11 @@
-import { type Competitor, MarketRecord, type MarketRecordKind, type MarketSource } from "@arctic/contracts";
+import {
+  ACTIVE_PRODUCT,
+  type Competitor,
+  MarketRecord,
+  type MarketRecordKind,
+  type MarketSource,
+} from "@arctic/contracts";
+import { ACTIVE_MARKET } from "@arctic/contracts/market-profile";
 import {
   deleteTriggerFallbackRecords,
   makeContractId,
@@ -48,19 +55,27 @@ interface ParsedPlan {
   billing_period?: "month" | "year";
 }
 
+const UNIT = ACTIVE_PRODUCT.product.unit;
+const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** "150 images", "300 generations", or the active profile's own unit, such as "600 audio minutes". */
+const BUNDLE_RE = new RegExp(
+  `(\\d+)\\s*(?:images?|generations?|outputs?|${escapeRe(UNIT.plural)}|${escapeRe(UNIT.singular)})`,
+  "i",
+);
+
 function normalizeExtractedPlan(name: string, priceCents: number, rawUnit: string): ParsedPlan | null {
   if (!Number.isInteger(priceCents) || priceCents <= 0) {
     return null;
   }
   const u = rawUnit.trim().toLowerCase();
-  const bundleMatch = /(\d+)\s*(?:images?|generations?|outputs?)/i.exec(u);
+  const bundleMatch = BUNDLE_RE.exec(u);
   if (bundleMatch?.[1]) {
     const count = Number(bundleMatch[1]);
     if (count > 1) {
       return {
         name,
         price_cents: priceCents,
-        unit: `${count} images`,
+        unit: `${count} ${UNIT.plural}`,
         units_included: count,
       };
     }
@@ -302,9 +317,7 @@ export async function syncMarketHistory(
     const pages = await keenable.fetchPages({
       urls: pricingTargets.map((c) => c.pricing_url),
       schema: keenable.hasApiKey ? PRICING_EXTRACTION_SCHEMA : undefined,
-      prompt: keenable.hasApiKey
-        ? undefined
-        : "List the developer API image generation prices on this page with plan name, numeric price in USD or EUR, and unit (per image, megapixel, or month).",
+      prompt: keenable.hasApiKey ? undefined : ACTIVE_MARKET.pricing_prompt,
       maxChars: 15000,
       maxAgeHours: 24,
     });
@@ -330,12 +343,7 @@ export async function syncMarketHistory(
 
   // 2. Qualitative competitor history (launches, new models, pricing news) via Keenable Search.
   if (options.includeSearch !== false) {
-    const queries = [
-      "fal.ai OR Replicate FLUX image generation API pricing announcement",
-      "Recraft V3 OR Black Forest Labs FLUX 1.1 API launch pricing",
-      "Ideogram API pricing release image generation",
-    ];
-    for (const query of queries) {
+    for (const query of ACTIVE_MARKET.search_queries) {
       try {
         const searchRes = await keenable.search({
           query,

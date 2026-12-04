@@ -1,3 +1,5 @@
+import { ACTIVE_PRODUCT } from "@arctic/contracts";
+
 export const DEFAULT_KEENABLE_API_URL = "https://api.keenable.ai";
 export const DEFAULT_KEENABLE_SELECT_MCP_URL = "https://select.keenable.ai/mcp";
 export const KEENABLE_APP_TITLE = "shadow-market-competitor-history";
@@ -182,6 +184,8 @@ export class KeenableApiError extends Error {
   }
 }
 
+const UNIT = ACTIVE_PRODUCT.product.unit;
+
 /** Pricing output schema compatible with Keenable's strict JSON Schema subset (no $ref/additionalProperties). */
 export const PRICING_EXTRACTION_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -203,7 +207,7 @@ export const PRICING_EXTRACTION_SCHEMA: Record<string, unknown> = {
           },
           unit: {
             type: "string",
-            description: "Billing unit such as image, megapixel, month, or 100 images",
+            description: `Billing unit such as ${UNIT.singular}, month, or 100 ${UNIT.plural}`,
           },
         },
         required: ["name", "price_amount", "unit"],

@@ -1,4 +1,5 @@
 import { Competitor, MarketRecord, type MarketRecordKind, type MarketSource } from "@arctic/contracts";
+import { ACTIVE_MARKET } from "@arctic/contracts/market-profile";
 import {
   DEFAULT_DEMO_COMPETITOR_STATE,
   type DemoCompetitorState,
@@ -159,15 +160,17 @@ export async function listCompetitors(
     }
     const competitors: Competitor[] = [];
     for (const row of rows) {
-      competitors.push(
-        Competitor.parse({
-          id: row.id,
-          name: row.name,
-          homepage: row.homepage,
-          pricing_url: row.pricing_url ?? null,
-          category: row.category,
-        }),
-      );
+      const parsed = Competitor.parse({
+        id: row.id,
+        name: row.name,
+        homepage: row.homepage,
+        pricing_url: row.pricing_url ?? null,
+        category: row.category,
+      });
+      if (parsed.category === ACTIVE_MARKET.category) competitors.push(parsed);
+    }
+    if (competitors.length === 0) {
+      return { competitors: SEED_COMPETITORS, fallback: true };
     }
     return { competitors, fallback: false };
   } catch {
@@ -192,6 +195,16 @@ export async function upsertCompetitor(db: D1Database, competitor: Competitor): 
   return parsed;
 }
 
+/** Competitors stored for another product category, for example seed rows left from another profile. */
+async function foreignCompetitorIds(db: D1Database): Promise<Set<string>> {
+  const res = await db.prepare("SELECT * FROM market_competitors ORDER BY id ASC").all();
+  const ids = new Set<string>();
+  for (const row of res.results ?? []) {
+    if (row.category !== ACTIVE_MARKET.category) ids.add(String(row.id));
+  }
+  return ids;
+}
+
 export async function listMarketRecords(
   db: D1Database | undefined,
   filters: RecordFilterOptions = {},
@@ -205,8 +218,10 @@ export async function listMarketRecords(
     if (rows.length === 0) {
       return { records: filterMarketRecords(FIXTURE_MARKET_RECORDS, filters), dbFallback: true };
     }
+    const foreign = await foreignCompetitorIds(db);
     const parsedRecords: MarketRecord[] = [];
     for (const row of rows) {
+      if (foreign.has(String(row.competitor_id))) continue;
       parsedRecords.push(
         MarketRecord.parse({
           id: row.id,

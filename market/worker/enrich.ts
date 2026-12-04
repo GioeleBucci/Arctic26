@@ -1,4 +1,5 @@
 import { AgentRun, Competitor, MarketRecord } from "@arctic/contracts";
+import { ACTIVE_MARKET } from "@arctic/contracts/market-profile";
 import {
   listCompetitors,
   listMarketRecords,
@@ -11,7 +12,7 @@ import { CONTROLLED_DEMO_COMPETITOR_ID } from "./fixtures.ts";
 import { type KeenableClient, PRICING_EXTRACTION_SCHEMA } from "./keenable.ts";
 import { extractPricesFromMarkdown, toIntegerCents } from "./sync.ts";
 
-const DEFAULT_TARGET_TOKENS = ["lumenframe", "generative.derewah.workers.dev", "target (fixture)", "target"];
+const DEFAULT_TARGET_TOKENS = ACTIVE_MARKET.target_tokens;
 
 export interface EnrichFromRunsRequest {
   runs: AgentRun[];
@@ -262,7 +263,7 @@ export async function enrichMarketFromAgentRuns(params: {
     if (!matched && newCompetitorsDiscovered < maxNewVendors) {
       try {
         const searchRes = await params.keenable.search({
-          query: `${tally.displayName} AI image generation API pricing`,
+          query: ACTIVE_MARKET.discovery_query.replaceAll("{name}", tally.displayName),
           maxResults: 4,
           snippetMaxLength: 280,
         });
@@ -273,7 +274,7 @@ export async function enrichMarketFromAgentRuns(params: {
             name: tally.displayName,
             homepage: urls.homepage,
             pricing_url: urls.pricingUrl,
-            category: "image_generation",
+            category: ACTIVE_MARKET.category,
           });
           await upsertCompetitor(params.db, newComp);
           competitors.push(newComp);
@@ -285,9 +286,7 @@ export async function enrichMarketFromAgentRuns(params: {
           const fetched = await params.keenable.fetchPages({
             urls: [urls.pricingUrl],
             schema: params.keenable.hasApiKey ? PRICING_EXTRACTION_SCHEMA : undefined,
-            prompt: params.keenable.hasApiKey
-              ? undefined
-              : "Extract the developer API pricing plans for image generation with numeric USD or EUR price and unit (per image, megapixel, or month).",
+            prompt: params.keenable.hasApiKey ? undefined : ACTIVE_MARKET.pricing_prompt,
             maxChars: 12000,
             maxAgeHours: 24,
           });

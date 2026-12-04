@@ -13,6 +13,11 @@ This database stays strictly out of the pricing loop. Buyer agents never read it
 share shifts on the dashboard after a run (70% baseline in October -> 40% after November competitor
 launches and price cuts -> recovery in December).
 
+The competitors, Keenable search queries, keyless pricing prompt, discovery query and target tokens
+come from the active market profile (`@arctic/contracts/market-profile`, `profiles/<slug>/market.json`).
+Reads skip competitors stored under another category. The fixture timeline and NovaPulse stay
+LumenFrame-only.
+
 ## This folder owns
 
 - The Keenable integration (`worker/keenable.ts`, `worker/sync.ts`, `worker/monitors.ts`):
