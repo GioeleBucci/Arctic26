@@ -14,6 +14,10 @@ export type AgentProfile = z.infer<typeof AgentProfile>;
 export const Outcome = z.enum(["bought_target", "bought_competitor", "built_it_myself", "gave_up", "error"]);
 export type Outcome = z.infer<typeof Outcome>;
 
+/** How the agent reached a checkout: a documented checkout API call, or clicking through web pages. */
+export const CheckoutPath = z.enum(["agent_api", "browser"]);
+export type CheckoutPath = z.infer<typeof CheckoutPath>;
+
 /** One buyer agent working through its mission. Written by the swarm workstream. */
 export const AgentRun = z.object({
   id: Id("run"),
@@ -37,5 +41,9 @@ export const AgentRun = z.object({
   tokens_out: z.number().int().nonnegative(),
   cost_cents: z.number().int().nonnegative(),
   trace_url: z.string().nullable(),
+  /** How the agent reached checkout. Absent on runs recorded before this field existed. */
+  checkout_path: CheckoutPath.nullable().optional(),
+  /** True when the agent's reasoning credits an agent-ready checkout. Absent on older runs. */
+  cites_agent_ready: z.boolean().optional(),
 });
 export type AgentRun = z.infer<typeof AgentRun>;

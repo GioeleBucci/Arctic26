@@ -22,7 +22,9 @@
     "tokens_in": 18200,
     "tokens_out": 2100,
     "cost_cents": 3,
-    "trace_url": null
+    "trace_url": null,
+    "checkout_path": "agent_api",
+    "cites_agent_ready": true
   },
   {
     "id": "run_a2",

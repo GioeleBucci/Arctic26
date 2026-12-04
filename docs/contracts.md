@@ -5,14 +5,15 @@ who writes each type and who reads it. To change a type, follow the `change-a-co
 
 ## Who writes what
 
-| Type                                                                                         | Written by      | Read by         | File                |
-| -------------------------------------------------------------------------------------------- | --------------- | --------------- | ------------------- |
-| `Experiment`, `Variant`                                                                      | swarm           | mock, dashboard | `src/experiment.ts` |
-| `AgentRun`                                                                                   | swarm           | dashboard       | `src/swarm.ts`      |
-| `Purchase`                                                                                   | mock            | dashboard       | `src/purchase.ts`   |
-| `Competitor`                                                                                 | market          | dashboard       | `src/market.ts`     |
-| `MarketRecord`                                                                               | market          | dashboard       | `src/market.ts`     |
-| `ActiveSitePrice`, `ApplyPriceRequest`, `ApplyPriceResponse`, `PricingAgentDecisionResponse` | mock, dashboard | mock, dashboard | `src/pricing.ts`    |
+| Type                                                                                         | Written by      | Read by                  | File                |
+| -------------------------------------------------------------------------------------------- | --------------- | ------------------------ | ------------------- |
+| `Experiment`, `Variant`                                                                      | swarm           | mock, dashboard          | `src/experiment.ts` |
+| `AgentRun`                                                                                   | swarm           | dashboard                | `src/swarm.ts`      |
+| `Purchase`                                                                                   | mock            | dashboard                | `src/purchase.ts`   |
+| `Competitor`                                                                                 | market          | dashboard                | `src/market.ts`     |
+| `MarketRecord`                                                                               | market          | dashboard                | `src/market.ts`     |
+| `ActiveSitePrice`, `ApplyPriceRequest`, `ApplyPriceResponse`, `PricingAgentDecisionResponse` | mock, dashboard | mock, dashboard          | `src/pricing.ts`    |
+| `AgentLiveState`, `LiveRoomInit`                                                             | swarm           | dashboard (via realtime) | `src/live.ts`       |
 
 Each type has a sample file in `packages/contracts/fixtures/`. The fixtures are fictional. The
 dashboard builds against them until the real sources are up. `mise run check` fails if a fixture stops
@@ -27,6 +28,9 @@ matching its schema.
    ▼                                ▼
  dashboard ◄──────────────────── reads all ◄──── market (Competitor, MarketRecord)
 ```
+
+Live agent state goes swarm → `realtime/` room → dashboard over WebSocket while agents work. See
+`docs/live-protocol.md`. `AgentRun` also carries `checkout_path` and `cites_agent_ready` (both optional).
 
 The market database feeds only the dashboard. It explains results after a run. It never reaches the
 agents.

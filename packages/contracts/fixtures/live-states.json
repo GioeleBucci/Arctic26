@@ -1,0 +1,52 @@
+[
+  {
+    "run_id": "run_a1",
+    "experiment_id": "exp_demo1",
+    "variant_id": "var_credits500",
+    "sandbox_id": null,
+    "model": "fixture-model",
+    "persona_id": "indie_dev",
+    "seq": 7,
+    "updated_at": "2026-12-03T12:02:10+02:00",
+    "phase": "checkout",
+    "step": 9,
+    "max_steps": 24,
+    "inclination": {
+      "vendor": "Target (fixture)",
+      "is_target": true,
+      "conviction": 0.8,
+      "source": "judge"
+    },
+    "considering": ["Target (fixture)", "PixelForge (fixture)"],
+    "last_action": "Requested checkout via API",
+    "checkout_path": "agent_api",
+    "cites_agent_ready": true,
+    "outcome": null,
+    "chosen_vendor": null
+  },
+  {
+    "run_id": "run_a2",
+    "experiment_id": "exp_demo1",
+    "variant_id": "var_sub1500",
+    "sandbox_id": null,
+    "model": "fixture-model",
+    "persona_id": "indie_dev",
+    "seq": 3,
+    "updated_at": "2026-12-03T12:01:40+02:00",
+    "phase": "comparing",
+    "step": 4,
+    "max_steps": 24,
+    "inclination": {
+      "vendor": "PixelForge (fixture)",
+      "is_target": false,
+      "conviction": 0.4,
+      "source": "heuristic"
+    },
+    "considering": ["PixelForge (fixture)", "Target (fixture)"],
+    "last_action": "Opened pixelforge.example/pricing",
+    "checkout_path": null,
+    "cites_agent_ready": false,
+    "outcome": null,
+    "chosen_vendor": null
+  }
+]
