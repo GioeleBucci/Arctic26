@@ -94,6 +94,13 @@ cd dashboard && pnpm exec wrangler d1 migrations apply arctic26 --remote && pnpm
 cd ../mock && pnpm run deploy
 ```
 
+## Deploy a fork for another product
+
+A fork benchmarks its own product from its own Cloudflare account. It deploys only what Boat agents and
+Creem must reach (storefront, live rooms, swarm) and runs the dashboard and market locally against the
+deployed D1 through wrangler remote bindings. The steps are in
+`.cursor/skills/run-on-your-product/SKILL.md`. Deploy workflows also run when `profiles/` changes.
+
 ## Local development
 
 `mise run dev` starts both: the dashboard with Vite (Worker and a local D1 inside), and the mock site

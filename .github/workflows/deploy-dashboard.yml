@@ -6,6 +6,7 @@ on:
     paths:
       - dashboard/**
       - packages/contracts/**
+      - profiles/**
       - db/**
       - pnpm-lock.yaml
       - mise.toml

@@ -1,29 +1,23 @@
 ---
-description: Splits dashboard/ into the fast real-time price map (/) and the live Boat + mock swarm runner (/simulation).
+description: Keeps dashboard/ one fast screen whose herding map never waits on live Boat swarm latency.
 globs: dashboard/**/*
 alwaysApply: false
 ---
 
-# Dashboard Surfaces: `/` vs `/simulation`
+# Dashboard: one screen, two speeds
 
-`dashboard/` has two distinct surfaces. Keep them decoupled.
-
-| Route         | Purpose                                                                          | Coupled to live Boat/mock? |
-| ------------- | -------------------------------------------------------------------------------- | -------------------------- |
-| `/`           | Fast, real-time interactive price topography, herding visualization and timeline | No (intentional)           |
-| `/simulation` | Control surface that launches the real Boat swarm against the mock product       | Yes (Boat + mock + Creem)  |
+`dashboard/` is one screen at `/`. It moves through phases: landing, setup, loading, running. There is no
+separate `/simulation` page; `/api/simulation/*` is only the Worker's proxy to the swarm.
 
 ## Rules
 
-- **Start the real Boat swarm from `/simulation`.** Wire Boat sandbox orchestration, mock product
-  target sessions (`LumenFrame`), `AgentRun` streaming and Creem `Purchase` webhook verification
-  inside `/simulation` (`dashboard/src/components/SimulationView.tsx` and `/api/simulation/*`).
-- **Keep `/` fast and real-time.** `/` runs a 60fps monochrome herding map fed by collected prices,
-  competitor history and saved/fixture distributions. Never block `/` on live Boat sandboxes or
-  network round-trips.
-- **Strict 1:1 coherence between `/` and `/simulation` is NOT mandatory.** `/` exists to make price
-  dynamics, competitor movement and market cut legible in real time. Do not force live Boat calls
-  into `/` if it risks latency, jitter or breaking the visual demo.
-- **Stay honest.** Label fixture data and unverified Creem purchases clearly on both routes.
+- **Keep the map fast.** The 60fps monochrome herding map runs on collected prices, competitor history
+  and the live room. Never block it on Boat sandboxes or network round-trips.
+- **Start the real swarm through the proxy.** Launching Boat agents, reading `AgentRun` traces and Creem
+  purchases goes through `/api/simulation/*` and `/api/run`, never through direct calls to other Workers
+  from the browser.
+- **Product words come from the profile.** The product name, unit, currency, axes and logos come from
+  `src/data/product.ts`, which reads the active product profile. LumenFrame must render exactly as before.
+- **Stay honest.** Label fixture data and unverified Creem purchases clearly.
 - **Respect workstream boundaries.** Share data with `swarm/`, `mock/` and `market/` only through
   `@arctic/contracts`, HTTP endpoints or the shared D1 `DB` binding. Never import across folders.

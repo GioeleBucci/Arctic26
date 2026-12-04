@@ -6,6 +6,7 @@ on:
     paths:
       - mock/**
       - packages/contracts/**
+      - profiles/**
       - db/**
       - pnpm-lock.yaml
       - mise.toml

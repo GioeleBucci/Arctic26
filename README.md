@@ -5,152 +5,168 @@
 <h1 align="center">CALIBRE</h1>
 
 <p align="center">
-  <strong>Find your clearing price before AI agents arrive.</strong><br />
-  Sim2Real pricing experiments for autonomous buyer agents — built with Creem, Keenable, Boat, and Verda.
+  <strong>Find your price before AI agents arrive.</strong><br />
+  A swarm of autonomous buyer agents shops for your product on the open web, compares it with your
+  competitors, and pays through a real Creem checkout. You learn which price and pricing model agents choose.
 </p>
 
 <p align="center">
-  <a href="https://arctic26-dashboard.derewah.workers.dev/"><strong>Live Demo →</strong></a>
+  <a href="https://arctic26-dashboard.derewah.workers.dev/"><strong>Live demo</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://generative.derewah.workers.dev/"><strong>Target Product (LumenFrame)</strong></a>
+  <a href="#run-it-on-your-product"><strong>Run it on your product</strong></a>
   &nbsp;·&nbsp;
-  <a href="docs/pitch/slides.html"><strong>Pitch Slides</strong></a>
+  <a href="https://generative.derewah.workers.dev/"><strong>Demo storefront</strong></a>
   &nbsp;·&nbsp;
-  <a href="docs/product.md"><strong>Product Spec</strong></a>
+  <a href="pitch/ground/slides.html"><strong>Pitch slides</strong></a>
 </p>
 
 <p align="center">
   <a href="https://arctic26-dashboard.derewah.workers.dev/">
-    <img src="docs/assets/calibre-hero.png" alt="CALIBRE hero landing screen" width="100%" />
+    <img src="docs/assets/calibre-hero.png" alt="CALIBRE landing page with a confirmed run: €0.038 per image, 25 Boat agents, 8 Creem webhooks" width="100%" />
   </a>
 </p>
 
 ---
 
-## The Idea
+## Why
 
-Your next customers are AI agents. They search the web, compare pricing pages, check their budget cap, and complete checkout in seconds. You get one guess at a price — and you never learn which price or billing model would have won the agents that walked away.
+Your next customers are AI agents. They search, compare pricing pages, check their budget and pay in
+seconds. You get one guess at a price, and you never learn which price would have won the agents that
+left.
 
-**CALIBRE** sends a blind swarm of autonomous buyer agents at your product before real customers arrive:
+An agent buyer is a buyer you can copy. CALIBRE sends a swarm of them at your product before the real
+ones arrive. They are the same kind of agent as your future customers, and they pay through the same
+Creem checkout, so what you learn in the swarm holds in production. We call it **Sim2Real with zero gap**.
 
-- **Zero-gap Sim2Real:** Our test buyers are the same kind of LLM agents as your real customers, paying through the same **Creem** checkout. Every confirmed order on screen comes from a verified Creem webhook.
-- **Blind, unbiased A/B tests:** Each experiment tests fixed-price variants (credits, usage, one-time, or monthly subscription). Agents receive a mission, a persona, a spending cap, and plain web search — never the target product's name and never a hint that they are in a test.
-- **Competitor memory out of the loop:** **Keenable** tracks real rival pricing pages, launches, and price cuts over time so you can see _why_ agent market share shifted without leaking competitor history into buyer prompts.
+Built at **Arctic 26** for the **Keenable × Creem** track, with **Boat** sandboxes and **Verda** models.
 
-Built at **Arctic 26** for the **Keenable × Creem** track, powered by **Boat** sandboxes and **Verda** open-weight inference.
+## Run it on your product
 
----
+Click **Run on your product** on the [dashboard](https://arctic26-dashboard.derewah.workers.dev/), pick your
+coding agent (Cursor, Codex, Claude Code, Claude, Copilot, VS Code, Warp), and press Enter. Or point any
+agent at this repository and say "run Calibre on my product".
 
-## Product Tour
+<img src="docs/assets/calibre-run-on-your-product.png" alt="The Run on your product button with its menu of coding agents" width="100%" />
 
-### 1. Live Price Topography & Herding Map
+The agent follows [`run-on-your-product`](.cursor/skills/run-on-your-product/SKILL.md), a skill in this
+repo (Claude Code finds it in `.claude/skills/` too):
 
-Watch your offer explore price-per-image and pack-size space while autonomous buyer agents herd toward the best value across live competitors (`Black Forest Labs`, `fal.ai`, `Ideogram`, `NovaPulse AI`, `Recraft`, `Replicate`). Switch billing models (`Credits`, `Usage`, `One-Time`, `Monthly`), pan and zoom the map, hover overlapping rivals to inspect them, or drag **LumenFrame** directly to test counterfactual prices.
+1. **Interview.** It asks what your product is, what one unit of it is, who buys it and your current
+   plans. It can also find your plans on your website.
+2. **Keys.** It asks for Verda, Boat, Keenable and Creem test-mode keys, and a Cloudflare login. It can
+   create a Creem test store for you with one API call. Keys stay in `.env` and Wrangler secrets.
+3. **Competitors.** It researches your competitors and their prices with Keenable.
+4. **Profile.** It writes `profiles/<your-product>/`: buyer prompts, personas, missions, the prices to
+   test, storefront copy and the dashboard's axes. Nothing else in the code changes.
+5. **Deploy.** It deploys only what the agents must reach (storefront, live rooms, swarm) to your
+   Cloudflare account and registers the Creem webhook.
+6. **Run.** It starts the dashboard on your machine and runs one agent end to end, then 25 or 50.
 
-<img src="docs/assets/calibre-map.png" alt="CALIBRE live herding topography map" width="100%" />
+When a run is confirmed, the winning price goes live on Creem and on the storefront, and to your own
+endpoint if you set `offer.price_hook_url`.
 
-### 2. Historical Timeline & Competitor Price Shocks
+## How the swarm works
 
-Pull up the **History** drawer to scrub across months of competitor pricing moves captured by Keenable, visualize dashed rival movement trails, and trigger live competitor price-cut events to watch the swarm re-optimize in response.
+```mermaid
+flowchart LR
+  P[Product profile] --> S[Swarm]
+  S -- "one VM per agent" --> B[Boat sandboxes]
+  B -- "LLM" --> V[Verda models]
+  B -- "web search" --> K[Keenable]
+  B -- "shops and pays" --> M[Storefront + Creem test checkout]
+  M -- "signed webhook" --> D[(D1)]
+  B -- "live state" --> R[Live rooms]
+  R --> UI[Dashboard]
+  D --> UI
+  KH[Keenable competitor history] --> UI
+```
 
-<img src="docs/assets/calibre-history.png" alt="CALIBRE historical timeline and competitor price trails" width="100%" />
+1. **An experiment** has a few fixed-price variants: credits, one-time, monthly or usage. Each agent lands
+   on one at random from a seed. Prices are never tailored to an agent.
+2. **Each agent** runs in its own Boat Ubuntu sandbox with Chromium, on one of several Verda models. It gets
+   a persona, a budget, a mission and a paraphrase of the master prompt. Nobody tells it about the product
+   or that it is in a test.
+3. **It searches the open web** through Keenable. When its own query matches the product's category, the
+   storefront appears among the organic results, nothing more.
+4. **It compares and buys.** It reads pricing pages and pays on Creem's hosted checkout, or through the
+   storefront's agent-ready checkout API. Every purchase on screen is a Creem webhook with a valid signature.
+5. **You watch it live.** Each agent posts its phase, leaning and conviction to a PartyServer room. A cheap
+   judge model rates its leaning from its trace. The dashboard draws the herd as it moves.
+6. **The price calibrates.** The best variant goes live on Creem and the storefront. A pricing agent
+   explains the result with Keenable's competitor history, which never reaches the buyers.
 
-### 3. Live Swarm Telemetry & Real Creem Checkouts
+## The dashboard
 
-Scroll to `#telemetry` to inspect the 6-stage agent checkout funnel (`Searching → Comparing → Considering → Buying → Confirmed → Re-buying`), the tried-price ledger, verified D1 Creem orders, and streaming decision traces from real Verda-powered buyer runs.
+The herd on the price map: price per unit against pack size, with every competitor and the break-even
+curve for your costs.
 
-<img src="docs/assets/calibre-telemetry.png" alt="CALIBRE live swarm telemetry and checkout funnel" width="100%" />
+<img src="docs/assets/calibre-map.png" alt="The live price map with the herd converged on the calibrated offer" width="100%" />
 
----
+When the run is confirmed, the calibrated price and the rivals that won the other agents, with the
+reasons from Keenable's history.
 
-## Sponsor Stack
+<img src="docs/assets/calibre-calibrated.png" alt="The calibration popup: €0.038 per image, 53% of agents" width="100%" />
 
-| Sponsor      | Role in CALIBRE                                 | Live Integration                                                                                                                                |
-| ------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Creem**    | Merchant of record for every pricing variant    | Real `test-api.creem.io` products (`credits`, `one_time`, `subscription`, `usage`), hosted checkouts, and HMAC-verified webhooks stored in D1.  |
-| **Keenable** | Competitor history & live price-change monitors | Searches and parses rival pricing pages, stores dated `MarketRecord` history in D1, and delivers Standard Webhooks monitor alerts to `market/`. |
-| **Boat**     | Isolated per-agent Ubuntu sandboxes             | Forks clean `small` Ubuntu 24.04 VMs from a golden Playwright snapshot (`shadow-market-buyer-v1`) for browser-based checkout runs.              |
-| **Verda**    | Low-cost open-weight model inference            | Runs multi-model buyer swarms (`deepseek-4-1-flash-1017`, `glm-5-4`, `kimi-k3-1-pro`) with per-agent token and integer-cent cost tracking.      |
+Inside the swarm: progress, Creem-verified orders, units bought and tokens used.
 
----
+<img src="docs/assets/calibre-telemetry.png" alt="The checkout pipeline and the swarm counters: 25 of 25 runs, 8 Creem orders" width="100%" />
 
-## Live Deployments
+What the agents shop at: the storefront, here for the demo product LumenFrame, with the calibrated price live.
 
-| Surface                         | Workstream   | Worker               | URL                                                              |
-| ------------------------------- | ------------ | -------------------- | ---------------------------------------------------------------- |
-| **CALIBRE Dashboard**           | `dashboard/` | `arctic26-dashboard` | <https://arctic26-dashboard.derewah.workers.dev>                 |
-| **Target Product (LumenFrame)** | `mock/`      | `generative`         | <https://generative.derewah.workers.dev>                         |
-| **Competitor History API**      | `market/`    | `arctic26-market`    | <https://arctic26-market.derewah.workers.dev>                    |
-| **Buyer Swarm Runner**          | `swarm/`     | `arctic26-swarm`     | Internal Service Binding (`SWARM_SERVICE` → `/api/simulation/*`) |
+<img src="docs/assets/calibre-storefront.png" alt="The LumenFrame storefront pricing page" width="100%" />
 
----
+## Sponsor stack
 
-## Quick Start
+| Sponsor      | Role                                   | In the code                                                                                                     |
+| ------------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Creem**    | Merchant of record for every variant   | Test products per variant, hosted and API checkouts, HMAC-verified webhooks in D1, live price updates (`mock/`) |
+| **Keenable** | Agent web search and competitor memory | The buyers' `web_search`, plus competitor pricing, history and monitors (`swarm/`, `market/`)                   |
+| **Boat**     | One sandbox per buyer agent            | Forked from a golden Playwright snapshot, deleted after each run (`swarm/src/boat/`)                            |
+| **Verda**    | Open-weight models                     | Buyer agents across several models, the judge and the pricing agent, with token and cost tracking               |
 
-### Prerequisites
+## Repository
 
-Toolchain versions (Node, pnpm, Python, uv) are managed by [`mise`](https://mise.jdx.dev/).
+The product under test is data, not code: `profiles/<slug>/product.json` and `market.json`, selected in
+`profiles/active.ts`. The demo product is [`profiles/lumenframe`](profiles/lumenframe/), and
+[`profiles/example-transcription`](profiles/example-transcription/) shows a speech-to-text API priced
+per audio minute.
+
+| Path                                         | What it holds                                                                      |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [`profiles/`](profiles/)                     | Product profiles: everything specific to the product under test                    |
+| [`swarm/`](swarm/)                           | Experiments, the buyer agent loop, the Boat runner and the swarm Worker            |
+| [`mock/`](mock/)                             | The storefront agents shop at, its Creem checkout and webhook                      |
+| [`realtime/`](realtime/)                     | Live rooms (PartyServer) that carry each agent's state to the dashboard            |
+| [`market/`](market/)                         | The competitor history database, built with Keenable                               |
+| [`dashboard/`](dashboard/)                   | The dashboard: price map, live view, replays, pricing agent, "Run on your product" |
+| [`packages/contracts/`](packages/contracts/) | Shared zod schemas, including `ProductProfile` and `MarketProfile`, and fixtures   |
+| [`db/`](db/)                                 | Shared D1 migrations                                                               |
+| [`docs/`](docs/)                             | Product, demo, contracts, deploy, decisions and sponsor integration notes          |
+
+## Develop
+
+Toolchain versions come from [`mise`](https://mise.jdx.dev/).
 
 ```bash
 mise trust && mise install
-mise run setup
-mise run check
+mise run setup          # dependencies, git hooks, .env from .env.example
+mise run check          # supply-chain scan, boundaries, typecheck, lint, tests
+mise run local          # live rooms, swarm (one local agent) and dashboard on this machine
 ```
 
-Add your API keys to `.env` (never committed):
-
-- `VERDA_API_KEY` & `VERDA_BASE_URL=https://inference.verda.com/v1` — required to run live buyer agents.
-- `BOAT_API_KEY` & `BOAT_SNAPSHOT=shadow-market-buyer-v1` — optional, for isolated Boat VM browser runs.
-- `CREEM_API_KEY` (`creem_test_...`) & `CREEM_WEBHOOK_SECRET` — for live Creem test checkouts and webhook verification.
-- `KEENABLE_API_KEY` — for Keenable monitors and competitor sync.
-
-### Local Development
+`mise run local` needs only `VERDA_API_KEY`. Its single local agent reads pages and can call the
+checkout API, but it cannot pay a card form; Boat agents can. Run Boat agents from the dashboard or the
+CLI:
 
 ```bash
-# Start local dashboard + mock target product
-mise run dev
-
-# Start the local buyer swarm HTTP server on port 4002 (optional local fallback)
-node swarm/src/server/server.ts
-```
-
-### Running Buyer Swarms from the CLI
-
-```bash
-# Pure-HTTP mode (fast default, no VM boot)
-node --env-file=.env swarm/src/cli/run-experiment.ts \
-  --agents 5 \
-  --models kimi-k3-1-pro,deepseek-4-1-flash-1017 \
-  --seed 42
-
-# Isolated Boat VM mode (Playwright Chromium + real Creem test checkout)
 node --env-file=.env swarm/src/cli/run-experiment.ts --boat --agents 5 --seed 42
-
-# Build or refresh the golden Boat VM snapshot
-node --env-file=.env swarm/src/boat/snapshot.ts --name shadow-market-buyer-v1
 ```
 
----
+## Further reading
 
-## Repository Map
-
-| Path                                         | Ownership                                                                                                                               |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| [`dashboard/`](dashboard/)                   | CALIBRE web app, dithered herding topography map, timeline drawer, and Cloudflare Worker proxy (`SWARM_SERVICE` / `MOCK_SERVICE`).      |
-| [`swarm/`](swarm/)                           | Seeded A/B experiment scheduler, multi-model Verda buyer agent loop, Boat VM sandbox runner, and internal Cloudflare Worker.            |
-| [`mock/`](mock/)                             | LumenFrame generative image target product, per-variant A/B session binding, and verified Creem checkout & webhook handler.             |
-| [`market/`](market/)                         | Keenable-powered competitor pricing database, historical snapshots, and live monitor webhook ingestion.                                 |
-| [`packages/contracts/`](packages/contracts/) | Shared Zod schemas (`Experiment`, `Variant`, `AgentRun`, `Purchase`, `Competitor`, `MarketRecord`) and offline fixtures.                |
-| [`db/`](db/)                                 | Shared Cloudflare D1 SQL migrations (`db/migrations/`).                                                                                 |
-| [`docs/`](docs/)                             | Pitch deck ([`docs/pitch/slides.html`](docs/pitch/slides.html)), product spec, demo script, deploy guide, and sponsor integration docs. |
-
----
-
-## Further Reading
-
-- [`AGENTS.md`](AGENTS.md) — Engineering rules, workstream boundaries, and toolchain invariants.
-- [`docs/product.md`](docs/product.md) — Problem statement, Sim2Real thesis, and judge Q&A.
-- [`docs/demo.md`](docs/demo.md) — Stage pitch script and fallback checklist.
-- [`docs/deploy.md`](docs/deploy.md) — Cloudflare Workers, D1 migrations, and Service Bindings.
-- [`docs/integrations/`](docs/integrations/) — Live verification notes for Creem, Keenable, Boat, and Verda.
-- [`docs/journey.md`](docs/journey.md) — Build timeline from idea to prototype.
+- [`AGENTS.md`](AGENTS.md): rules for humans and coding agents, the workstreams and the product profile.
+- [`docs/product.md`](docs/product.md): the problem, the Sim2Real claim and the judges' questions.
+- [`docs/contracts.md`](docs/contracts.md): who writes and reads each shared shape.
+- [`docs/deploy.md`](docs/deploy.md): Workers, D1, service bindings, and deploying a fork.
+- [`docs/decisions/`](docs/decisions/): why the stack, storage, live rooms and product profile look as they do.
+- [`docs/integrations/`](docs/integrations/): what ran live against Creem, Keenable, Boat and Verda.

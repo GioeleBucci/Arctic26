@@ -3,7 +3,7 @@
 Round 1 is a 1:30 pitch. The final is 2:30. The submission needs a 2-minute video. Its brief, script and
 look live in `pitch/`.
 
-The slide deck is `docs/pitch/slides.html`. Open it in a browser. Arrow keys move, F goes fullscreen.
+The slide deck is `pitch/ground/slides.html`. Open it in a browser. Arrow keys move, F goes fullscreen.
 
 ## How it must feel
 

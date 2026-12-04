@@ -3,6 +3,11 @@
 This file tells humans and coding agents how to work in this repository. Read all of it before you
 change anything. Then read the `AGENTS.md` of the folder you work in, and its skill.
 
+> **Asked to run Calibre on someone's own product?** Follow
+> `.cursor/skills/run-on-your-product/SKILL.md` (also in `.claude/skills/`). It interviews the user,
+> collects the keys, writes a product profile in `profiles/`, deploys what agents must reach, and runs
+> the dashboard locally.
+
 This is a hackathon project (Arctic 26, Keenable × Creem track). The submission is due on
 2026-12-03 at 18:00 (UTC+2). New features stop at 16:30. Every choice favours a working demo.
 
@@ -39,6 +44,16 @@ the folder's `AGENTS.md` before you change anything in it.
 
 `packages/contracts` holds the shared data shapes. Workstreams share data only through it. See
 `docs/contracts.md` for who writes and who reads each shape.
+
+## The product profile
+
+Everything specific to the product under test lives in one folder, `profiles/<slug>/`:
+`product.json` (name, unit, buyer prompts, personas, missions, prices to test, storefront copy,
+dashboard axes) and `market.json` (competitors and Keenable queries). `profiles/active.ts` and
+`profiles/active-market.ts` select the folder. Code reads it through `ACTIVE_PRODUCT` and
+`@arctic/contracts/market-profile`; never hardcode a product name, unit or currency again. The swarm
+never imports the market profile (`mise run check` enforces it). LumenFrame is `profiles/lumenframe/`,
+and the demo depends on its exact values.
 
 ## How pricing experiments work
 
@@ -111,21 +126,22 @@ Read `docs/demo.md` for the script. The rules:
 
 ## Repository map
 
-| Path                 | What it holds                                                    |
-| -------------------- | ---------------------------------------------------------------- |
-| `mock/`              | Workstream 1. See `mock/AGENTS.md`.                              |
-| `swarm/`             | Workstream 2. See `swarm/AGENTS.md`.                             |
-| `market/`            | Workstream 3. See `market/AGENTS.md`.                            |
-| `dashboard/`         | Workstream 4. See `dashboard/AGENTS.md`.                         |
-| `pitch/`             | The demo video: brief, script and look. See `pitch/AGENTS.md`.   |
-| `realtime/`          | Workstream 5. See `realtime/AGENTS.md`.                          |
-| `packages/contracts` | Shared zod schemas and fictional fixtures. The only shared code. |
-| `db/`                | Shared D1 migrations. Each workstream owns its table prefix.     |
-| `.github/workflows/` | CI, and one deploy workflow per Worker (`docs/deploy.md`)        |
-| `.cursor/skills/`    | One skill per workstream, plus `change-a-contract`               |
-| `.cursor/rules/`     | The always-on workstream rule                                    |
-| `docs/`              | Product, demo, contracts, integrations, decisions, build journey |
-| `scripts/`           | Supply-chain scan and boundary check                             |
+| Path                 | What it holds                                                        |
+| -------------------- | -------------------------------------------------------------------- |
+| `mock/`              | Workstream 1. See `mock/AGENTS.md`.                                  |
+| `swarm/`             | Workstream 2. See `swarm/AGENTS.md`.                                 |
+| `market/`            | Workstream 3. See `market/AGENTS.md`.                                |
+| `dashboard/`         | Workstream 4. See `dashboard/AGENTS.md`.                             |
+| `pitch/`             | The demo video: brief, script and look. See `pitch/AGENTS.md`.       |
+| `realtime/`          | Workstream 5. See `realtime/AGENTS.md`.                              |
+| `packages/contracts` | Shared zod schemas and fictional fixtures. The only shared code.     |
+| `profiles/`          | Product profiles; `active.ts` picks the product under test           |
+| `db/`                | Shared D1 migrations. Each workstream owns its table prefix.         |
+| `.github/workflows/` | CI, and one deploy workflow per Worker (`docs/deploy.md`)            |
+| `.cursor/skills/`    | One skill per workstream, `change-a-contract`, `run-on-your-product` |
+| `.cursor/rules/`     | The always-on workstream rule                                        |
+| `docs/`              | Product, demo, contracts, integrations, decisions, build journey     |
+| `scripts/`           | Supply-chain scan and boundary check                                 |
 
 ## Commands
 
@@ -183,6 +199,7 @@ the code cannot show. Do not narrate the code.
 | Competitor history | The time-ordered competitor database in `market/`                                         |
 | Market record      | One fact about a competitor at one moment: a price, a launch, a campaign (`MarketRecord`) |
 | Sim2Real           | The claim that the simulated purchase is the production purchase, with zero gap           |
+| Product profile    | `profiles/<slug>/`: everything specific to the product under test (`ProductProfile`)      |
 
 ## Links
 
