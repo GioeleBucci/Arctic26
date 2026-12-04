@@ -1,5 +1,6 @@
 import type { AgentRun, Experiment, PricingModel, Purchase } from "@arctic/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { fetchActiveRunPurchases } from "./persistentRun.ts";
 import {
   buildBoatSnapshot,
   computeExperimentAnalytics,
@@ -9,9 +10,7 @@ import {
   type ExperimentAnalytics,
   FALLBACK_VERDA_MODELS,
   fetchBoatSnapshotStatus,
-  fetchLiveMockExperiments,
-  fetchLiveMockPurchases,
-  fetchSwarmExperiments,
+  fetchSwarmExperimentById,
   fetchSwarmPreflight,
   fetchSwarmRunsForExperiment,
   fetchSwarmTrace,
@@ -76,6 +75,11 @@ export function toEditableVariants(exp: Experiment): EditableVariant[] {
   }));
 }
 
+export interface ScopedSwarmTarget {
+  active: boolean;
+  swarmExperimentId: string | null;
+}
+
 export interface SharedSwarmState {
   swarmBase: string;
   setSwarmBase: (next: string) => void;
@@ -86,22 +90,17 @@ export interface SharedSwarmState {
   purchases: Purchase[];
   verifiedOrders: Purchase[];
   verifiedRevenueCents: number;
-  allExperiments: Array<{ exp: Experiment; source: "swarm" | "d1" }>;
-  selectedExpId: string;
-  setSelectedExpId: (id: string) => void;
-  activeEntry: { exp: Experiment; source: "swarm" | "d1" } | null;
+  activeExperiment: Experiment | null;
   selectedRuns: AgentRun[];
   runsLoading: boolean;
-  expectedRunCount: number;
   isRunning: boolean;
   analytics: ExperimentAnalytics;
   variantDrafts: EditableVariant[];
   updateVariantDraft: (draftKey: string, patch: Partial<EditableVariant>) => void;
   snapshotStatus: SwarmSnapshotStatus | null;
   traceMap: Record<string, SwarmAgentTrace | "loading" | "missing">;
-  loadSwarmData: () => Promise<void>;
-  loadD1Data: () => Promise<void>;
-  loadActiveRuns: () => Promise<void>;
+  loadSwarmPreflight: () => Promise<void>;
+  loadScopedRunData: () => Promise<void>;
   launchRun: (req: LaunchSwarmRequest) => Promise<Experiment>;
   triggerBuildSnapshot: (name: string, vmType: "small" | "default") => Promise<void>;
   fetchTraceForRun: (run: AgentRun) => Promise<void>;
@@ -111,30 +110,27 @@ export interface SharedSwarmState {
 }
 
 /**
- * Shared live swarm + D1 Creem state hoisted in App so Price Map (/) and
- * Swarm Runner (/simulation) reflect the exact same running swarm & agent decisions.
+ * Tracks ONLY the Boat experiment and Creem purchases linked to the single
+ * persistent active run. When the run is inactive, clears all live state.
  */
-export function useSwarmRunner(): SharedSwarmState {
+export function useSwarmRunner(target: ScopedSwarmTarget): SharedSwarmState {
+  const { active, swarmExperimentId } = target;
   const [swarmBase, setSwarmBaseRaw] = useState<string>(DEFAULT_SWARM_API_BASE);
   const [preflight, setPreflight] = useState<SwarmPreflightResponse | null>(null);
   const [swarmOnline, setSwarmOnline] = useState<boolean>(false);
   const [preflightLoading, setPreflightLoading] = useState<boolean>(true);
 
-  const [d1Experiments, setD1Experiments] = useState<Experiment[]>([SEED_EXPERIMENT]);
   const [d1DbLive, setD1DbLive] = useState<boolean>(false);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [verifiedRevenueCents, setVerifiedRevenueCents] = useState<number>(0);
 
-  const [swarmExperiments, setSwarmExperiments] = useState<Experiment[]>([]);
-  const [selectedExpId, setSelectedExpId] = useState<string>(SEED_EXPERIMENT.id);
+  const [activeExperiment, setActiveExperiment] = useState<Experiment | null>(null);
   const [selectedRuns, setSelectedRuns] = useState<AgentRun[]>([]);
   const [runsLoading, setRunsLoading] = useState<boolean>(false);
-  const [expectedRunCount, setExpectedRunCount] = useState<number>(10);
 
   const [variantDrafts, setVariantDrafts] = useState<EditableVariant[]>(() =>
     toEditableVariants(SEED_EXPERIMENT),
   );
-  const [draftsHydrated, setDraftsHydrated] = useState<boolean>(false);
   const [snapshotStatus, setSnapshotStatus] = useState<SwarmSnapshotStatus | null>(null);
   const [traceMap, setTraceMap] = useState<Record<string, SwarmAgentTrace | "loading" | "missing">>({});
 
@@ -147,36 +143,15 @@ export function useSwarmRunner(): SharedSwarmState {
     }
   }, []);
 
-  const loadD1Data = useCallback(async () => {
-    try {
-      const [expsRes, purchRes] = await Promise.all([fetchLiveMockExperiments(), fetchLiveMockPurchases()]);
-      if (expsRes.experiments.length > 0) {
-        setD1Experiments(expsRes.experiments);
-      }
-      setD1DbLive(expsRes.db_live);
-      setPurchases(purchRes.purchases);
-      setVerifiedRevenueCents(purchRes.verified_revenue_cents);
-      const firstExp = expsRes.experiments[0];
-      if (!draftsHydrated && firstExp) {
-        setVariantDrafts(toEditableVariants(firstExp));
-        setDraftsHydrated(true);
-      }
-    } catch {
-      setD1DbLive(false);
-    }
-  }, [draftsHydrated]);
-
-  const loadSwarmData = useCallback(async () => {
+  const loadSwarmPreflight = useCallback(async () => {
     setPreflightLoading(true);
     try {
-      const [pf, expsRes, snap] = await Promise.all([
+      const [pf, snap] = await Promise.all([
         fetchSwarmPreflight(swarmBase),
-        fetchSwarmExperiments(swarmBase),
         fetchBoatSnapshotStatus(swarmBase).catch(() => null),
       ]);
       setPreflight(pf);
       setSwarmOnline(true);
-      setSwarmExperiments(expsRes.experiments);
       if (snap) setSnapshotStatus(snap);
     } catch {
       setSwarmOnline(false);
@@ -186,73 +161,61 @@ export function useSwarmRunner(): SharedSwarmState {
   }, [swarmBase]);
 
   useEffect(() => {
-    void loadD1Data();
-  }, [loadD1Data]);
+    void loadSwarmPreflight();
+  }, [loadSwarmPreflight]);
 
-  useEffect(() => {
-    void loadSwarmData();
-  }, [loadSwarmData]);
-
-  const allExperiments = useMemo(() => {
-    const map = new Map<string, { exp: Experiment; source: "swarm" | "d1" }>();
-    for (const exp of swarmExperiments) {
-      map.set(exp.id, { exp, source: "swarm" });
-    }
-    for (const exp of d1Experiments) {
-      if (!map.has(exp.id)) {
-        map.set(exp.id, { exp, source: "d1" });
-      }
-    }
-    return [...map.values()].sort((a, b) => b.exp.created_at.localeCompare(a.exp.created_at));
-  }, [swarmExperiments, d1Experiments]);
-
-  useEffect(() => {
-    const first = allExperiments[0];
-    if (!first) return;
-    if (!selectedExpId || !allExperiments.some((item) => item.exp.id === selectedExpId)) {
-      setSelectedExpId(first.exp.id);
-    }
-  }, [allExperiments, selectedExpId]);
-
-  const activeEntry = useMemo(
-    () => allExperiments.find((item) => item.exp.id === selectedExpId) ?? allExperiments[0] ?? null,
-    [allExperiments, selectedExpId],
-  );
-
-  const loadActiveRuns = useCallback(async () => {
-    if (activeEntry?.source !== "swarm" || !swarmOnline) {
+  const loadScopedRunData = useCallback(async () => {
+    if (!active || !swarmExperimentId) {
+      setActiveExperiment(null);
       setSelectedRuns([]);
+      setPurchases([]);
+      setVerifiedRevenueCents(0);
       return;
     }
+
     setRunsLoading(true);
     try {
-      const res = await fetchSwarmRunsForExperiment(swarmBase, activeEntry.exp.id);
-      setSelectedRuns(res.runs);
-    } catch {
-      // keep last known runs
+      const [purchRes, expRes, runsRes] = await Promise.all([
+        fetchActiveRunPurchases(),
+        swarmOnline ? fetchSwarmExperimentById(swarmBase, swarmExperimentId).catch(() => null) : null,
+        swarmOnline ? fetchSwarmRunsForExperiment(swarmBase, swarmExperimentId).catch(() => null) : null,
+      ]);
+      setPurchases(purchRes.purchases);
+      setVerifiedRevenueCents(purchRes.verified_revenue_cents);
+      setD1DbLive(purchRes.db_live);
+      if (expRes) setActiveExperiment(expRes.experiment);
+      if (runsRes) setSelectedRuns(runsRes.runs);
     } finally {
       setRunsLoading(false);
     }
-  }, [activeEntry, swarmOnline, swarmBase]);
+  }, [active, swarmExperimentId, swarmOnline, swarmBase]);
 
   useEffect(() => {
-    void loadActiveRuns();
-  }, [loadActiveRuns]);
+    void loadScopedRunData();
+  }, [loadScopedRunData]);
 
+  // Poll the active run's linked Boat experiment while it is running.
   useEffect(() => {
-    if (!swarmOnline || activeEntry?.exp.status !== "running") return;
-    const expId = activeEntry.exp.id;
+    if (!swarmOnline || !active || !swarmExperimentId) return;
+    if (activeExperiment && activeExperiment.status !== "running") return;
+
     const timer = window.setInterval(() => {
-      void fetchSwarmExperiments(swarmBase)
-        .then((res) => setSwarmExperiments(res.experiments))
+      void fetchSwarmExperimentById(swarmBase, swarmExperimentId)
+        .then((res) => setActiveExperiment(res.experiment))
         .catch(() => {});
-      void fetchSwarmRunsForExperiment(swarmBase, expId)
+      void fetchSwarmRunsForExperiment(swarmBase, swarmExperimentId)
         .then((res) => setSelectedRuns(res.runs))
         .catch(() => {});
-      void loadD1Data();
-    }, 1000);
+      void fetchActiveRunPurchases()
+        .then((res) => {
+          setPurchases(res.purchases);
+          setVerifiedRevenueCents(res.verified_revenue_cents);
+          setD1DbLive(res.db_live);
+        })
+        .catch(() => {});
+    }, 2000);
     return () => window.clearInterval(timer);
-  }, [swarmOnline, activeEntry?.exp.status, activeEntry?.exp.id, swarmBase, loadD1Data]);
+  }, [swarmOnline, active, swarmExperimentId, activeExperiment?.status, swarmBase, activeExperiment]);
 
   useEffect(() => {
     if (!swarmOnline || snapshotStatus?.status !== "running") return;
@@ -265,8 +228,8 @@ export function useSwarmRunner(): SharedSwarmState {
   }, [swarmOnline, snapshotStatus?.status, swarmBase]);
 
   const analytics = useMemo(
-    () => computeExperimentAnalytics(activeEntry?.exp ?? null, selectedRuns, purchases),
-    [activeEntry, selectedRuns, purchases],
+    () => computeExperimentAnalytics(activeExperiment, selectedRuns, purchases),
+    [activeExperiment, selectedRuns, purchases],
   );
 
   const verifiedOrders = useMemo(() => purchases.filter((p) => p.verified), [purchases]);
@@ -278,12 +241,7 @@ export function useSwarmRunner(): SharedSwarmState {
   const launchRun = useCallback(
     async (req: LaunchSwarmRequest): Promise<Experiment> => {
       const launched = await launchSwarmExperiment(swarmBase, req);
-      setExpectedRunCount(req.agent_count);
-      setSwarmExperiments((prev) => [
-        launched.experiment,
-        ...prev.filter((e) => e.id !== launched.experiment.id),
-      ]);
-      setSelectedExpId(launched.experiment.id);
+      setActiveExperiment(launched.experiment);
       setSelectedRuns([]);
       return launched.experiment;
     },
@@ -301,16 +259,16 @@ export function useSwarmRunner(): SharedSwarmState {
 
   const fetchTraceForRun = useCallback(
     async (run: AgentRun) => {
-      if (traceMap[run.id] || !activeEntry) return;
+      if (traceMap[run.id] || !activeExperiment) return;
       setTraceMap((prev) => ({ ...prev, [run.id]: "loading" }));
       try {
-        const trace = await fetchSwarmTrace(swarmBase, activeEntry.exp.id, run.id);
+        const trace = await fetchSwarmTrace(swarmBase, activeExperiment.id, run.id);
         setTraceMap((prev) => ({ ...prev, [run.id]: trace }));
       } catch {
         setTraceMap((prev) => ({ ...prev, [run.id]: "missing" }));
       }
     },
-    [activeEntry, swarmBase, traceMap],
+    [activeExperiment, swarmBase, traceMap],
   );
 
   const availableModels = useMemo(() => {
@@ -330,22 +288,17 @@ export function useSwarmRunner(): SharedSwarmState {
     purchases,
     verifiedOrders,
     verifiedRevenueCents,
-    allExperiments,
-    selectedExpId,
-    setSelectedExpId,
-    activeEntry,
+    activeExperiment,
     selectedRuns,
     runsLoading,
-    expectedRunCount,
-    isRunning: activeEntry?.exp.status === "running",
+    isRunning: active && activeExperiment?.status === "running",
     analytics,
     variantDrafts,
     updateVariantDraft,
     snapshotStatus,
     traceMap,
-    loadSwarmData,
-    loadD1Data,
-    loadActiveRuns,
+    loadSwarmPreflight,
+    loadScopedRunData,
     launchRun,
     triggerBuildSnapshot,
     fetchTraceForRun,

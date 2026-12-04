@@ -8,13 +8,14 @@ a time.
 
 Each workstream owns the tables with its prefix, and writes their migrations.
 
-| Prefix    | Owner  | Example            |
-| --------- | ------ | ------------------ |
-| `mock_`   | mock   | `mock_purchases`   |
-| `swarm_`  | swarm  | `swarm_agent_runs` |
-| `market_` | market | `market_records`   |
+| Prefix       | Owner     | Example            |
+| ------------ | --------- | ------------------ |
+| `mock_`      | mock      | `mock_purchases`   |
+| `swarm_`     | swarm     | `swarm_agent_runs` |
+| `market_`    | market    | `market_records`   |
+| `dashboard_` | dashboard | `dashboard_run`    |
 
-The dashboard reads every table and owns none. Columns follow the shapes in `packages/contracts`.
+The dashboard reads the other tables and owns only `dashboard_run` (single persistent run state). Columns follow the shapes in `packages/contracts`.
 
 ## Commands
 

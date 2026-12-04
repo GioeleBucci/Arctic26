@@ -644,6 +644,23 @@ export async function fetchSwarmExperiments(
   return { fixture_mode: Boolean(json.fixture_mode), experiments };
 }
 
+export async function fetchSwarmExperimentById(
+  swarmBase: string,
+  experimentId: string,
+): Promise<{ fixture_mode: boolean; experiment: Experiment }> {
+  const res = await fetch(`${cleanBase(swarmBase)}/experiments/${encodeURIComponent(experimentId)}`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) {
+    throw new Error(`Swarm experiment HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as { fixture_mode?: boolean; experiment?: unknown };
+  return {
+    fixture_mode: Boolean(json.fixture_mode),
+    experiment: Experiment.parse(json.experiment),
+  };
+}
+
 export async function fetchSwarmRunsForExperiment(
   swarmBase: string,
   experimentId: string,

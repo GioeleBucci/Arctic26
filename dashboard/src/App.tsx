@@ -33,6 +33,12 @@ import {
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
 } from "./data/marketSnapshot.ts";
+import {
+  type BoatRunStatus,
+  formatRunElapsed,
+  type PersistentRunState,
+  usePersistentRun,
+} from "./data/persistentRun.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -69,12 +75,25 @@ function nowClock(): string {
   });
 }
 
+function formatBoatBadge(status: BoatRunStatus, experimentId: string | null): string {
+  if (status === "launching") return "Launching Boat VMs…";
+  if (status === "running") return experimentId ? `Boat VMs live · ${experimentId}` : "Boat VMs live";
+  if (status === "done") return experimentId ? `Boat complete · ${experimentId}` : "Boat complete";
+  if (status === "offline") return "Boat engine offline · map only";
+  if (status === "error") return "Boat error · map only";
+  return "Map optimizer";
+}
+
 export function App() {
+  const persistent = usePersistentRun();
   const [started, setStarted] = useState<boolean>(false);
   const [dataMode, setDataMode] = useState<DataMode>("market");
   const [agentTarget, setAgentTarget] = useState<number>(25);
 
-  const swarm = useSwarmRunner();
+  const swarm = useSwarmRunner({
+    active: persistent.run.active,
+    swarmExperimentId: persistent.run.swarmExperimentId,
+  });
 
   const [liveCompetitors, setLiveCompetitors] = useState<CompetitorSpec[]>(DEFAULT_LIVE_COMPETITORS);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
@@ -104,6 +123,10 @@ export function App() {
   const offerRef = useRef<OfferPosition>(offer);
   offerRef.current = offer;
   const tickRef = useRef<number>(0);
+  const triedHistoryRef = useRef<TriedPricePoint[]>(triedHistory);
+  triedHistoryRef.current = triedHistory;
+  const initialSyncedRef = useRef<boolean>(false);
+  const wasActiveRef = useRef<boolean>(false);
 
   const isMarket = dataMode === "market";
   const totalDays = isMarket ? LIVE_TOTAL_DAYS : TOTAL_DAYS;
@@ -184,6 +207,77 @@ export function App() {
     glideRafRef.current = window.requestAnimationFrame(frame);
   }, []);
 
+  const hydrateActiveRun = useCallback(
+    (runState: PersistentRunState) => {
+      cancelActiveMotion();
+      setDataMode(runState.dataMode);
+      setAgentTarget(runState.agentTarget);
+      setDay(runState.day);
+      setPlayingTime(false);
+      setHoveredCompetitorId(null);
+      offerRef.current = runState.offer;
+      setOffer(runState.offer);
+      setTriedHistory(runState.triedHistory);
+      triedHistoryRef.current = runState.triedHistory;
+      setStepVector(null);
+      iterationRef.current = Math.max(1, runState.iteration);
+      setIteration(Math.max(1, runState.iteration));
+      setBoatLaunchNote(runState.boatNote);
+      setPopupDismissed(runState.phase === "confirmed");
+      setStarted(true);
+
+      if (runState.phase === "confirmed") {
+        tickRef.current = 18;
+        setTick(18);
+        setIsOptimizing(false);
+        setIsConfirmed(true);
+      } else {
+        tickRef.current = Math.max(1, runState.iteration * 2);
+        setTick(tickRef.current);
+        setIsConfirmed(false);
+        setIsOptimizing(true);
+        setRunEpoch((prev) => prev + 1);
+      }
+    },
+    [cancelActiveMotion],
+  );
+
+  // On initial load, automatically restore the persistent run if it is currently active.
+  useEffect(() => {
+    if (persistent.loading || initialSyncedRef.current) return;
+    initialSyncedRef.current = true;
+    wasActiveRef.current = persistent.run.active;
+    if (persistent.run.active) {
+      hydrateActiveRun(persistent.run);
+    }
+  }, [persistent.loading, persistent.run, hydrateActiveRun]);
+
+  // If the persistent run is stopped externally (e.g. another tab), cleanly return to idle Hero.
+  useEffect(() => {
+    if (!initialSyncedRef.current) return;
+    if (wasActiveRef.current && !persistent.run.active) {
+      cancelActiveMotion();
+      setStarted(false);
+      setIsOptimizing(false);
+      setIsConfirmed(false);
+      setStepVector(null);
+      setBoatLaunchNote(null);
+    }
+    wasActiveRef.current = persistent.run.active;
+  }, [persistent.run.active, cancelActiveMotion]);
+
+  // Keep persisted Boat status synced when the linked Boat experiment finishes.
+  useEffect(() => {
+    const runState = persistent.run;
+    const exp = swarm.activeExperiment;
+    if (!runState.active || !exp || runState.swarmExperimentId !== exp.id) return;
+    if (exp.status === "done" && runState.boatStatus !== "done") {
+      const doneNote = `Boat batch complete (${swarm.selectedRuns.length}/${runState.agentTarget} agents settled · ${swarm.verifiedOrders.length} Creem webhooks verified · ${exp.id}).`;
+      setBoatLaunchNote(doneNote);
+      void persistent.patchRun({ boatStatus: "done", boatNote: doneNote });
+    }
+  }, [persistent, swarm.activeExperiment, swarm.selectedRuns.length, swarm.verifiedOrders.length]);
+
   // 1s live heartbeat — STOPS cleanly once optimization finishes!
   useEffect(() => {
     if (!started || !isOptimizing) return;
@@ -217,20 +311,32 @@ export function App() {
 
       setStepVector({ from: cur, to: nextOffer });
       const result = computeMarketCut(nextOffer, clampedDay, competitors, scale, empiricalBias);
-      setTriedHistory((hist) =>
-        [
-          {
-            step: nextIter,
-            pricePerImg: nextOffer.pricePerImg,
-            packImages: nextOffer.packImages,
-            youPct: result.youPct,
-            profitPerAgentEur: result.expectedProfitPerAgentEur,
-            noiseDelta,
-            timestamp: nowClock(),
-          },
-          ...hist.filter((h) => h.step !== nextIter),
-        ].slice(0, 12),
-      );
+      const nextHistory: TriedPricePoint[] = [
+        {
+          step: nextIter,
+          pricePerImg: nextOffer.pricePerImg,
+          packImages: nextOffer.packImages,
+          youPct: result.youPct,
+          profitPerAgentEur: result.expectedProfitPerAgentEur,
+          noiseDelta,
+          timestamp: nowClock(),
+        },
+        ...triedHistoryRef.current.filter((h) => h.step !== nextIter),
+      ].slice(0, 12);
+      triedHistoryRef.current = nextHistory;
+      setTriedHistory(nextHistory);
+
+      void persistent.patchRun({
+        phase: "optimizing",
+        dataMode,
+        day: clampedDay,
+        offer: nextOffer,
+        youPct: result.youPct,
+        marginPct: result.marginPct,
+        profitPerAgentEur: result.expectedProfitPerAgentEur,
+        iteration: nextIter,
+        triedHistory: nextHistory,
+      });
 
       glideToOffer(cur, nextOffer);
 
@@ -244,12 +350,34 @@ export function App() {
           setIsConfirmed(true);
           setPopupDismissed(false);
           setStepVector(null);
+          void persistent.patchRun({
+            phase: "confirmed",
+            dataMode,
+            day: clampedDay,
+            offer: nextOffer,
+            youPct: result.youPct,
+            marginPct: result.marginPct,
+            profitPerAgentEur: result.expectedProfitPerAgentEur,
+            iteration: nextIter,
+            triedHistory: nextHistory,
+          });
         }, 950);
       }
     }, 2300);
 
     return () => window.clearInterval(timer);
-  }, [started, isOptimizing, runEpoch, clampedDay, competitors, scale, empiricalBias, glideToOffer]);
+  }, [
+    started,
+    isOptimizing,
+    runEpoch,
+    dataMode,
+    clampedDay,
+    competitors,
+    scale,
+    empiricalBias,
+    glideToOffer,
+    persistent.patchRun,
+  ]);
 
   useEffect(() => {
     if (!playingTime) return;
@@ -272,7 +400,7 @@ export function App() {
       competitorsOverride?: CompetitorSpec[];
       scaleOverride?: typeof scale;
     },
-  ) {
+  ): { firstEval: ReturnType<typeof computeMarketCut>; initialHistory: TriedPricePoint[] } {
     cancelActiveMotion();
     const gen = motionGenRef.current;
     const evalDay = overrides?.dayOverride ?? clampedDay;
@@ -294,7 +422,7 @@ export function App() {
     const firstEval = computeMarketCut(startPt, evalDay, evalComps, evalScale, empiricalBias);
     const firstNext = computeNextOptimizationStep(startPt, 1, evalDay, evalComps, evalScale, empiricalBias);
     setStepVector({ from: startPt, to: firstNext.nextOffer });
-    setTriedHistory([
+    const initialHistory: TriedPricePoint[] = [
       {
         step: 1,
         pricePerImg: startPt.pricePerImg,
@@ -304,24 +432,146 @@ export function App() {
         noiseDelta: 0,
         timestamp: nowClock(),
       },
-    ]);
+    ];
+    triedHistoryRef.current = initialHistory;
+    setTriedHistory(initialHistory);
 
     kickoffTimeoutRef.current = window.setTimeout(() => {
       kickoffTimeoutRef.current = 0;
       if (motionGenRef.current !== gen) return;
       glideToOffer(startPt, firstNext.nextOffer, gen);
     }, 520);
+
+    return { firstEval, initialHistory };
   }
 
   function computeBoatBatchSize(): number {
     return Math.min(MAX_BOAT_AGENTS, Math.max(1, agentTarget));
   }
 
-  function startSwarmRun(customStart?: OfferPosition, launchBoat = false) {
+  async function handleLaunchRealBoatBatch(boatCountOverride?: number, force = false) {
+    if (
+      !force &&
+      persistent.run.active &&
+      (persistent.run.boatStatus === "launching" || persistent.run.boatStatus === "running")
+    ) {
+      setBoatLaunchNote(
+        `Boat batch is already active for this run${persistent.run.swarmExperimentId ? ` (${persistent.run.swarmExperimentId})` : ""}. Stop the run first to start a new one.`,
+      );
+      return;
+    }
+    if (!swarm.swarmOnline) {
+      const note = `Swarm engine is offline at ${swarm.swarmBase}. Map optimization is running on Market DB; retry once SWARM_SERVICE is connected.`;
+      setBoatLaunchNote(note);
+      void persistent.patchRun({ boatStatus: "offline", boatNote: note });
+      return;
+    }
+
+    const boatCount = Math.min(MAX_BOAT_AGENTS, Math.max(1, boatCountOverride ?? computeBoatBatchSize()));
+    const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "deepseek-4-1-flash-1017";
+    const freshSeed = Math.floor(Date.now() % 1_000_000);
+    try {
+      const launchingNote = `Launching ${boatCount} real Boat VM buyer ${boatCount === 1 ? "agent" : "agents"} against LumenFrame Creem checkout…`;
+      setBoatLaunchNote(launchingNote);
+      void persistent.patchRun({ boatStatus: "launching", boatNote: launchingNote });
+      const exp = await swarm.launchRun({
+        name: `Calibre Boat Live (${boatCount} VMs)`,
+        sandbox_in_boat: true,
+        boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
+        vm_type: "small",
+        agent_count: boatCount,
+        max_concurrency: Math.min(25, boatCount),
+        seed: freshSeed,
+        max_steps: 24,
+        models: [modelId],
+        target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
+      });
+      const liveNote = `${boatCount} Boat ${boatCount === 1 ? "sandbox" : "sandboxes"} live (${exp.id}) — agents browse in Chromium and pay via Creem test checkout.`;
+      setBoatLaunchNote(liveNote);
+      void persistent.patchRun({
+        swarmExperimentId: exp.id,
+        boatStatus: "running",
+        boatNote: liveNote,
+      });
+    } catch (err) {
+      const errNote = err instanceof Error ? err.message : "Failed to start real Boat swarm batch.";
+      setBoatLaunchNote(errNote);
+      void persistent.patchRun({ boatStatus: "error", boatNote: errNote });
+    }
+  }
+
+  async function startSwarmRun(customStart?: OfferPosition, launchBoat = true) {
+    if (persistent.busy) return;
     const startPt = customStart ?? (isMarket ? START_LIVE_OFFER : START_MOCK_OFFER);
-    beginOptimization(startPt);
-    if (launchBoat && swarm.swarmOnline && !swarm.isRunning) {
-      void handleLaunchRealBoatBatch(computeBoatBatchSize());
+    const firstEval = computeMarketCut(startPt, clampedDay, competitors, scale, empiricalBias);
+    const initialHistory: TriedPricePoint[] = [
+      {
+        step: 1,
+        pricePerImg: startPt.pricePerImg,
+        packImages: startPt.packImages,
+        youPct: firstEval.youPct,
+        profitPerAgentEur: firstEval.expectedProfitPerAgentEur,
+        noiseDelta: 0,
+        timestamp: nowClock(),
+      },
+    ];
+    const initialBoatStatus: BoatRunStatus = launchBoat
+      ? swarm.swarmOnline
+        ? "launching"
+        : "offline"
+      : "idle";
+    const initialBoatNote = launchBoat
+      ? swarm.swarmOnline
+        ? `Starting run & queuing ${computeBoatBatchSize()} Boat VMs…`
+        : "Swarm engine offline — running price map optimizer only."
+      : null;
+
+    try {
+      const res = await persistent.startRun({
+        dataMode,
+        agentTarget,
+        day: clampedDay,
+        offer: startPt,
+        youPct: firstEval.youPct,
+        marginPct: firstEval.marginPct,
+        profitPerAgentEur: firstEval.expectedProfitPerAgentEur,
+        boatStatus: initialBoatStatus,
+        boatNote: initialBoatNote,
+        triedHistory: initialHistory,
+      });
+
+      if (res.status === "already_active") {
+        // Another visitor/tab already activated the persistent run — join it cleanly without launching a duplicate.
+        hydrateActiveRun(res.run);
+        return;
+      }
+
+      wasActiveRef.current = true;
+      setBoatLaunchNote(initialBoatNote);
+      beginOptimization(startPt);
+      if (launchBoat) {
+        void handleLaunchRealBoatBatch(computeBoatBatchSize(), true);
+      }
+    } catch (err) {
+      setBoatLaunchNote(err instanceof Error ? err.message : "Failed to activate run.");
+    }
+  }
+
+  async function handleStopRun() {
+    if (persistent.busy) return;
+    cancelActiveMotion();
+    wasActiveRef.current = false;
+    setStarted(false);
+    setIsOptimizing(false);
+    setIsConfirmed(false);
+    setStepVector(null);
+    setTriedHistory([]);
+    triedHistoryRef.current = [];
+    setBoatLaunchNote(null);
+    try {
+      await persistent.stopRun();
+    } catch {
+      // ignore
     }
   }
 
@@ -336,17 +586,29 @@ export function App() {
     const nextComps = next === "market" ? liveCompetitors : MOCK_COMPETITORS;
     const nextScale = next === "market" ? LIVE_SCALE : MOCK_SCALE;
     setDay(nextDay);
-    if (started) {
-      beginOptimization(nextStart, {
+    if (started && persistent.run.active) {
+      const { firstEval, initialHistory } = beginOptimization(nextStart, {
         dayOverride: nextDay,
         competitorsOverride: nextComps,
         scaleOverride: nextScale,
+      });
+      void persistent.patchRun({
+        phase: "optimizing",
+        dataMode: next,
+        day: nextDay,
+        offer: nextStart,
+        youPct: firstEval.youPct,
+        marginPct: firstEval.marginPct,
+        profitPerAgentEur: firstEval.expectedProfitPerAgentEur,
+        iteration: 1,
+        triedHistory: initialHistory,
       });
     } else {
       offerRef.current = nextStart;
       setOffer(nextStart);
       setIsConfirmed(false);
       setTriedHistory([]);
+      triedHistoryRef.current = [];
       setStepVector(null);
     }
   }
@@ -360,7 +622,18 @@ export function App() {
       packImages: cur.billingMode === mode ? cur.packImages : (preset?.defaultPackImages ?? cur.packImages),
       billingMode: mode,
     };
-    beginOptimization(nextPt);
+    const { firstEval, initialHistory } = beginOptimization(nextPt);
+    if (persistent.run.active) {
+      void persistent.patchRun({
+        phase: "optimizing",
+        offer: nextPt,
+        youPct: firstEval.youPct,
+        marginPct: firstEval.marginPct,
+        profitPerAgentEur: firstEval.expectedProfitPerAgentEur,
+        iteration: 1,
+        triedHistory: initialHistory,
+      });
+    }
   }
 
   async function handleTriggerRivalChange() {
@@ -377,40 +650,6 @@ export function App() {
       }, 2500);
     } finally {
       setTriggerBusy(false);
-    }
-  }
-
-  async function handleLaunchRealBoatBatch(boatCountOverride?: number) {
-    if (!swarm.swarmOnline) {
-      setBoatLaunchNote(
-        `Swarm engine is offline at ${swarm.swarmBase}. Wait for connection or check the SWARM_SERVICE Worker binding.`,
-      );
-      return;
-    }
-    const boatCount = Math.min(MAX_BOAT_AGENTS, Math.max(1, boatCountOverride ?? computeBoatBatchSize()));
-    const modelId = swarm.availableModels[0] ?? FALLBACK_VERDA_MODELS[0]?.id ?? "deepseek-4-1-flash-1017";
-    const freshSeed = Math.floor(Date.now() % 1_000_000);
-    try {
-      setBoatLaunchNote(
-        `Launching ${boatCount} real Boat VM buyer agents against LumenFrame Creem checkout…`,
-      );
-      await swarm.launchRun({
-        name: `Calibre Boat Live (${boatCount} VMs)`,
-        sandbox_in_boat: true,
-        boat_snapshot: swarm.boatSnapshotDefault || "shadow-market-buyer-v1",
-        vm_type: "small",
-        agent_count: boatCount,
-        max_concurrency: Math.min(25, boatCount),
-        seed: freshSeed,
-        max_steps: 24,
-        models: [modelId],
-        target_origin: swarm.targetOriginDefault || DEFAULT_MOCK_TARGET_URL,
-      });
-      setBoatLaunchNote(
-        `${boatCount} Boat sandboxes launched — agents browse in Chromium and pay via Creem test checkout.`,
-      );
-    } catch (err) {
-      setBoatLaunchNote(err instanceof Error ? err.message : "Failed to start real Boat swarm batch.");
     }
   }
 
@@ -476,8 +715,32 @@ export function App() {
   );
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
+  const liveBoatCompleted = swarm.selectedRuns.filter((r) => r.outcome !== null).length;
+
+  const boatStatusSummary = useMemo(() => {
+    const runState = persistent.run;
+    if (!runState.active) return swarm.swarmOnline ? "Boat engine ready" : "Boat engine offline";
+    if (runState.boatStatus === "launching") {
+      return `Launching ${runState.agentTarget} Boat VMs…`;
+    }
+    if (runState.boatStatus === "running") {
+      return `Boat VMs live · ${liveBoatCompleted}/${runState.agentTarget} agents · ${swarm.verifiedOrders.length} Creem webhooks${runState.swarmExperimentId ? ` · ${runState.swarmExperimentId}` : ""}`;
+    }
+    if (runState.boatStatus === "done") {
+      return `Boat complete · ${swarm.selectedRuns.length || runState.agentTarget} agents · ${swarm.verifiedOrders.length} Creem webhooks${runState.swarmExperimentId ? ` · ${runState.swarmExperimentId}` : ""}`;
+    }
+    return formatBoatBadge(runState.boatStatus, runState.swarmExperimentId);
+  }, [
+    persistent.run,
+    swarm.swarmOnline,
+    liveBoatCompleted,
+    swarm.verifiedOrders.length,
+    swarm.selectedRuns.length,
+  ]);
 
   if (!started) {
+    const runActive = persistent.run.active;
+
     return (
       <div className="hero-landing">
         <HeroShaderCanvas />
@@ -486,31 +749,38 @@ export function App() {
           <div className="brand hero-brand">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
-              <circle cx="8" cy="8" r="2.2" fill="#1D4ED8" />
+              <circle cx="8" cy="8" r="2.2" fill={runActive ? "#0B6E5B" : "#1D4ED8"} />
             </svg>
             <span className="wordmark">CALIBRE</span>
           </div>
 
-          <div className="source-toggle mono" role="tablist" aria-label="Market data source">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isMarket}
-              className={isMarket ? "src-btn active" : "src-btn"}
-              onClick={() => switchDataMode("market")}
-            >
-              <span className={liveConnected ? "dot-live" : "dot-amber"} />
-              Market DB
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!isMarket}
-              className={!isMarket ? "src-btn active" : "src-btn"}
-              onClick={() => switchDataMode("mock")}
-            >
-              Mock
-            </button>
+          <div className="hero-topbar-right">
+            <span className={`hero-run-status mono ${runActive ? "is-active" : "is-idle"}`}>
+              <span className={runActive ? "dot-live pulse-dot" : "dot-amber"} />
+              {persistent.loading ? "Checking run…" : runActive ? "Run active" : "No active run"}
+            </span>
+
+            <div className="source-toggle mono" role="tablist" aria-label="Market data source">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isMarket}
+                className={isMarket ? "src-btn active" : "src-btn"}
+                onClick={() => switchDataMode("market")}
+              >
+                <span className={liveConnected ? "dot-live" : "dot-amber"} />
+                Market DB
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isMarket}
+                className={!isMarket ? "src-btn active" : "src-btn"}
+                onClick={() => switchDataMode("mock")}
+              >
+                Mock
+              </button>
+            </div>
           </div>
         </header>
 
@@ -524,28 +794,77 @@ export function App() {
             find equilibrium in real time.
           </p>
 
-          <div className="hero-controls">
-            <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
-              {AGENT_COUNTS.map((n) => (
+          {runActive ? (
+            <div className="hero-active-card">
+              <div className="hac-top mono">
+                <span className={`hac-badge ${persistent.run.phase === "confirmed" ? "is-confirmed" : ""}`}>
+                  ● RUN ACTIVE ·{" "}
+                  {persistent.run.phase === "confirmed" ? "CONFIRMED" : `STEP ${persistent.run.iteration}/8`}
+                </span>
+                <span>started {formatRunElapsed(persistent.run.startedAt)}</span>
+              </div>
+              <div className="hac-metrics mono">
+                <strong>€{persistent.run.offer.pricePerImg.toFixed(3)}/img</strong>
+                <span>·</span>
+                <span>{persistent.run.youPct}% cut</span>
+                <span>·</span>
+                <span>
+                  {persistent.run.agentTarget} {persistent.run.agentTarget === 1 ? "agent" : "agents"}
+                </span>
+                <span>·</span>
+                <span>{persistent.run.dataMode === "market" ? "Market DB" : "Mock"}</span>
+              </div>
+              <div className="hac-boat mono">{boatStatusSummary}</div>
+              <div className="hac-actions mono">
                 <button
-                  key={n}
                   type="button"
-                  className={agentTarget === n ? "hero-chip active" : "hero-chip"}
-                  onClick={() => setAgentTarget(n)}
+                  className="hero-start-btn"
+                  onClick={() => hydrateActiveRun(persistent.run)}
                 >
-                  {n} {n === 1 ? "agent" : "agents"}
+                  Open active run →
                 </button>
-              ))}
-            </fieldset>
+                <button
+                  type="button"
+                  className="stop-run-btn"
+                  disabled={persistent.busy}
+                  onClick={() => void handleStopRun()}
+                >
+                  {persistent.busy ? "Stopping…" : "Stop run"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="hero-controls">
+                <fieldset className="hero-agent-pick mono" aria-label="Swarm size">
+                  {AGENT_COUNTS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={agentTarget === n ? "hero-chip active" : "hero-chip"}
+                      onClick={() => setAgentTarget(n)}
+                    >
+                      {n} {n === 1 ? "agent" : "agents"}
+                    </button>
+                  ))}
+                </fieldset>
 
-            <button
-              type="button"
-              className="hero-start-btn mono"
-              onClick={() => startSwarmRun(undefined, true)}
-            >
-              Start swarm →
-            </button>
-          </div>
+                <button
+                  type="button"
+                  className="hero-start-btn mono"
+                  disabled={persistent.loading || persistent.busy}
+                  onClick={() => void startSwarmRun(undefined, true)}
+                >
+                  {persistent.busy ? "Starting…" : "Start swarm →"}
+                </button>
+              </div>
+
+              <p className="hero-explain mono">
+                No run is active. Starting launches {agentTarget} Boat buyer{" "}
+                {agentTarget === 1 ? "VM" : "VMs"} and maps your clearing price live until stopped.
+              </p>
+            </>
+          )}
         </main>
       </div>
     );
@@ -555,7 +874,14 @@ export function App() {
     <div className="unified-page">
       <header className="topbar">
         <div className="brand-left">
-          <button type="button" className="brand" onClick={() => setStarted(false)}>
+          <button
+            type="button"
+            className="brand"
+            onClick={() => {
+              cancelActiveMotion();
+              setStarted(false);
+            }}
+          >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
               <circle cx="8" cy="8" r="2.2" fill={isConfirmed ? "#0B6E5B" : "#1D4ED8"} />
@@ -563,12 +889,12 @@ export function App() {
             <span className="wordmark">CALIBRE</span>
           </button>
 
-          {/* Visual 8-Step Progress Meter (replaces verbose text pill!) */}
+          {/* Visual 8-Step Progress Meter */}
           <div className="run-meter mono" role="status" aria-label="Optimization progress">
             <div className="meter-segs" aria-hidden="true">
               {[1, 2, 3, 4, 5, 6, 7, 8].map((stepNum) => {
                 const done = isConfirmed || stepNum < iteration;
-                const current = !isConfirmed && stepNum === iteration;
+                const current = !isConfirmed && isOptimizing && stepNum === iteration;
                 return (
                   <span
                     key={stepNum}
@@ -586,6 +912,15 @@ export function App() {
         </div>
 
         <div className="top-actions mono">
+          <button
+            type="button"
+            className="stop-run-btn compact"
+            disabled={persistent.busy}
+            onClick={() => void handleStopRun()}
+          >
+            {persistent.busy ? "Stopping…" : "Stop run"}
+          </button>
+
           <div className="source-toggle" role="tablist" aria-label="Market data source">
             <button
               type="button"
@@ -617,6 +952,25 @@ export function App() {
           />
         </div>
       </header>
+
+      {/* Clear 1-line Persistent Run Status Strip */}
+      <div className="run-context-bar mono">
+        <div className="rcb-left">
+          <span className={`rcb-badge ${isConfirmed ? "is-done" : "is-live"}`}>
+            <span className={isConfirmed ? "dot-confirmed" : "dot-live pulse-dot"} />
+            {isConfirmed ? "RUN ACTIVE · CONFIRMED" : "RUN ACTIVE · OPTIMIZING"}
+          </span>
+          <span className="rcb-item">
+            <strong>
+              {agentTarget} {agentTarget === 1 ? "agent" : "agents"}
+            </strong>{" "}
+            · {isMarket ? "Market DB" : "Mock"}
+            {persistent.run.startedAt ? ` · started ${formatRunElapsed(persistent.run.startedAt)}` : ""}
+          </span>
+          <span className="rcb-sep">·</span>
+          <span className="rcb-item rcb-boat">{boatStatusSummary}</span>
+        </div>
+      </div>
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section className="map-viewport" aria-label="Live price optimization map">
@@ -765,8 +1119,13 @@ export function App() {
                   </span>
                 </div>
                 <div className="cp-actions mono">
-                  <button type="button" className="cp-rerun-btn" onClick={() => startSwarmRun()}>
-                    Re-run swarm ↻
+                  <button
+                    type="button"
+                    className="cp-rerun-btn"
+                    disabled={persistent.busy}
+                    onClick={() => void handleStopRun()}
+                  >
+                    Stop run
                   </button>
                   <a href="#telemetry" className="cp-inspect-link">
                     Inspect breakdown ↓

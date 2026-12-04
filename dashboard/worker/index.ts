@@ -1,4 +1,5 @@
 import { Experiment, Purchase, type Variant } from "@arctic/contracts";
+import { handlePersistentRunRequest } from "./run.ts";
 
 export interface Env {
   DB: D1Database;
@@ -233,6 +234,12 @@ export async function handleDashboardRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
+
+  if (url.pathname === "/api/run" || url.pathname.startsWith("/api/run/")) {
+    const runRes = await handlePersistentRunRequest(request, url, method, env.DB);
+    if (runRes) return runRes;
+    return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
 
   if (url.pathname === SIMULATION_PROXY_PREFIX || url.pathname.startsWith(`${SIMULATION_PROXY_PREFIX}/`)) {
     return handleSimulationProxy(request, url, method, env, fetchImpl);

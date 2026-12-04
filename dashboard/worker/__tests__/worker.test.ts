@@ -470,3 +470,325 @@ describe("arctic26-dashboard Worker proxy and service bindings", () => {
     expect(rawFetchCalls).toHaveLength(0);
   });
 });
+
+interface InMemoryRunRow {
+  id: string;
+  active: number;
+  phase: string;
+  data_mode: string;
+  agent_target: number;
+  billing_mode: string;
+  day: number;
+  price_per_img_milli_eur: number;
+  pack_images: number;
+  pack_price_cents: number;
+  you_pct: number;
+  margin_pct: number;
+  profit_per_agent_cents: number;
+  iteration: number;
+  swarm_experiment_id: string | null;
+  boat_status: string;
+  boat_note: string | null;
+  tried_history_json: string;
+  started_at: string | null;
+  updated_at: string;
+  stopped_at: string | null;
+}
+
+function createPersistentRunStubDb(purchases: Array<Record<string, unknown>> = []): D1Database {
+  let row: InMemoryRunRow | null = null;
+
+  return {
+    prepare(sql: string) {
+      let boundArgs: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          boundArgs = args;
+          return stmt;
+        },
+        async first() {
+          if (sql.includes("SELECT * FROM dashboard_run")) {
+            return row ? { ...row } : null;
+          }
+          return { ok: 1 };
+        },
+        async all() {
+          if (sql.includes("FROM mock_purchases WHERE experiment_id = ?")) {
+            const expId = boundArgs[0];
+            return {
+              success: true,
+              results: purchases.filter((p) => p.experiment_id === expId),
+              meta: {},
+            };
+          }
+          return { success: true, results: [], meta: {} };
+        },
+        async run() {
+          if (sql.includes("INSERT INTO dashboard_run") && sql.includes("ON CONFLICT")) {
+            row = {
+              id: String(boundArgs[0]),
+              active: 1,
+              phase: "optimizing",
+              data_mode: String(boundArgs[1]),
+              agent_target: Number(boundArgs[2]),
+              billing_mode: String(boundArgs[3]),
+              day: Number(boundArgs[4]),
+              price_per_img_milli_eur: Number(boundArgs[5]),
+              pack_images: Number(boundArgs[6]),
+              pack_price_cents: Number(boundArgs[7]),
+              you_pct: Number(boundArgs[8]),
+              margin_pct: Number(boundArgs[9]),
+              profit_per_agent_cents: Number(boundArgs[10]),
+              iteration: 1,
+              swarm_experiment_id: null,
+              boat_status: String(boundArgs[11]),
+              boat_note: boundArgs[12] === null ? null : String(boundArgs[12]),
+              tried_history_json: String(boundArgs[13]),
+              started_at: String(boundArgs[14]),
+              updated_at: String(boundArgs[15]),
+              stopped_at: null,
+            };
+          } else if (sql.includes("INSERT INTO dashboard_run") && sql.includes("VALUES (?, 0, 'idle'")) {
+            row = {
+              id: String(boundArgs[0]),
+              active: 0,
+              phase: "idle",
+              data_mode: "market",
+              agent_target: 25,
+              billing_mode: "credits",
+              day: 90,
+              price_per_img_milli_eur: 68,
+              pack_images: 260,
+              pack_price_cents: 1768,
+              you_pct: 0,
+              margin_pct: 0,
+              profit_per_agent_cents: 0,
+              iteration: 0,
+              swarm_experiment_id: null,
+              boat_status: "idle",
+              boat_note: null,
+              tried_history_json: "[]",
+              started_at: null,
+              updated_at: String(boundArgs[1]),
+              stopped_at: String(boundArgs[2]),
+            };
+          } else if (sql.includes("UPDATE dashboard_run") && sql.includes("SET active = 0")) {
+            if (row) {
+              row = {
+                ...row,
+                active: 0,
+                phase: "idle",
+                updated_at: String(boundArgs[0]),
+                stopped_at: String(boundArgs[1]),
+              };
+            }
+          } else if (sql.includes("UPDATE dashboard_run") && sql.includes("WHERE id = ? AND active = 1")) {
+            if (row && row.active === 1) {
+              row = {
+                ...row,
+                phase: String(boundArgs[0]),
+                data_mode: String(boundArgs[1]),
+                billing_mode: String(boundArgs[2]),
+                day: Number(boundArgs[3]),
+                price_per_img_milli_eur: Number(boundArgs[4]),
+                pack_images: Number(boundArgs[5]),
+                pack_price_cents: Number(boundArgs[6]),
+                you_pct: Number(boundArgs[7]),
+                margin_pct: Number(boundArgs[8]),
+                profit_per_agent_cents: Number(boundArgs[9]),
+                iteration: Number(boundArgs[10]),
+                swarm_experiment_id: boundArgs[11] === null ? null : String(boundArgs[11]),
+                boat_status: String(boundArgs[12]),
+                boat_note: boundArgs[13] === null ? null : String(boundArgs[13]),
+                tried_history_json: String(boundArgs[14]),
+                updated_at: String(boundArgs[15]),
+              };
+            }
+          }
+          return { success: true, results: [], meta: {} };
+        },
+        async raw() {
+          return [];
+        },
+      };
+      return stmt;
+    },
+    async batch() {
+      return [];
+    },
+    async exec() {
+      return { count: 0, duration: 0 };
+    },
+    async dump() {
+      return new ArrayBuffer(0);
+    },
+  } as unknown as D1Database;
+}
+
+describe("arctic26-dashboard single persistent run API", () => {
+  it("tracks one persistent run lifecycle (inactive -> active -> patched -> stopped) and blocks duplicate starts", async () => {
+    const db = createPersistentRunStubDb([
+      {
+        id: "pur_1",
+        experiment_id: "exp_active1",
+        variant_id: "var_1",
+        run_id: "run_1",
+        creem_checkout_id: "chk_1",
+        creem_order_id: "ord_1",
+        creem_customer_id: "cust_1",
+        amount_cents: 390,
+        currency: "EUR",
+        status: "paid",
+        verified: 1,
+        created_at: "2026-12-04T09:00:00Z",
+        paid_at: "2026-12-04T09:00:05Z",
+        units_used: 0,
+      },
+      {
+        id: "pur_other",
+        experiment_id: "exp_old999",
+        variant_id: "var_1",
+        run_id: "run_2",
+        creem_checkout_id: "chk_2",
+        creem_order_id: "ord_2",
+        creem_customer_id: "cust_2",
+        amount_cents: 1200,
+        currency: "EUR",
+        status: "paid",
+        verified: 1,
+        created_at: "2026-12-03T09:00:00Z",
+        paid_at: "2026-12-03T09:00:05Z",
+        units_used: 0,
+      },
+    ]);
+    const env: Env = { DB: db };
+    const origin = "https://arctic26-dashboard.derewah.workers.dev";
+
+    // Initially inactive.
+    const initialRes = await handleDashboardRequest(new Request(`${origin}/api/run`), env);
+    expect(initialRes.status).toBe(200);
+    const initialJson = (await initialRes.json()) as { run: { active: boolean; phase: string } };
+    expect(initialJson.run.active).toBe(false);
+    expect(initialJson.run.phase).toBe("idle");
+
+    // PATCH before start returns 409.
+    const patchBeforeStart = await handleDashboardRequest(
+      new Request(`${origin}/api/run`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ iteration: 2 }),
+      }),
+      env,
+    );
+    expect(patchBeforeStart.status).toBe(409);
+
+    // Start the single persistent run.
+    const startRes = await handleDashboardRequest(
+      new Request(`${origin}/api/run/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dataMode: "market",
+          agentTarget: 25,
+          day: 90,
+          offer: { pricePerImg: 0.068, packImages: 260, billingMode: "credits" },
+          youPct: 44,
+          marginPct: 71,
+          profitPerAgentEur: 4.12,
+          boatStatus: "launching",
+        }),
+      }),
+      env,
+    );
+    expect(startRes.status).toBe(200);
+    const startedJson = (await startRes.json()) as {
+      run: { active: boolean; phase: string; agentTarget: number; packPriceCents: number };
+    };
+    expect(startedJson.run.active).toBe(true);
+    expect(startedJson.run.phase).toBe("optimizing");
+    expect(startedJson.run.agentTarget).toBe(25);
+    expect(startedJson.run.packPriceCents).toBe(1768);
+
+    // Second start while active returns 409 run_already_active with the existing run.
+    const duplicateStart = await handleDashboardRequest(
+      new Request(`${origin}/api/run/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentTarget: 50 }),
+      }),
+      env,
+    );
+    expect(duplicateStart.status).toBe(409);
+    const dupJson = (await duplicateStart.json()) as {
+      error: string;
+      run: { active: boolean; agentTarget: number };
+    };
+    expect(dupJson.error).toBe("run_already_active");
+    expect(dupJson.run.agentTarget).toBe(25);
+
+    // Patch run with Boat experiment link and confirmed clearing price.
+    const patchRes = await handleDashboardRequest(
+      new Request(`${origin}/api/run`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phase: "confirmed",
+          iteration: 7,
+          youPct: 68,
+          offer: { pricePerImg: 0.032, packImages: 200, billingMode: "credits" },
+          swarmExperimentId: "exp_active1",
+          boatStatus: "running",
+        }),
+      }),
+      env,
+    );
+    expect(patchRes.status).toBe(200);
+    const patchedJson = (await patchRes.json()) as {
+      run: { phase: string; swarmExperimentId: string; youPct: number; offer: { pricePerImg: number } };
+    };
+    expect(patchedJson.run.phase).toBe("confirmed");
+    expect(patchedJson.run.swarmExperimentId).toBe("exp_active1");
+    expect(patchedJson.run.youPct).toBe(68);
+    expect(patchedJson.run.offer.pricePerImg).toBe(0.032);
+
+    // Scoped purchases endpoint returns ONLY purchases for exp_active1.
+    const purchRes = await handleDashboardRequest(new Request(`${origin}/api/run/purchases`), env);
+    expect(purchRes.status).toBe(200);
+    const purchJson = (await purchRes.json()) as {
+      purchases: Array<{ id: string }>;
+      verified_count: number;
+      verified_revenue_cents: number;
+    };
+    expect(purchJson.purchases.map((p) => p.id)).toEqual(["pur_1"]);
+    expect(purchJson.verified_count).toBe(1);
+    expect(purchJson.verified_revenue_cents).toBe(390);
+
+    // Stop run -> marks inactive and clears scoped purchases.
+    const stopRes = await handleDashboardRequest(
+      new Request(`${origin}/api/run/stop`, { method: "POST" }),
+      env,
+    );
+    expect(stopRes.status).toBe(200);
+    const stoppedJson = (await stopRes.json()) as { run: { active: boolean; phase: string } };
+    expect(stoppedJson.run.active).toBe(false);
+    expect(stoppedJson.run.phase).toBe("idle");
+
+    const purchAfterStop = await handleDashboardRequest(new Request(`${origin}/api/run/purchases`), env);
+    const purchAfterStopJson = (await purchAfterStop.json()) as { purchases: unknown[] };
+    expect(purchAfterStopJson.purchases).toHaveLength(0);
+
+    // Starting again after stop succeeds cleanly.
+    const restartRes = await handleDashboardRequest(
+      new Request(`${origin}/api/run/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentTarget: 1 }),
+      }),
+      env,
+    );
+    expect(restartRes.status).toBe(200);
+    const restartedJson = (await restartRes.json()) as { run: { active: boolean; agentTarget: number } };
+    expect(restartedJson.run.active).toBe(true);
+    expect(restartedJson.run.agentTarget).toBe(1);
+  });
+});
