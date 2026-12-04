@@ -2860,3 +2860,10 @@ button {
   gap: 6px;
   flex-shrink: 0;
 }
+
+.brand-icon {
+  display: block;
+  image-rendering: pixelated;
+  object-fit: contain;
+  flex-shrink: 0;
+}

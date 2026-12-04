@@ -1265,10 +1265,14 @@ export function App() {
 
         <header className="hero-topbar">
           <div className="brand hero-brand">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
-              <circle cx="8" cy="8" r="2.2" fill={runActive ? "#0B6E5B" : "#1D4ED8"} />
-            </svg>
+            <img
+              src="/calibre-icon.png"
+              alt=""
+              className="brand-icon"
+              width={22}
+              height={22}
+              aria-hidden="true"
+            />
             <span className="wordmark">CALIBRE</span>
           </div>
 
@@ -1409,10 +1413,14 @@ export function App() {
       <header className="topbar">
         <div className="brand-left">
           <button type="button" className="brand" onClick={returnToLanding}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="6.5" stroke="#0A1322" strokeWidth="1.4" />
-              <circle cx="8" cy="8" r="2.2" fill={isConfirmed ? "#0B6E5B" : "#1D4ED8"} />
-            </svg>
+            <img
+              src="/calibre-icon.png"
+              alt=""
+              className="brand-icon"
+              width={20}
+              height={20}
+              aria-hidden="true"
+            />
             <span className="wordmark">CALIBRE</span>
           </button>
 
