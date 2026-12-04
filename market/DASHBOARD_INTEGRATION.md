@@ -83,3 +83,31 @@ Content-Type: application/json
 
 { "include_time_machine": true, "include_search": true, "include_select": false }
 ```
+
+## 5. Post-Simulation Vendor Discovery & Causal Insights
+
+After a buyer-swarm experiment finishes, send its `AgentRun[]` records to `market/` (strictly **after**
+the run, never inside the agent loop):
+
+```http
+POST https://arctic26-market.derewah.workers.dev/api/enrich-from-runs
+Content-Type: application/json
+
+{
+  "runs": [ /* AgentRun[] from swarm/ */ ],
+  "max_new_vendors": 4,
+  "include_time_machine": true
+}
+```
+
+What this does:
+
+1. Tallies which real competitors agents saw and bought (`chosen_vendor`, `vendors_seen`, verbatim `reason` quotes) while filtering out the target product (`LumenFrame`).
+2. For any **new** competitor surfaced by the swarm that is not yet in `market_competitors`, runs live **Keenable Search + Fetch (+ Time Machine)** to discover its pricing page, extract integer `price_cents`, and save validated `Competitor` + `MarketRecord` rows in D1 (`discovered_by_swarm: true`).
+3. Returns `summary` + `insights[]` explaining _why_ agents chose each competitor, backed by Keenable's live market records.
+
+To read the current overview of tracked & swarm-discovered competitors at any time:
+
+```http
+GET https://arctic26-market.derewah.workers.dev/api/insights
+```

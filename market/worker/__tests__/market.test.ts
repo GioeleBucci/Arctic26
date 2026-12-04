@@ -589,4 +589,182 @@ describe("market worker, Keenable integration, and Standard Webhooks", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("enriches market DB from post-simulation AgentRuns, discovers new rivals via Keenable, and returns causal insights", async () => {
+    const { db, store } = createMemoryMarketD1(true);
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/v1/search")) {
+        return Response.json({
+          query: "Together AI AI image generation API pricing",
+          results: [
+            {
+              title: "Together AI Pricing — FLUX Image API",
+              url: "https://www.together.ai/pricing",
+              snippet: "FLUX.1 schnell and pro image generation starting at $0.02 per image.",
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/v1/fetch")) {
+        return Response.json({
+          results: [
+            {
+              url: "https://www.together.ai/pricing",
+              title: "Together AI Pricing",
+              structured: {
+                currency: "USD",
+                headline_summary: "Pay-as-you-go FLUX image API at $0.02 per image.",
+                plans: [{ name: "FLUX.1 API", price_amount: 0.02, unit: "image" }],
+              },
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/v1/time-machine/fetch")) {
+        return Response.json({
+          as_of: "2026-11-15T00:00:00Z",
+          results: [
+            {
+              url: "https://www.together.ai/pricing",
+              status: "ok",
+              acquired_at: "2026-11-14T10:00:00Z",
+              title: "Together AI Pricing (Nov)",
+              content: "FLUX.1 API $0.03 per image pay as you go.",
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected URL in enrich test: ${url}`);
+    };
+
+    const handler = createMarketHandler({ fetchFn: mockFetch });
+    const env: Env = { DB: db, KEENABLE_API_KEY: "keen_test_key_do_not_log" };
+
+    const sampleRuns = [
+      {
+        id: "run_101",
+        experiment_id: "exp_live01",
+        variant_id: "var_credits390",
+        agent: {
+          persona_id: "indie_dev",
+          persona_label: "Solo developer",
+          prompt_variant: 0,
+          model: "verda-qwen",
+          budget_cents: 1000,
+        },
+        mission: "Generate 10 hero images.",
+        sandbox_id: "sbx_1",
+        started_at: "2026-12-04T09:00:00Z",
+        ended_at: "2026-12-04T09:01:00Z",
+        outcome: "bought_target",
+        chosen_vendor: "LumenFrame",
+        reason: "Credit pack fit my budget.",
+        vendors_seen: ["LumenFrame", "fal.ai"],
+        mentions_test: false,
+        tokens_in: 5000,
+        tokens_out: 400,
+        cost_cents: 1,
+        trace_url: null,
+      },
+      {
+        id: "run_102",
+        experiment_id: "exp_live01",
+        variant_id: "var_sub1200",
+        agent: {
+          persona_id: "agency",
+          persona_label: "Agency dev",
+          prompt_variant: 1,
+          model: "verda-qwen",
+          budget_cents: 1000,
+        },
+        mission: "Generate 10 hero images.",
+        sandbox_id: "sbx_2",
+        started_at: "2026-12-04T09:00:00Z",
+        ended_at: "2026-12-04T09:01:00Z",
+        outcome: "bought_competitor",
+        chosen_vendor: "Together AI",
+        reason: "Together AI charges $0.02/image with no monthly subscription.",
+        vendors_seen: ["LumenFrame", "Together AI", "fal.ai"],
+        mentions_test: false,
+        tokens_in: 5200,
+        tokens_out: 450,
+        cost_cents: 1,
+        trace_url: null,
+      },
+      {
+        id: "run_103",
+        experiment_id: "exp_live01",
+        variant_id: "var_sub1200",
+        agent: {
+          persona_id: "indie_dev",
+          persona_label: "Solo developer",
+          prompt_variant: 2,
+          model: "verda-llama",
+          budget_cents: 800,
+        },
+        mission: "Generate 6 hero images.",
+        sandbox_id: "sbx_3",
+        started_at: "2026-12-04T09:00:00Z",
+        ended_at: "2026-12-04T09:01:00Z",
+        outcome: "bought_competitor",
+        chosen_vendor: "Together AI",
+        reason: "Cheaper pay-as-you-go rate than €12/month.",
+        vendors_seen: ["LumenFrame", "Together AI"],
+        mentions_test: false,
+        tokens_in: 4900,
+        tokens_out: 390,
+        cost_cents: 1,
+        trace_url: null,
+      },
+    ];
+
+    const res = await handler.fetch(
+      new Request("https://market.example/api/enrich-from-runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runs: sampleRuns }),
+      }),
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      summary: {
+        total_runs: number;
+        bought_target: number;
+        bought_competitor: number;
+        new_competitors_discovered: number;
+        new_records_written: number;
+      };
+      insights: Array<{
+        vendor_name: string;
+        discovered_now: boolean;
+        chosen_count: number;
+        latest_pricing: { price_cents: number; source: string } | null;
+      }>;
+    };
+
+    expect(body.ok).toBe(true);
+    expect(body.summary.total_runs).toBe(3);
+    expect(body.summary.bought_target).toBe(1);
+    expect(body.summary.bought_competitor).toBe(2);
+    expect(body.summary.new_competitors_discovered).toBe(1);
+    expect(body.summary.new_records_written).toBe(2);
+
+    const together = body.insights.find((i) => i.vendor_name === "Together AI");
+    expect(together?.discovered_now).toBe(true);
+    expect(together?.chosen_count).toBe(2);
+    expect(together?.latest_pricing?.price_cents).toBe(2);
+    expect(together?.latest_pricing?.source).toBe("keenable_fetch");
+
+    // LumenFrame (the target) must never be added to market_competitors.
+    expect(store.competitors.some((c) => String(c.name).toLowerCase().includes("lumenframe"))).toBe(false);
+
+    // GET /api/insights reflects the newly discovered swarm competitor.
+    const insightsRes = await handler.fetch(new Request("https://market.example/api/insights"), env);
+    expect(insightsRes.status).toBe(200);
+    const insightsJson = (await insightsRes.json()) as { swarm_discovered_count: number };
+    expect(insightsJson.swarm_discovered_count).toBe(1);
+  });
 });

@@ -7,6 +7,7 @@ import {
   listMonitors,
   toPublicMonitorView,
 } from "./db.ts";
+import { type EnrichFromRunsRequest, enrichMarketFromAgentRuns } from "./enrich.ts";
 import { type FetchFn, KeenableApiError, KeenableClient } from "./keenable.ts";
 import {
   ensureCompetitorMonitor,
@@ -305,6 +306,69 @@ export function createMarketHandler(deps?: { fetchFn?: FetchFn }) {
             500,
           );
         }
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/enrich-from-runs") {
+        const keenable = new KeenableClient({
+          apiUrl: env.KEENABLE_API_URL,
+          apiKey: env.KEENABLE_API_KEY,
+          fetchFn: deps?.fetchFn,
+        });
+        try {
+          const body = await parseOptionalJsonBody<Partial<EnrichFromRunsRequest> & Record<string, unknown>>(
+            request,
+          );
+          if (!Array.isArray(body.runs)) {
+            return jsonResponse(
+              { error: "invalid_request", message: "Body must include a `runs` array of AgentRun objects." },
+              400,
+            );
+          }
+          const result = await enrichMarketFromAgentRuns({
+            db: env.DB,
+            keenable,
+            request: {
+              runs: body.runs as EnrichFromRunsRequest["runs"],
+              target_names: Array.isArray(body.target_names)
+                ? body.target_names.filter((v): v is string => typeof v === "string")
+                : undefined,
+              max_new_vendors: typeof body.max_new_vendors === "number" ? body.max_new_vendors : undefined,
+              include_time_machine:
+                typeof body.include_time_machine === "boolean" ? body.include_time_machine : undefined,
+            },
+          });
+          return jsonResponse(result);
+        } catch (err) {
+          return jsonResponse(
+            { error: "enrich_failed", message: err instanceof Error ? err.message : String(err) },
+            400,
+          );
+        }
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/insights") {
+        const [{ competitors }, { records }] = await Promise.all([
+          listCompetitors(env.DB),
+          listMarketRecords(env.DB),
+        ]);
+        const items = competitors.map((comp) => {
+          const compRecords = records.filter((r) => r.competitor_id === comp.id);
+          const discoveredBySwarm = compRecords.some((r) => r.data.discovered_by_swarm === true);
+          const liveCount = compRecords.filter((r) => r.source.startsWith("keenable_")).length;
+          return {
+            competitor: comp,
+            discovered_by_swarm: discoveredBySwarm,
+            total_records: compRecords.length,
+            live_keenable_records: liveCount,
+            latest_record: compRecords[0] ?? null,
+          };
+        });
+        return jsonResponse({
+          ok: true,
+          competitors_tracked: items.length,
+          swarm_discovered_count: items.filter((i) => i.discovered_by_swarm).length,
+          items,
+        });
       }
 
       if (request.method === "POST" && url.pathname === "/api/webhooks/keenable") {
