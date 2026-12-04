@@ -5,6 +5,7 @@ import {
   type PricingAgentDecideInput,
   runPricingDecisionAgent,
 } from "./pricingAgent.ts";
+import { handleReplaysRequest } from "./replays.ts";
 import { handlePersistentRunRequest } from "./run.ts";
 
 export interface Env {
@@ -250,6 +251,12 @@ export async function handleDashboardRequest(
   if (url.pathname === "/api/run" || url.pathname.startsWith("/api/run/")) {
     const runRes = await handlePersistentRunRequest(request, url, method, env, fetchImpl);
     if (runRes) return runRes;
+    return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
+
+  if (url.pathname === "/api/replays" || url.pathname.startsWith("/api/replays/")) {
+    const replayRes = await handleReplaysRequest(request, url, method, env, fetchImpl);
+    if (replayRes) return replayRes;
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 

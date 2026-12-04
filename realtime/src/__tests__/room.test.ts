@@ -1,7 +1,7 @@
 import { type AgentLiveState, type LiveIngestMessage, signLiveToken } from "@arctic/contracts";
 import liveStates from "@arctic/contracts/fixtures/live-states" with { type: "json" };
 import { describe, expect, it } from "vitest";
-import { applyIngest, emptyRoom, snapshotMessage, verifyIngestToken } from "../room.ts";
+import { applyIngest, emptyRoom, historyMessage, snapshotMessage, verifyIngestToken } from "../room.ts";
 
 const [first, second] = liveStates as unknown as [AgentLiveState, AgentLiveState];
 
@@ -69,5 +69,28 @@ describe("live room", () => {
       expect(snap.init?.planned_runs).toBe(2);
       expect(snap.agents.map((a) => a.run_id).sort()).toEqual(["run_a1", "run_a2"]);
     }
+  });
+
+  it("records accepted agent.state transitions in temporal order for replay", () => {
+    const room = emptyRoom();
+    applyIngest(room, "exp_demo1", { type: "agent.state", state: first }, 1000);
+    // Stale update should NOT be recorded in history.
+    applyIngest(room, "exp_demo1", { type: "agent.state", state: { ...first, seq: first.seq - 1 } }, 1500);
+    applyIngest(
+      room,
+      "exp_demo1",
+      { type: "agent.state", state: { ...first, seq: first.seq + 1, phase: "done" } },
+      2500,
+    );
+    applyIngest(room, "exp_demo1", { type: "agent.state", state: second }, 3000);
+
+    const hist = historyMessage(room);
+    expect(hist.type).toBe("room.history");
+    expect(hist.events).toHaveLength(3);
+    expect(hist.events.map((e) => [e.t_ms, e.state.run_id, e.state.phase])).toEqual([
+      [1000, first.run_id, first.phase],
+      [2500, first.run_id, "done"],
+      [3000, second.run_id, second.phase],
+    ]);
   });
 });

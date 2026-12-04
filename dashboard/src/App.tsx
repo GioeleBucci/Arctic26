@@ -9,6 +9,7 @@ import { CheckoutPipeline } from "./components/CheckoutPipeline.tsx";
 import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
+import { ReplayBar, ReplayPickerModal, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
 import { Spinner } from "./components/Spinner.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import { aggregateLive, liveStateAsRun, matchCompetitorId, telemetryFromLive } from "./data/liveAggregate.ts";
@@ -51,6 +52,16 @@ import {
   usePersistentRun,
 } from "./data/persistentRun.ts";
 import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
+import {
+  deleteReplay,
+  evaluateReplayAt,
+  fetchReplayById,
+  fetchReplays,
+  type ReplayExperimentOption,
+  type ReplayListItem,
+  type RunRecording,
+  saveReplay,
+} from "./data/replayPlayer.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -155,6 +166,19 @@ export function App() {
   const [pricingDecisionError, setPricingDecisionError] = useState<string | null>(null);
   const [pricingApplyResult, setPricingApplyResult] = useState<ApplyPriceResponse | null>(null);
 
+  // Run history & temporal replay state
+  const [replayRecording, setReplayRecording] = useState<RunRecording | null>(null);
+  const [replayPlayheadMs, setReplayPlayheadMs] = useState<number>(0);
+  const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeedMode>("fit25");
+  const [replayModalOpen, setReplayModalOpen] = useState<boolean>(false);
+  const [replayList, setReplayList] = useState<ReplayListItem[]>([]);
+  const [replayExperiments, setReplayExperiments] = useState<ReplayExperimentOption[]>([]);
+  const [replayListLoading, setReplayListLoading] = useState<boolean>(false);
+  const [replaySaving, setReplaySaving] = useState<boolean>(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
+  const [replaySaveNotice, setReplaySaveNotice] = useState<string | null>(null);
+
   const glideRafRef = useRef<number>(0);
   const kickoffTimeoutRef = useRef<number>(0);
   const motionGenRef = useRef<number>(0);
@@ -173,21 +197,30 @@ export function App() {
   const scale = isMarket ? LIVE_SCALE : MOCK_SCALE;
   const competitors = isMarket ? liveCompetitors : MOCK_COMPETITORS;
   const clampedDay = Math.min(day, totalDays);
+  const isReplay = replayRecording !== null;
+  const replayFrame = useMemo(
+    () => (replayRecording ? evaluateReplayAt(replayRecording, replayPlayheadMs) : null),
+    [replayRecording, replayPlayheadMs],
+  );
+  const activeAgents = isReplay ? (replayFrame?.agents ?? []) : liveRoom.agents;
+  const activeInit = isReplay ? (replayFrame?.init ?? null) : liveRoom.init;
+
   /**
    * Market DB runs follow the live swarm. The backend owns the price and progress (persistent.estimate);
-   * the live room drives the herd, pipeline and particles.
+   * the live room drives the herd, pipeline and particles. In replay mode, the saved recording drives both.
    */
   const liveMode =
-    isMarket &&
-    phase === "running" &&
-    persistent.run.boatStatus !== "offline" &&
-    persistent.run.boatStatus !== "error";
-  const estimate = liveMode ? persistent.estimate : null;
+    isReplay ||
+    (isMarket &&
+      phase === "running" &&
+      persistent.run.boatStatus !== "offline" &&
+      persistent.run.boatStatus !== "error");
+  const estimate = isReplay ? (replayFrame?.estimate ?? null) : liveMode ? persistent.estimate : null;
   const liveModeRef = useRef<boolean>(liveMode);
   liveModeRef.current = liveMode;
   const liveAgg = useMemo(
-    () => aggregateLive(liveRoom.agents, liveRoom.init, competitors),
-    [liveRoom.agents, liveRoom.init, competitors],
+    () => aggregateLive(activeAgents, activeInit, competitors),
+    [activeAgents, activeInit, competitors],
   );
   const liveWaiting = liveMode && !liveAgg.hasSignal;
 
@@ -447,8 +480,8 @@ export function App() {
   ]);
 
   // Live runs and joined runs follow the stored run: the backend picks the price, so every tab shows
-  // the same one. Each new price glides in with an arrow.
-  const followBackend = started && persistent.run.active && (liveMode || !ownsRun);
+  // the same one. Each new price glides in with an arrow. Disabled while playing a saved replay.
+  const followBackend = !isReplay && started && persistent.run.active && (liveMode || !ownsRun);
   const serverOffer = persistent.run.offer;
   const serverOfferKey = `${serverOffer.pricePerImg}:${serverOffer.packImages}:${serverOffer.billingMode}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the stored offer so equal offers do not re-glide
@@ -477,6 +510,192 @@ export function App() {
     setPopupDismissed(false);
     setStepVector(null);
   }, [followBackend, isOptimizing, persistent.run.phase]);
+
+  // Replay mode playback loop: advances playheadMs smoothly according to selected speed.
+  useEffect(() => {
+    if (!replayRecording || !replayPlaying) return;
+    const totalMs = Math.max(1, replayRecording.duration_ms);
+    const multiplier = replaySpeed === "fit25" ? Math.max(1, totalMs / 25_000) : replaySpeed;
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(120, Math.max(0, now - lastTs));
+      lastTs = now;
+      setReplayPlayheadMs((prev) => {
+        const next = prev + dt * multiplier;
+        if (next >= totalMs) {
+          setReplayPlaying(false);
+          return totalMs;
+        }
+        return next;
+      });
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [replayRecording, replayPlaying, replaySpeed]);
+
+  // Replay mode offer sync: glides the clearing price marker whenever the replayed estimate changes.
+  const replayOffer = replayFrame?.estimate?.offer ?? null;
+  const replayOfferKey = replayOffer
+    ? `${replayOffer.pricePerImg}:${replayOffer.packImages}:${replayOffer.billingMode}`
+    : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the replayed offer so equal offers do not re-glide
+  useEffect(() => {
+    if (!isReplay || !replayOffer) return;
+    const cur = offerRef.current;
+    if (
+      cur.pricePerImg === replayOffer.pricePerImg &&
+      cur.packImages === replayOffer.packImages &&
+      cur.billingMode === replayOffer.billingMode
+    ) {
+      return;
+    }
+    setStepVector({ from: cur, to: replayOffer });
+    glideToOffer(cur, replayOffer);
+  }, [isReplay, replayOfferKey]);
+
+  useEffect(() => {
+    if (!isReplay || !replayFrame) return;
+    const done = Boolean(replayFrame.estimate?.confirmed) || replayFrame.playheadMs >= replayFrame.durationMs;
+    setIsConfirmed(done);
+    setIsOptimizing(!done);
+  }, [isReplay, replayFrame]);
+
+  const loadReplayList = useCallback(async () => {
+    setReplayListLoading(true);
+    setReplayError(null);
+    try {
+      const data = await fetchReplays();
+      setReplayList(data.replays);
+      setReplayExperiments(data.experiments);
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : "Failed to load replays");
+    } finally {
+      setReplayListLoading(false);
+    }
+  }, []);
+
+  const openReplayPicker = useCallback(() => {
+    setReplayModalOpen(true);
+    void loadReplayList();
+  }, [loadReplayList]);
+
+  const startReplayRecording = useCallback(
+    (recording: RunRecording) => {
+      cancelActiveMotion();
+      setReplayModalOpen(false);
+      setReplayError(null);
+      setDataMode("market");
+      setAgentTarget(recording.agent_target);
+      setUnitCostEur(recording.unit_cost_eur);
+      const v0 = recording.variants[0];
+      const firstOffer = v0?.units_included
+        ? {
+            pricePerImg: v0.price_cents / 100 / v0.units_included,
+            packImages: v0.units_included,
+            billingMode: v0.pricing_model,
+          }
+        : START_LIVE_OFFER;
+      offerRef.current = firstOffer;
+      setOffer(firstOffer);
+      setStepVector(null);
+      setPopupDismissed(true);
+      setIsConfirmed(false);
+      setIsOptimizing(true);
+      setStarted(true);
+      setPhase("running");
+      setReplayRecording(recording);
+      setReplayPlayheadMs(0);
+      setReplayPlaying(true);
+    },
+    [cancelActiveMotion],
+  );
+
+  const handlePlaySavedReplay = useCallback(
+    async (id: string) => {
+      setReplayListLoading(true);
+      setReplayError(null);
+      try {
+        const rec = await fetchReplayById(id);
+        startReplayRecording(rec);
+      } catch (err) {
+        setReplayError(err instanceof Error ? err.message : "Failed to load replay");
+      } finally {
+        setReplayListLoading(false);
+      }
+    },
+    [startReplayRecording],
+  );
+
+  const handleSaveReplay = useCallback(
+    async (experimentIdOverride?: string | null, titleOverride?: string, openAfter = false) => {
+      const targetExpId = experimentIdOverride ?? persistent.run.swarmExperimentId;
+      if (!targetExpId) {
+        setReplayError("No swarm experiment active to save.");
+        return;
+      }
+      setReplaySaving(true);
+      setReplayError(null);
+      setReplaySaveNotice(null);
+      try {
+        const isCurrent = targetExpId === persistent.run.swarmExperimentId;
+        const saved = await saveReplay({
+          experiment_id: targetExpId,
+          title: titleOverride,
+          unit_cost_eur: unitCostEur,
+          agent_target: agentTarget,
+          client_events: isCurrent ? liveRoom.getRecordedEvents() : undefined,
+          client_init: isCurrent ? liveRoom.init : undefined,
+        });
+        setReplaySaveNotice(`Saved "${saved.title}" (${saved.events.length} events)`);
+        window.setTimeout(() => setReplaySaveNotice(null), 4000);
+        void loadReplayList();
+        if (openAfter) {
+          startReplayRecording(saved);
+        }
+      } catch (err) {
+        setReplayError(err instanceof Error ? err.message : "Failed to save replay");
+      } finally {
+        setReplaySaving(false);
+      }
+    },
+    [
+      persistent.run.swarmExperimentId,
+      unitCostEur,
+      agentTarget,
+      liveRoom,
+      loadReplayList,
+      startReplayRecording,
+    ],
+  );
+
+  const handleDeleteSavedReplay = useCallback(async (id: string) => {
+    try {
+      await deleteReplay(id);
+      setReplayList((prev) => prev.filter((r) => r.id !== id));
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : "Failed to delete replay");
+    }
+  }, []);
+
+  const exitReplay = useCallback(() => {
+    cancelActiveMotion();
+    setReplayPlaying(false);
+    setReplayRecording(null);
+    setReplayPlayheadMs(0);
+    setStepVector(null);
+    if (persistent.run.active) {
+      hydrateActiveRun(persistent.run);
+    } else {
+      setStarted(false);
+      setPhase("landing");
+      setIsOptimizing(false);
+      setIsConfirmed(false);
+    }
+  }, [cancelActiveMotion, persistent.run, hydrateActiveRun]);
 
   function beginOptimization(
     requestedStart: OfferPosition,
@@ -885,7 +1104,7 @@ export function App() {
     [isMarket, swarm.realRuns, swarm.selectedRuns],
   );
 
-  const liveRunsForMap = useMemo(() => liveRoom.agents.map(liveStateAsRun), [liveRoom.agents]);
+  const liveRunsForMap = useMemo(() => activeAgents.map(liveStateAsRun), [activeAgents]);
 
   const simTelemetry = useMemo(
     () =>
@@ -921,9 +1140,9 @@ export function App() {
   const telemetry = useMemo(
     () =>
       liveMode
-        ? telemetryFromLive(liveAgg, liveRoom.agents, offer.pricePerImg, iteration, estimate)
+        ? telemetryFromLive(liveAgg, activeAgents, offer.pricePerImg, iteration, estimate)
         : simTelemetry,
-    [liveMode, estimate, liveAgg, liveRoom.agents, offer.pricePerImg, iteration, simTelemetry],
+    [liveMode, estimate, liveAgg, activeAgents, offer.pricePerImg, iteration, simTelemetry],
   );
 
   const dateLabel = formatDateFromStart(startUtc, clampedDay);
@@ -1012,9 +1231,9 @@ export function App() {
   );
 
   useEffect(() => {
-    if (phase !== "running" || !isMarket || !swarmFinished) return;
+    if (isReplay || phase !== "running" || !isMarket || !swarmFinished) return;
     void runAutonomousPostSwarmUpdate(completedRuns, false);
-  }, [phase, isMarket, swarmFinished, completedRuns, runAutonomousPostSwarmUpdate]);
+  }, [isReplay, phase, isMarket, swarmFinished, completedRuns, runAutonomousPostSwarmUpdate]);
 
   const boatStatusSummary = useMemo(() => {
     const runState = persistent.run;
@@ -1122,6 +1341,9 @@ export function App() {
                 >
                   Open active run →
                 </button>
+                <button type="button" className="hero-replay-btn" onClick={openReplayPicker}>
+                  ▶ Replays
+                </button>
                 <button
                   type="button"
                   className="stop-run-btn"
@@ -1155,9 +1377,29 @@ export function App() {
               >
                 {persistent.busy ? "Starting…" : "Start swarm →"}
               </button>
+
+              <button type="button" className="hero-replay-btn mono" onClick={openReplayPicker}>
+                ▶ Replays
+              </button>
             </div>
           )}
         </main>
+
+        <ReplayPickerModal
+          open={replayModalOpen}
+          loading={replayListLoading}
+          saving={replaySaving}
+          error={replayError}
+          replays={replayList}
+          experiments={replayExperiments}
+          activeExperimentId={persistent.run.swarmExperimentId}
+          onClose={() => setReplayModalOpen(false)}
+          onRefresh={() => void loadReplayList()}
+          onPlaySaved={(id) => void handlePlaySavedReplay(id)}
+          onDeleteSaved={(id) => void handleDeleteSavedReplay(id)}
+          onSaveAndPlayExperiment={(expId, title) => void handleSaveReplay(expId, title, true)}
+          onImportRecording={startReplayRecording}
+        />
       </div>
     );
   }
@@ -1211,7 +1453,21 @@ export function App() {
         ) : null}
 
         <div className={`top-actions mono ${phase === "running" ? "" : "is-hidden"}`}>
-          {isMarket && competitors.some((c) => c.id === "cmp_novapulse") ? (
+          {replaySaveNotice ? <span className="replay-save-toast">{replaySaveNotice}</span> : null}
+          {!isReplay && persistent.run.swarmExperimentId ? (
+            <button
+              type="button"
+              className="trigger-btn mono"
+              disabled={replaySaving}
+              onClick={() => void handleSaveReplay(persistent.run.swarmExperimentId, undefined, false)}
+            >
+              {replaySaving ? "Saving…" : "● Save replay"}
+            </button>
+          ) : null}
+          <button type="button" className="trigger-btn mono" onClick={openReplayPicker}>
+            ▶ Replays
+          </button>
+          {!isReplay && isMarket && competitors.some((c) => c.id === "cmp_novapulse") ? (
             <button
               type="button"
               className="trigger-btn mono"
@@ -1225,14 +1481,16 @@ export function App() {
                   : "Cut NovaPulse → €0.022"}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="stop-run-btn compact"
-            disabled={persistent.busy}
-            onClick={() => void handleStopRun()}
-          >
-            {persistent.busy ? "Stopping…" : "Stop run"}
-          </button>
+          {!isReplay ? (
+            <button
+              type="button"
+              className="stop-run-btn compact"
+              disabled={persistent.busy}
+              onClick={() => void handleStopRun()}
+            >
+              {persistent.busy ? "Stopping…" : "Stop run"}
+            </button>
+          ) : null}
 
           <div className="source-toggle" role="tablist" aria-label="Market data source">
             <button
@@ -1267,6 +1525,33 @@ export function App() {
           />
         </div>
       </header>
+
+      {isReplay && replayRecording && replayFrame ? (
+        <ReplayBar
+          recording={replayRecording}
+          frame={replayFrame}
+          playing={replayPlaying}
+          speed={replaySpeed}
+          onTogglePlay={() => {
+            if (replayFrame.playheadMs >= replayFrame.durationMs) {
+              setReplayPlayheadMs(0);
+              setReplayPlaying(true);
+            } else {
+              setReplayPlaying((p) => !p);
+            }
+          }}
+          onRestart={() => {
+            setReplayPlayheadMs(0);
+            setReplayPlaying(true);
+          }}
+          onSeek={(ms) => {
+            setReplayPlaying(false);
+            setReplayPlayheadMs(ms);
+          }}
+          onSpeedChange={setReplaySpeed}
+          onExit={exitReplay}
+        />
+      ) : null}
 
       {/* RESTORED CLEAN LEFT RAIL + FULL-HEIGHT MAP */}
       <section
@@ -1475,7 +1760,7 @@ export function App() {
           telemetry={telemetry}
           isRunning={isOptimizing}
           isConverged={isConfirmed}
-          loading={liveMode && liveRoom.agents.length === 0}
+          loading={liveMode && activeAgents.length === 0}
         />
       </section>
 
@@ -1485,14 +1770,16 @@ export function App() {
           telemetry={telemetry}
           triedHistory={triedHistory}
           agentTarget={agentTarget}
-          verifiedOrdersCount={swarm.verifiedOrders.length}
+          verifiedOrdersCount={
+            isReplay ? (replayFrame?.estimate?.verified_orders ?? 0) : swarm.verifiedOrders.length
+          }
           isRunning={isOptimizing}
           isConverged={isConfirmed}
           realOnly={isMarket}
-          loading={liveMode && liveRoom.agents.length === 0}
+          loading={liveMode && activeAgents.length === 0}
           estimate={estimate}
           errorNote={
-            persistent.run.boatStatus === "error" || persistent.run.boatStatus === "offline"
+            !isReplay && (persistent.run.boatStatus === "error" || persistent.run.boatStatus === "offline")
               ? boatLaunchNote
               : null
           }
@@ -1509,6 +1796,22 @@ export function App() {
           onTriggerAutoPricing={() => void runAutonomousPostSwarmUpdate(completedRuns, true)}
         />
       ) : null}
+
+      <ReplayPickerModal
+        open={replayModalOpen}
+        loading={replayListLoading}
+        saving={replaySaving}
+        error={replayError}
+        replays={replayList}
+        experiments={replayExperiments}
+        activeExperimentId={persistent.run.swarmExperimentId}
+        onClose={() => setReplayModalOpen(false)}
+        onRefresh={() => void loadReplayList()}
+        onPlaySaved={(id) => void handlePlaySavedReplay(id)}
+        onDeleteSaved={(id) => void handleDeleteSavedReplay(id)}
+        onSaveAndPlayExperiment={(expId, title) => void handleSaveReplay(expId, title, true)}
+        onImportRecording={startReplayRecording}
+      />
     </div>
   );
 }

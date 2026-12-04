@@ -3,6 +3,7 @@ import { type Connection, routePartykitRequest, Server } from "partyserver";
 import {
   applyIngest,
   emptyRoom,
+  historyMessage,
   ROOM_ID_RE,
   type RoomState,
   snapshotMessage,
@@ -40,6 +41,15 @@ export class SwarmRoom extends Server<Env> {
       const parsed = AgentLiveState.safeParse(value);
       if (parsed.success) room.agents.set(parsed.data.run_id, parsed.data);
     }
+    const storedEvents = await this.ctx.storage.list({ prefix: "event:" });
+    for (const value of storedEvents.values()) {
+      if (!value || typeof value !== "object") continue;
+      const rec = value as { t_ms?: unknown; state?: unknown };
+      const parsedState = AgentLiveState.safeParse(rec.state);
+      if (typeof rec.t_ms === "number" && Number.isFinite(rec.t_ms) && parsedState.success) {
+        room.history.push({ t_ms: rec.t_ms, state: parsedState.data });
+      }
+    }
     this.room = room;
   }
 
@@ -56,6 +66,10 @@ export class SwarmRoom extends Server<Env> {
       return json({ error: "Room id must be an experiment id (exp_...)." }, 400);
     }
     if (request.method === "GET") {
+      const reqUrl = new URL(request.url);
+      if (reqUrl.searchParams.get("history") === "1") {
+        return json(historyMessage(this.room));
+      }
       return json(snapshotMessage(this.room));
     }
     if (request.method !== "POST") {
@@ -89,7 +103,14 @@ export class SwarmRoom extends Server<Env> {
     if (parsed.data.type === "room.init") {
       await this.ctx.storage.put("init", parsed.data.init);
     } else {
-      await this.ctx.storage.put(`agent:${parsed.data.state.run_id}`, parsed.data.state);
+      const writes: Record<string, unknown> = {
+        [`agent:${parsed.data.state.run_id}`]: parsed.data.state,
+      };
+      if (result.historyEvent !== undefined && result.historyIndex !== undefined) {
+        const key = `event:${String(result.historyIndex).padStart(6, "0")}`;
+        writes[key] = result.historyEvent;
+      }
+      await this.ctx.storage.put(writes);
     }
     this.broadcast(JSON.stringify(result.broadcast));
     return json({ ok: true, applied: true });

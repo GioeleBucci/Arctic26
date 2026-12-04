@@ -12,9 +12,12 @@ export interface LiveRoomState {
   status: LiveRoomStatus;
   init: LiveRoomInit | null;
   agents: AgentLiveState[];
+  /** Returns all agent.state transitions observed since connecting, with relative ms offsets. */
+  getRecordedEvents: () => Array<{ offset_ms: number; state: AgentLiveState }>;
 }
 
-const IDLE: LiveRoomState = { status: "idle", init: null, agents: [] };
+const EMPTY_EVENTS = () => [] as Array<{ offset_ms: number; state: AgentLiveState }>;
+const IDLE: LiveRoomState = { status: "idle", init: null, agents: [], getRecordedEvents: EMPTY_EVENTS };
 
 export function liveRoomSocketUrl(experimentId: string, base = REALTIME_URL): string {
   return `${base.replace(/^http/, "ws")}/parties/${LIVE_PARTY}/${encodeURIComponent(experimentId)}`;
@@ -50,14 +53,24 @@ export function useLiveRoom(experimentId: string | null): LiveRoomState {
     init: null,
     agents: new Map(),
   });
+  const historyRef = useRef<{
+    startedMs: number | null;
+    events: Array<{ offset_ms: number; state: AgentLiveState }>;
+  }>({
+    startedMs: null,
+    events: [],
+  });
+  const getRecordedEvents = useRef(() => [...historyRef.current.events]).current;
 
   useEffect(() => {
     if (!experimentId) {
       roomRef.current = { init: null, agents: new Map() };
+      historyRef.current = { startedMs: null, events: [] };
       setState(IDLE);
       return;
     }
     roomRef.current = { init: null, agents: new Map() };
+    historyRef.current = { startedMs: null, events: [] };
     let socket: WebSocket | null = null;
     let closed = false;
     let attempt = 0;
@@ -70,13 +83,22 @@ export function useLiveRoom(experimentId: string | null): LiveRoomState {
       if (flushTimer) return;
       flushTimer = window.setTimeout(() => {
         flushTimer = 0;
-        setState({ status, init: roomRef.current.init, agents: [...roomRef.current.agents.values()] });
+        setState({
+          status,
+          init: roomRef.current.init,
+          agents: [...roomRef.current.agents.values()],
+          getRecordedEvents,
+        });
       }, 50);
     };
 
     const connect = () => {
       if (closed) return;
-      setState((prev) => ({ ...prev, status: prev.status === "live" ? "live" : "connecting" }));
+      setState((prev) => ({
+        ...prev,
+        status: prev.status === "live" ? "live" : "connecting",
+        getRecordedEvents,
+      }));
       socket = new WebSocket(liveRoomSocketUrl(experimentId));
       socket.addEventListener("open", () => {
         attempt = 0;
@@ -90,7 +112,25 @@ export function useLiveRoom(experimentId: string | null): LiveRoomState {
         }
         const parsed = LiveServerMessage.safeParse(raw);
         if (!parsed.success) return;
-        reduceLiveRoom(roomRef.current, parsed.data);
+        const msg = parsed.data;
+        const now = Date.now();
+        if (msg.type === "agent.state") {
+          const prev = roomRef.current.agents.get(msg.state.run_id);
+          if ((!prev || prev.seq < msg.state.seq) && historyRef.current.events.length < 2000) {
+            if (historyRef.current.startedMs === null) historyRef.current.startedMs = now;
+            historyRef.current.events.push({
+              offset_ms: Math.max(0, now - historyRef.current.startedMs),
+              state: msg.state,
+            });
+          }
+        } else if (msg.type === "room.snapshot" && historyRef.current.events.length === 0) {
+          for (const a of msg.agents) {
+            if (historyRef.current.events.length >= 2000) break;
+            if (historyRef.current.startedMs === null) historyRef.current.startedMs = now;
+            historyRef.current.events.push({ offset_ms: 0, state: a });
+          }
+        }
+        reduceLiveRoom(roomRef.current, msg);
         publish("live");
       });
       socket.addEventListener("close", () => {
@@ -111,7 +151,7 @@ export function useLiveRoom(experimentId: string | null): LiveRoomState {
       window.clearTimeout(flushTimer);
       socket?.close();
     };
-  }, [experimentId]);
+  }, [experimentId, getRecordedEvents]);
 
   return state;
 }

@@ -7,18 +7,40 @@ import {
 } from "@arctic/contracts";
 
 export const ROOM_ID_RE = /^exp_[A-Za-z0-9]+$/;
+export const MAX_HISTORY_EVENTS = 2000;
+
+export interface RoomHistoryEvent {
+  /** Epoch milliseconds when this state was accepted by the room. */
+  t_ms: number;
+  state: AgentLiveState;
+}
 
 export interface RoomState {
   init: LiveRoomInit | null;
   agents: Map<string, AgentLiveState>;
+  history: RoomHistoryEvent[];
 }
 
 export function emptyRoom(): RoomState {
-  return { init: null, agents: new Map() };
+  return { init: null, agents: new Map(), history: [] };
 }
 
 export function snapshotMessage(room: RoomState): LiveServerMessage {
   return { type: "room.snapshot", init: room.init, agents: [...room.agents.values()] };
+}
+
+export function historyMessage(room: RoomState): {
+  type: "room.history";
+  init: LiveRoomInit | null;
+  agents: AgentLiveState[];
+  events: RoomHistoryEvent[];
+} {
+  return {
+    type: "room.history",
+    init: room.init,
+    agents: [...room.agents.values()],
+    events: room.history,
+  };
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -47,11 +69,16 @@ export async function verifyIngestToken(
 }
 
 export type ApplyResult =
-  | { applied: true; broadcast: LiveServerMessage }
+  | { applied: true; broadcast: LiveServerMessage; historyEvent?: RoomHistoryEvent; historyIndex?: number }
   | { applied: false; reason: "wrong_room" | "stale" };
 
 /** Applies one ingest message. Drops writes for another room and agent states older than the stored one. */
-export function applyIngest(room: RoomState, roomId: string, message: LiveIngestMessage): ApplyResult {
+export function applyIngest(
+  room: RoomState,
+  roomId: string,
+  message: LiveIngestMessage,
+  nowMs: number = Date.now(),
+): ApplyResult {
   if (message.type === "room.init") {
     if (message.init.experiment_id !== roomId) return { applied: false, reason: "wrong_room" };
     room.init = message.init;
@@ -62,5 +89,11 @@ export function applyIngest(room: RoomState, roomId: string, message: LiveIngest
   const previous = room.agents.get(state.run_id);
   if (previous && previous.seq >= state.seq) return { applied: false, reason: "stale" };
   room.agents.set(state.run_id, state);
-  return { applied: true, broadcast: { type: "agent.state", state } };
+  const historyEvent: RoomHistoryEvent = { t_ms: nowMs, state };
+  let historyIndex: number | undefined;
+  if (room.history.length < MAX_HISTORY_EVENTS) {
+    historyIndex = room.history.length;
+    room.history.push(historyEvent);
+  }
+  return { applied: true, broadcast: { type: "agent.state", state }, historyEvent, historyIndex };
 }
