@@ -49,6 +49,8 @@ export interface ReplayListItem {
   duration_ms: number;
   event_count: number;
   summary: ReplaySummary;
+  /** Set when someone named the run; the picker falls back to its date. */
+  custom_name?: string | null;
   created_at: string;
 }
 
@@ -272,4 +274,18 @@ export function formatReplayClock(ms: number): string {
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/** Names a saved run, by replay id or by the experiment it recorded. An empty name clears it. */
+export async function renameSavedRun(target: { replayId: string } | { experimentId: string }, name: string) {
+  const key = "replayId" in target ? target.replayId : `by-experiment/${target.experimentId}`;
+  const res = await fetch(`/api/replays/${key}/name`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(json.message ?? `Rename failed (HTTP ${res.status})`);
+  }
 }

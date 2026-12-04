@@ -8,7 +8,7 @@ import {
   type Viewport,
   zoomAroundNormPoint,
 } from "../components/DynamicDitherMap.tsx";
-import { SwarmCompletionPopup } from "../components/SwarmCompletionPopup.tsx";
+import { RunCompletePopup } from "../components/RunCompletePopup.tsx";
 import { SwarmVisualizations } from "../components/SwarmVisualizations.tsx";
 import { buildLiveTelemetry, computeNextOptimizationStep } from "../data/liveOptimizer.ts";
 import {
@@ -31,7 +31,6 @@ import {
   isRealMarketCompetitor,
   type MarketSnapshotResponse,
 } from "../data/marketSnapshot.ts";
-import { buildOptimizationSummary, TARGET_MEMBER_COLOR } from "../data/optimizationSummary.ts";
 
 describe("DynamicDitherMap zoom, ticks, and competitor foreground hover", () => {
   const baseView: Viewport = {
@@ -452,274 +451,65 @@ describe("Break-even cost floor", () => {
   });
 });
 
-describe("SwarmCompletionPopup on price map & condensed AI overview", () => {
-  it("removes the bottom AI card from SwarmVisualizations and renders the condensed map popup with line chart, pie chart, profit delta, and Creem sync", () => {
-    const telemetry = buildLiveTelemetry(
-      1,
-      1,
-      10,
-      { pricePerImg: 0.021, packImages: 150, billingMode: "credits" },
-      63,
-      MOCK_COMPETITORS,
-      LIVE_SCALE,
-      0,
-      [],
-      true,
-      true,
-      2,
-    );
-
-    const vizHtml = renderToStaticMarkup(
-      <SwarmVisualizations
-        telemetry={telemetry}
-        agentTarget={10}
-        verifiedOrdersCount={2}
-        isConverged={true}
-      />,
-    );
-    expect(vizHtml).not.toContain("AUTONOMOUS PRICING AGENT");
-    expect(vizHtml).not.toContain("KEENABLE MARKET JUSTIFICATION");
-
-    const activeVariant = {
-      id: "var_credits390",
-      experiment_id: "exp_live01",
-      label: "Credit Pack, 150 images for 3.90 EUR",
-      pricing_model: "credits" as const,
-      price_cents: 390,
-      currency: "EUR",
-      unit: "150 images",
-      units_included: 150,
-      billing_period: null,
-      creem_product_id: "prod_1yvWOoXyZHTyzsAomTuRoj",
-    };
-    const activePrice = {
-      site: "LumenFrame",
-      site_url: "https://generative.derewah.workers.dev",
-      active_experiment_id: "exp_live01",
-      active_variant: activeVariant,
-      creem_mode: "test" as const,
-      creem_configured: true,
-      creem_active_product: {
-        id: "prod_1yvWOoXyZHTyzsAomTuRoj",
-        name: "LumenFrame - 150 images Credit Pack",
-        price_cents: 390,
-        currency: "EUR",
-        billing_type: "onetime",
-        billing_period: null,
-        status: "active",
-        description: null,
-      },
-      creem_products: [],
-      creem_error: null,
-      updated_at: "2026-12-03T12:45:00Z",
-      updated_by: "seed",
-      decision_rationale: "Initial seed.",
-      available_variants: [],
-      history: [],
-    };
-
-    const completedRuns: AgentRun[] = [
-      {
-        id: "run_001",
-        experiment_id: "exp_live01",
-        variant_id: "var_credits390",
-        agent: {
-          persona_id: "solo",
-          persona_label: "Solo dev",
-          prompt_variant: 0,
-          model: "deepseek-4-1-flash-1017",
-          budget_cents: 1500,
-        },
-        mission: "Generate 30 product photos",
-        sandbox_id: "sb_1",
-        started_at: "2026-12-04T11:20:00Z",
-        ended_at: "2026-12-04T11:20:30Z",
-        outcome: "bought_competitor",
-        chosen_vendor: "PixelForge",
-        reason: "Cheaper pay-as-you-go rate.",
-        vendors_seen: ["LumenFrame", "PixelForge"],
-        mentions_test: false,
-        tokens_in: 4000,
-        tokens_out: 400,
-        cost_cents: 1,
-        trace_url: null,
-      },
-      {
-        id: "run_002",
-        experiment_id: "exp_live01",
-        variant_id: "var_cred320abc",
-        agent: {
-          persona_id: "saas",
-          persona_label: "Indie SaaS",
-          prompt_variant: 1,
-          model: "deepseek-4-1-flash-1017",
-          budget_cents: 2000,
-        },
-        mission: "Generate hero banners",
-        sandbox_id: "sb_2",
-        started_at: "2026-12-04T11:20:10Z",
-        ended_at: "2026-12-04T11:21:00Z",
-        outcome: "bought_target",
-        chosen_vendor: "LumenFrame",
-        reason: "Best credit pack under budget.",
-        vendors_seen: ["LumenFrame", "PixelForge"],
-        mentions_test: false,
-        tokens_in: 5000,
-        tokens_out: 500,
-        cost_cents: 1,
-        trace_url: null,
-      },
-      {
-        id: "run_003",
-        experiment_id: "exp_live01",
-        variant_id: "var_cred320abc",
-        agent: {
-          persona_id: "studio",
-          persona_label: "Design studio",
-          prompt_variant: 2,
-          model: "deepseek-4-1-flash-1017",
-          budget_cents: 2500,
-        },
-        mission: "Generate 100 editorial visuals",
-        sandbox_id: "sb_3",
-        started_at: "2026-12-04T11:20:20Z",
-        ended_at: "2026-12-04T11:21:30Z",
-        outcome: "bought_target",
-        chosen_vendor: "LumenFrame",
-        reason: "Fast checkout via Creem.",
-        vendors_seen: ["LumenFrame", "Imagina v2"],
-        mentions_test: false,
-        tokens_in: 4800,
-        tokens_out: 450,
-        cost_cents: 1,
-        trace_url: null,
-      },
-    ];
-
-    const pricingDecision = {
-      ok: true as const,
-      model_used: "deepseek-4-1-flash-1017",
-      tokens_in: 600,
-      tokens_out: 180,
-      active_price_before: activePrice,
-      decision: {
-        action: "update" as const,
-        confidence: "high" as const,
-        summary: "Switch to a €3.20 credit pack for 150 images to beat PixelForge.",
-        reasoning: [
-          "Swarm conversion jumped from 40% to 67% at €0.021/img.",
-          "Beats PixelForge on total commitment while preserving 37% unit margin.",
-        ],
-        expected_impact: "Projected +25pp share recovery.",
-        config_changes: [
-          { field: "price_cents", from: "390", to: "320", reason: "Match competitive threshold." },
-        ],
-        recommended_pricing: {
-          pricing_model: "credits" as const,
-          price_cents: 320,
-          currency: "EUR",
-          units_included: 150,
-          unit: "150 images",
-          billing_period: null,
-          label: "Credit Pack, 150 images for 3.20 EUR",
-        },
-      },
-      tool_trace: [
-        {
-          step: 1,
-          tool: "get_active_creem_price",
-          status: "ok" as const,
-          summary: "Loaded €3.90 credits plan",
-          timestamp: "2026-12-04T11:30:00Z",
-        },
-        {
-          step: 2,
-          tool: "apply_creem_price",
-          status: "ok" as const,
-          summary: "Creem patched: credits 3.20 EUR",
-          timestamp: "2026-12-04T11:30:04Z",
-        },
-      ],
-      applied: {
-        ok: true as const,
-        history_id: "chg_test1234",
-        previous_variant: activeVariant,
-        active_variant: {
-          ...activeVariant,
-          id: "var_cred320abc",
-          price_cents: 320,
-          creem_product_id: "prod_new_320",
-        },
-        creem_mode: "test" as const,
-        creem_action: "patched" as const,
-        creem_product: null,
-        site_url: "https://generative.derewah.workers.dev",
-        updated_at: "2026-12-04T11:31:00Z",
-      },
-      decided_at: "2026-12-04T11:30:05Z",
-    };
-
-    const summary = buildOptimizationSummary({
-      isReplay: false,
-      isMarket: true,
-      liveMode: true,
-      offer: { pricePerImg: 0.0213, packImages: 150, billingMode: "credits" },
-      unitCostEur: 0.01,
-      day: 90,
-      competitors: MOCK_COMPETITORS,
-      scale: LIVE_SCALE,
-      empiricalBias: 0,
-      youPct: 67,
-      rivalCounts: { cmp_pixelforge: 33 },
-      triedHistory: [],
-      completedRuns,
-      liveEvents: [],
-      activeAgents: [],
-      estimate: null,
-      activeSitePrice: activePrice,
-      pricingDecision,
-      pricingApplyResult: pricingDecision.applied,
-    });
-
-    // Consistent colors & percentages sum cleanly to 100%
-    expect(summary.members[0]?.isTarget).toBe(true);
-    expect(summary.members[0]?.color).toBe(TARGET_MEMBER_COLOR);
-    expect(summary.members.length).toBeGreaterThanOrEqual(2);
-    expect(summary.timeline.length).toBe(3);
-    const finalTotal = summary.finalSlices.reduce((acc, s) => acc + s.finalPct, 0);
-    expect(finalTotal).toBe(100);
-    expect(summary.finalSlices.find((s) => s.isTarget)?.finalPct).toBe(67);
-    expect(summary.profit.before.packPriceEur).toBeCloseTo(3.9, 2);
-    expect(summary.profit.after.packPriceEur).toBeCloseTo(3.2, 2);
-    expect(summary.profit.offerChanged).toBe(true);
-
-    const popupHtml = renderToStaticMarkup(
-      <SwarmCompletionPopup
-        summary={summary}
-        isMarket={true}
+describe("Run complete popup", () => {
+  it("shows the optimized price large, the previous price, the loop, and both calls to action", () => {
+    const html = renderToStaticMarkup(
+      <RunCompletePopup
+        startOffer={{ pricePerImg: 0.068, packImages: 260, billingMode: "credits" }}
+        finalOffer={{ pricePerImg: 0.026, packImages: 150, billingMode: "credits" }}
+        finalPackCents={390}
+        marketCutPct={62}
+        runsFinished={24}
+        verifiedOrders={19}
+        defaultName="Run · Fri 4 Dec · 14:30"
+        onRename={async () => {}}
+        siteUrl="https://generative.example.com"
         isReplay={false}
-        keenableContextLoading={false}
-        keenableContextRivalsCount={3}
-        activeSitePrice={activePrice}
-        activeSitePriceError={null}
-        pricingDecision={pricingDecision}
-        pricingDecisionLoading={false}
-        pricingDecisionError={null}
-        pricingApplyResult={pricingDecision.applied}
-        stopBusy={false}
+        runHourly={false}
+        onToggleHourly={() => {}}
+        setPriceState="idle"
+        setPriceMessage={null}
+        onSetPrice={() => {}}
+        onNewRun={() => {}}
         onDismiss={() => {}}
-        onStopRun={() => {}}
       />,
     );
+    expect(html).toContain("OPTIMIZED PRICE");
+    expect(html).toContain("€0.068/img");
+    expect(html).toContain("€0.026/img");
+    expect(html).toContain("LUMENFRAME");
+    expect(html).toContain("CALIBRE SWARM");
+    expect(html).toContain("Set price");
+    expect(html).toContain("Run hourly");
+    expect(html).toContain("https://generative.example.com/pricing");
+    expect(html).toContain('placeholder="Run · Fri 4 Dec · 14:30"');
+  });
 
-    expect(popupHtml).toContain("MARKET SHARE OVER TIME");
-    expect(popupHtml).toContain("FINAL MARKET SHARE");
-    expect(popupHtml).toContain("BEFORE OPTIMIZATION");
-    expect(popupHtml).toContain("AFTER · LIVE ON CREEM");
-    expect(popupHtml).toContain("CREEM UPDATED LIVE (PATCHED)");
-    expect(popupHtml).toContain("prod_new_320");
-    expect(popupHtml).toContain("3 RIVALS");
-    expect(popupHtml).toContain("Switch to a €3.20 credit pack for 150 images to beat PixelForge.");
-    expect(popupHtml).toContain("Details &amp; Creem hook trace");
+  it("hides set price, hourly and new run in a replay", () => {
+    const html = renderToStaticMarkup(
+      <RunCompletePopup
+        startOffer={{ pricePerImg: 0.068, packImages: 260, billingMode: "credits" }}
+        finalOffer={{ pricePerImg: 0.026, packImages: 150, billingMode: "credits" }}
+        finalPackCents={null}
+        marketCutPct={50}
+        runsFinished={10}
+        verifiedOrders={3}
+        defaultName="Run"
+        onRename={async () => {}}
+        siteUrl="https://generative.example.com/"
+        isReplay={true}
+        runHourly={false}
+        onToggleHourly={() => {}}
+        setPriceState="idle"
+        setPriceMessage={null}
+        onSetPrice={() => {}}
+        onNewRun={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(html).not.toContain("Set price");
+    expect(html).not.toContain("Run hourly");
+    expect(html).not.toContain("Start new run");
+    expect(html).toContain("See it on LumenFrame");
   });
 });

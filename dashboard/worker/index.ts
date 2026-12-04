@@ -6,7 +6,7 @@ import {
   runPricingDecisionAgent,
 } from "./pricingAgent.ts";
 import { handleReplaysRequest } from "./replays.ts";
-import { handlePersistentRunRequest } from "./run.ts";
+import { handlePersistentRunRequest, readPrimaryRow } from "./run.ts";
 
 export interface Env {
   DB: D1Database;
@@ -508,8 +508,86 @@ export async function handleDashboardRequest(
   return Response.json({ error: "not_found" }, { status: 404 });
 }
 
+const PUBLIC_DASHBOARD_ORIGIN = "https://arctic26-dashboard.derewah.workers.dev";
+const HOURLY_START_OFFER = { pricePerImg: 0.068, packImages: 260, billingMode: "credits" };
+
+/**
+ * The hourly cron. With "run hourly" on and no run in progress, it closes a finished run (which saves
+ * its replay), starts a new one with the last swarm size and unit cost, and launches the Boat swarm.
+ */
+export async function runHourlyTick(env: Env, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const row = await readPrimaryRow(env.DB);
+  if (row?.run_hourly !== 1) return "hourly_off";
+  if (row.active === 1 && row.phase !== "confirmed") return "run_in_progress";
+  if (!env.SWARM_SERVICE) return "swarm_unavailable";
+
+  const call = (path: string, method: string, body?: unknown) => {
+    const url = new URL(`${PUBLIC_DASHBOARD_ORIGIN}${path}`);
+    const request = new Request(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return handlePersistentRunRequest(request, url, method, env, fetchImpl);
+  };
+
+  if (row.active === 1) await call("/api/run/stop", "POST");
+  const agentCount = Math.max(1, Math.min(50, row.agent_target || 25));
+  const unitCostEur =
+    typeof row.unit_cost_micro_eur === "number" ? row.unit_cost_micro_eur / 1_000_000 : 0.01;
+  await call("/api/run/start", "POST", {
+    dataMode: "market",
+    agentTarget: agentCount,
+    day: row.day,
+    offer: HOURLY_START_OFFER,
+    youPct: 0,
+    marginPct: 0,
+    profitPerAgentEur: 0,
+    boatStatus: "launching",
+    boatNote: "Hourly run",
+    unitCostEur,
+  });
+
+  try {
+    const res = await env.SWARM_SERVICE.fetch(`${PUBLIC_DASHBOARD_ORIGIN}/experiments/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-prefix": SIMULATION_PROXY_PREFIX },
+      body: JSON.stringify({
+        name: `Calibre hourly run (${agentCount} VMs)`,
+        sandbox_in_boat: true,
+        boat_snapshot: "shadow-market-buyer-v1",
+        vm_type: "small",
+        agent_count: agentCount,
+        runs_per_vm: agentCount > 1 ? 2 : 1,
+        max_concurrency: Math.min(10, agentCount),
+        seed: Math.floor(Date.now() % 1_000_000),
+        max_steps: 30,
+        target_origin: MOCK_PUBLIC_ORIGIN,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { experiment?: { id?: string } };
+    const experimentId = json.experiment?.id;
+    if (!res.ok || !experimentId) throw new Error(`swarm launch HTTP ${res.status}`);
+    await call("/api/run", "PATCH", {
+      swarmExperimentId: experimentId,
+      boatStatus: "running",
+      boatNote: `Hourly run live (${experimentId})`,
+    });
+    return `started ${experimentId}`;
+  } catch (err) {
+    await call("/api/run", "PATCH", {
+      boatStatus: "error",
+      boatNote: err instanceof Error ? err.message.slice(0, 300) : "Hourly swarm launch failed.",
+    });
+    return "launch_failed";
+  }
+}
+
 export default {
   async fetch(request, env) {
     return handleDashboardRequest(request, env);
+  },
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(runHourlyTick(env));
   },
 } satisfies ExportedHandler<Env>;

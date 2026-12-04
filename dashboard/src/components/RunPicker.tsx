@@ -125,10 +125,11 @@ export function RunPicker({
                   onClick={() => pick(() => onSelectReplay(rep.id))}
                 >
                   <span className="rp-item-top">
-                    <strong>{formatRunDate(rep.created_at)}</strong>
+                    <strong>{rep.custom_name || formatRunDate(rep.created_at)}</strong>
                     <span className="rp-item-time">{formatReplayClock(rep.duration_ms)}</span>
                   </span>
                   <span className="rp-item-sub">
+                    {rep.custom_name ? `${formatRunDate(rep.created_at)} · ` : ""}
                     {rep.summary.final_price_per_img !== null
                       ? `€${rep.summary.final_price_per_img.toFixed(3)}/img`
                       : "no price"}{" "}

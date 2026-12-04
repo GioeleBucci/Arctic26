@@ -41,6 +41,8 @@ export interface PersistentRunState {
   triedHistory: StoredTriedPricePoint[];
   /** Your cost to generate one image, in EUR. Set before the run. */
   unitCostEur: number;
+  /** When on, the dashboard Worker starts a new run every hour (cron in wrangler.jsonc). */
+  runHourly: boolean;
   startedAt: string | null;
   updatedAt: string | null;
   stoppedAt: string | null;
@@ -66,6 +68,7 @@ interface DashboardRunDbRow {
   boat_note: string | null;
   tried_history_json: string;
   unit_cost_micro_eur?: number | null;
+  run_hourly?: number | null;
   started_at: string | null;
   updated_at: string;
   stopped_at: string | null;
@@ -130,6 +133,7 @@ export function createIdleRunState(): PersistentRunState {
     boatNote: null,
     triedHistory: [],
     unitCostEur: DEFAULT_UNIT_COST_EUR,
+    runHourly: false,
     startedAt: null,
     updatedAt: null,
     stoppedAt: null,
@@ -239,6 +243,7 @@ function rowToRunState(row: DashboardRunDbRow): PersistentRunState {
     boatNote: row.boat_note,
     triedHistory,
     unitCostEur: unitCostOf(row),
+    runHourly: row.run_hourly === 1,
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     stoppedAt: row.stopped_at,
@@ -373,7 +378,7 @@ function rowToPurchase(row: PurchaseDbRow): Purchase {
   });
 }
 
-async function readPrimaryRow(db: D1Database): Promise<DashboardRunDbRow | null> {
+export async function readPrimaryRow(db: D1Database): Promise<DashboardRunDbRow | null> {
   return db
     .prepare("SELECT * FROM dashboard_run WHERE id = ?")
     .bind(PRIMARY_RUN_ID)
@@ -680,6 +685,33 @@ export async function handlePersistentRunRequest(
     }
     const stopped = await readPrimaryRow(db);
     return jsonNoStore({ run: stopped ? rowToRunState(stopped) : createIdleRunState() });
+  }
+
+  // The "run hourly" switch lives on the row whether or not a run is active.
+  if (method === "POST" && url.pathname === "/api/run/hourly") {
+    let enabled = false;
+    try {
+      enabled = ((await request.json()) as { enabled?: unknown }).enabled === true;
+    } catch {
+      return jsonNoStore({ error: "invalid_json" }, 400);
+    }
+    const now = new Date().toISOString();
+    const existing = await readPrimaryRow(db);
+    if (existing) {
+      await db
+        .prepare("UPDATE dashboard_run SET run_hourly = ?, updated_at = ? WHERE id = ?")
+        .bind(enabled ? 1 : 0, now, PRIMARY_RUN_ID)
+        .run();
+    } else {
+      await db
+        .prepare(
+          "INSERT INTO dashboard_run (id, active, phase, run_hourly, updated_at) VALUES (?, 0, 'idle', ?, ?)",
+        )
+        .bind(PRIMARY_RUN_ID, enabled ? 1 : 0, now)
+        .run();
+    }
+    const row = await readPrimaryRow(db);
+    return jsonNoStore({ run: row ? rowToRunState(row) : createIdleRunState() });
   }
 
   if (method === "GET" && url.pathname === "/api/run/purchases") {

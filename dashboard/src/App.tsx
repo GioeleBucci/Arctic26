@@ -11,9 +11,9 @@ import { DynamicDitherMap } from "./components/DynamicDitherMap.tsx";
 import { HERO_LEAVE_MS, HeroShaderCanvas } from "./components/HeroShaderCanvas.tsx";
 import { LoadingPanel, SetupPanel } from "./components/LaunchOverlays.tsx";
 import { ReplayChip, type ReplaySpeedMode } from "./components/ReplayControls.tsx";
-import { RunPicker } from "./components/RunPicker.tsx";
+import { RunCompletePopup, type SetPriceState } from "./components/RunCompletePopup.tsx";
+import { formatRunDate, RunPicker } from "./components/RunPicker.tsx";
 import { Spinner } from "./components/Spinner.tsx";
-import { SwarmCompletionPopup } from "./components/SwarmCompletionPopup.tsx";
 import { SwarmVisualizations } from "./components/SwarmVisualizations.tsx";
 import { aggregateLive, liveStateAsRun, matchCompetitorId, telemetryFromLive } from "./data/liveAggregate.ts";
 import {
@@ -49,15 +49,19 @@ import {
   LIVE_TOTAL_DAYS,
   triggerControlledPriceCut,
 } from "./data/marketSnapshot.ts";
-import { buildOptimizationSummary } from "./data/optimizationSummary.ts";
 import {
   type BoatRunStatus,
   formatRunElapsed,
   type PersistentRunState,
+  setRunHourly,
   usePersistentRun,
 } from "./data/persistentRun.ts";
-import { fetchActiveSitePrice, requestPricingDecision } from "./data/pricingAgentClient.ts";
-import { evaluateReplayAt, fetchReplayById, type RunRecording } from "./data/replayPlayer.ts";
+import {
+  applyRecommendedPrice,
+  fetchActiveSitePrice,
+  requestPricingDecision,
+} from "./data/pricingAgentClient.ts";
+import { evaluateReplayAt, fetchReplayById, type RunRecording, renameSavedRun } from "./data/replayPlayer.ts";
 import { DEFAULT_MOCK_TARGET_URL, FALLBACK_VERDA_MODELS } from "./data/swarmClient.ts";
 import { useSwarmRunner } from "./data/useSwarmRunner.ts";
 
@@ -83,28 +87,6 @@ const AGENT_COUNTS = [1, 25, 50] as const;
 /** Dev tools only exist in `vite dev`; production builds strip them. */
 const DEV_TOOLS = import.meta.env.DEV;
 
-/** A believable six-step price walk for previewing the completion popup without a finished run. */
-function devPreviewHistory(): TriedPricePoint[] {
-  const steps: Array<[number, number, number]> = [
-    [0.068, 260, 18],
-    [0.052, 220, 27],
-    [0.041, 180, 38],
-    [0.034, 160, 49],
-    [0.029, 150, 57],
-    [0.026, 150, 62],
-  ];
-  return steps
-    .map(([pricePerImg, packImages, youPct], i) => ({
-      step: i + 1,
-      pricePerImg,
-      packImages,
-      youPct,
-      profitPerAgentEur: Math.round(youPct * 1.7) / 100,
-      noiseDelta: 0,
-      timestamp: `14:0${i}:00`,
-    }))
-    .reverse();
-}
 const MAX_BOAT_AGENTS = 50;
 const RIVAL_ROW_H = 44;
 /** The live market DB can list dozens of discovered vendors; the rail shows the leaders. */
@@ -181,15 +163,15 @@ export function App() {
   const [keenableEnrich, setKeenableEnrich] = useState<KeenableEnrichResponse | null>(null);
   const keenableEnrichRef = useRef<KeenableEnrichResponse | null>(null);
   keenableEnrichRef.current = keenableEnrich;
-  const [keenableEnrichLoading, setKeenableEnrichLoading] = useState<boolean>(false);
+  const [, setKeenableEnrichLoading] = useState<boolean>(false);
   const lastPostRunSigRef = useRef<string>("");
   const postRunInFlightRef = useRef<boolean>(false);
   const wasRunFinishedRef = useRef<boolean>(false);
   const [activeSitePrice, setActiveSitePrice] = useState<ActiveSitePrice | null>(null);
-  const [activeSitePriceError, setActiveSitePriceError] = useState<string | null>(null);
+  const [, setActiveSitePriceError] = useState<string | null>(null);
   const [pricingDecision, setPricingDecision] = useState<PricingAgentDecisionResponse | null>(null);
-  const [pricingDecisionLoading, setPricingDecisionLoading] = useState<boolean>(false);
-  const [pricingDecisionError, setPricingDecisionError] = useState<string | null>(null);
+  const [, setPricingDecisionLoading] = useState<boolean>(false);
+  const [, setPricingDecisionError] = useState<string | null>(null);
   const [pricingApplyResult, setPricingApplyResult] = useState<ApplyPriceResponse | null>(null);
 
   // Run history & temporal replay state
@@ -1144,111 +1126,121 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [runFinished, popupDismissed]);
 
-  const optimizationSummary = useMemo(() => {
-    if (!runFinished) return null;
-    const liveEvents = isReplay ? (replayRecording?.events ?? []) : liveRoom.getRecordedEvents();
-    return buildOptimizationSummary({
-      isReplay,
-      isMarket,
-      liveMode,
-      offer,
-      unitCostEur,
-      day: clampedDay,
-      competitors,
-      scale,
-      empiricalBias,
-      youPct: stats.youPct,
-      rivalCounts: stats.rivalCounts,
-      triedHistory,
-      completedRuns,
-      liveEvents,
-      activeAgents,
-      estimate,
-      activeSitePrice,
-      pricingDecision,
-      pricingApplyResult,
-    });
-  }, [
-    runFinished,
-    isReplay,
-    replayRecording,
-    liveRoom,
-    isMarket,
-    liveMode,
-    offer,
-    unitCostEur,
-    clampedDay,
-    competitors,
-    scale,
-    empiricalBias,
-    stats.youPct,
-    stats.rivalCounts,
-    triedHistory,
-    completedRuns,
-    activeAgents,
-    estimate,
-    activeSitePrice,
-    pricingDecision,
-    pricingApplyResult,
-  ]);
-
   // DEV ONLY: open the completion popup on demand (button bottom left, or ?popup in the URL).
   const [devPopupOpen, setDevPopupOpen] = useState<boolean>(
     () => DEV_TOOLS && new URLSearchParams(window.location.search).has("popup"),
   );
-  const devPopupSummary = useMemo(() => {
-    if (!DEV_TOOLS || !devPopupOpen) return null;
-    if (optimizationSummary) return optimizationSummary;
-    const hasRunData = triedHistory.length > 1 || activeAgents.length > 0;
-    const previewHistory = hasRunData ? triedHistory : devPreviewHistory();
-    const previewOffer = hasRunData
-      ? offer
-      : { pricePerImg: 0.026, packImages: 150, billingMode: "credits" as const };
-    return buildOptimizationSummary({
-      isReplay,
-      isMarket: hasRunData ? isMarket : false,
-      liveMode: hasRunData ? liveMode : false,
-      offer: previewOffer,
-      unitCostEur,
-      day: clampedDay,
-      competitors: competitors.length > 0 ? competitors : MOCK_COMPETITORS,
-      scale: competitors.length > 0 ? scale : MOCK_SCALE,
-      empiricalBias,
-      youPct: hasRunData ? stats.youPct : 62,
-      rivalCounts: stats.rivalCounts,
-      triedHistory: previewHistory,
-      completedRuns,
-      liveEvents: isReplay ? (replayRecording?.events ?? []) : liveRoom.getRecordedEvents(),
-      activeAgents,
-      estimate,
-      activeSitePrice,
-      pricingDecision,
-      pricingApplyResult,
+  const [setPriceState, setSetPriceState] = useState<SetPriceState>("idle");
+  const [setPriceMessage, setSetPriceMessage] = useState<string | null>(null);
+  const [hourlyOverride, setHourlyOverride] = useState<boolean | null>(null);
+  const runHourly = hourlyOverride ?? persistent.run.runHourly;
+
+  useEffect(() => {
+    if (hourlyOverride !== null && persistent.run.runHourly === hourlyOverride) setHourlyOverride(null);
+  }, [hourlyOverride, persistent.run.runHourly]);
+
+  const bestVariant = estimate?.variants.find((v) => v.is_best) ?? null;
+  const bestVariantMeta = bestVariant
+    ? (activeInit?.variants.find((v) => v.id === bestVariant.variant_id) ?? null)
+    : null;
+  const popupFinalOffer = estimate?.offer ?? offer;
+  const oldestStep = triedHistory[triedHistory.length - 1];
+  const popupStartOffer: OfferPosition = oldestStep
+    ? {
+        pricePerImg: oldestStep.pricePerImg,
+        packImages: oldestStep.packImages,
+        billingMode: START_LIVE_OFFER.billingMode,
+      }
+    : START_LIVE_OFFER;
+
+  /** Pushes the winning variant live on Creem and LumenFrame. */
+  async function handleSetPrice() {
+    setSetPriceState("busy");
+    setSetPriceMessage(null);
+    const final = popupFinalOffer;
+    const priceCents = Math.max(
+      100,
+      bestVariant?.price_cents ?? Math.round(final.pricePerImg * final.packImages * 100),
+    );
+    try {
+      const res = await applyRecommendedPrice({
+        pricing_model: bestVariantMeta?.pricing_model ?? final.billingMode,
+        price_cents: priceCents,
+        currency: "EUR",
+        units_included: bestVariantMeta?.units_included ?? final.packImages,
+        unit: bestVariantMeta?.unit,
+        billing_period:
+          bestVariantMeta?.billing_period ?? (final.billingMode === "subscription" ? "month" : null),
+        label: bestVariantMeta?.label,
+        rationale: `Calibre run: ${stats.youPct}% of ${estimate?.finished_runs ?? agentTarget} buyer agents chose LumenFrame at this price.`,
+        updated_by: "calibre",
+        experiment_id: persistent.run.swarmExperimentId,
+        creem_strategy: "auto",
+      });
+      setPricingApplyResult(res);
+      setSetPriceState("done");
+      setSetPriceMessage(
+        `Live on LumenFrame and Creem: €${(res.active_variant.price_cents / 100).toFixed(2)} for ${res.active_variant.units_included ?? "?"} images.`,
+      );
+      void refreshActiveSitePrice();
+    } catch (err) {
+      setSetPriceState("error");
+      setSetPriceMessage(err instanceof Error ? err.message : "Could not set the price.");
+    }
+  }
+
+  function handleToggleHourly(on: boolean) {
+    setHourlyOverride(on);
+    void setRunHourly(on);
+  }
+
+  /** Closes this run and opens the cost step for the next one, behind the dither curtain. */
+  function handleNewRunFromPopup() {
+    setCurtain({
+      id: Date.now(),
+      swap: () => {
+        void handleStopRun();
+        setPhase("setup");
+      },
     });
-  }, [
-    devPopupOpen,
-    optimizationSummary,
-    triedHistory,
-    activeAgents,
-    offer,
-    isReplay,
-    isMarket,
-    liveMode,
-    unitCostEur,
-    clampedDay,
-    competitors,
-    scale,
-    empiricalBias,
-    stats.youPct,
-    stats.rivalCounts,
-    completedRuns,
-    replayRecording,
-    liveRoom,
-    estimate,
-    activeSitePrice,
-    pricingDecision,
-    pricingApplyResult,
-  ]);
+  }
+
+  async function handleRenameRun(name: string) {
+    if (isReplay && replayRecording) {
+      await renameSavedRun({ replayId: replayRecording.id }, name);
+    } else if (persistent.run.swarmExperimentId) {
+      await renameSavedRun({ experimentId: persistent.run.swarmExperimentId }, name);
+    } else {
+      throw new Error("This run has no saved record yet.");
+    }
+  }
+
+  const popupDefaultName = `Run · ${formatRunDate(
+    (isReplay ? replayRecording?.created_at : persistent.run.startedAt) ?? new Date().toISOString(),
+  )}`;
+
+  /** `previewFinal` stands in for the optimized offer in the dev preview when no run has finished. */
+  const renderCompletePopup = (onDismiss: () => void, previewFinal?: OfferPosition) => (
+    <RunCompletePopup
+      startOffer={popupStartOffer}
+      finalOffer={previewFinal ?? popupFinalOffer}
+      finalPackCents={bestVariant?.price_cents ?? null}
+      marketCutPct={stats.youPct}
+      runsFinished={estimate?.finished_runs ?? completedRuns.length}
+      verifiedOrders={estimate?.verified_orders ?? swarm.verifiedOrders.length}
+      defaultName={popupDefaultName}
+      onRename={handleRenameRun}
+      siteUrl={activeSitePrice?.site_url ?? DEFAULT_MOCK_TARGET_URL}
+      isReplay={isReplay}
+      runHourly={runHourly}
+      onToggleHourly={handleToggleHourly}
+      setPriceState={setPriceState}
+      setPriceMessage={setPriceMessage}
+      onSetPrice={() => void handleSetPrice()}
+      onNewRun={handleNewRunFromPopup}
+      onDismiss={onDismiss}
+    />
+  );
 
   const refreshActiveSitePrice = useCallback(async () => {
     setActiveSitePriceError(null);
@@ -1268,7 +1260,7 @@ export function App() {
   /**
    * Autonomous post-run loop:
    * 1. Silently enriches competitor pricing via Keenable as context for the pricing agent (not shown as a separate card).
-   * 2. Immediately runs DeepSeek on Verda with `auto_apply: true` to decide and push the winning price live on Creem & LumenFrame.
+   * 2. Runs DeepSeek on Verda to recommend a price. Nothing goes live until someone presses "Set price".
    */
   const runAutonomousPostSwarmUpdate = useCallback(
     async (runsToProcess: typeof completedRuns, force = false) => {
@@ -1309,7 +1301,7 @@ export function App() {
             runs: runsToProcess,
             keenable_enrich: enrichContext,
             unit_cost_eur: unitCostEur,
-            auto_apply: true,
+            auto_apply: false,
             creem_strategy: "auto",
           });
           setPricingDecision(res);
@@ -1382,24 +1374,12 @@ export function App() {
       <button type="button" className="dev-popup-btn mono" onClick={() => setDevPopupOpen((v) => !v)}>
         DEV · {devPopupOpen ? "Close final popup" : "Final popup"}
       </button>
-      {devPopupOpen && devPopupSummary ? (
+      {devPopupOpen ? (
         <div className="dev-popup-stage">
-          <SwarmCompletionPopup
-            summary={devPopupSummary}
-            isMarket={isMarket}
-            isReplay={isReplay}
-            keenableContextLoading={keenableEnrichLoading}
-            keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
-            activeSitePrice={activeSitePrice}
-            activeSitePriceError={activeSitePriceError}
-            pricingDecision={pricingDecision}
-            pricingDecisionLoading={pricingDecisionLoading}
-            pricingDecisionError={pricingDecisionError}
-            pricingApplyResult={pricingApplyResult}
-            stopBusy={false}
-            onDismiss={() => setDevPopupOpen(false)}
-            onStopRun={() => setDevPopupOpen(false)}
-          />
+          {renderCompletePopup(
+            () => setDevPopupOpen(false),
+            estimate?.offer ? undefined : { pricePerImg: 0.026, packImages: 150, billingMode: "credits" },
+          )}
         </div>
       ) : null}
     </>
@@ -1836,25 +1816,9 @@ export function App() {
             ) : null}
             {phase === "loading" ? <LoadingPanel agentTarget={agentTarget} durationMs={LOADING_MS} /> : null}
 
-            {phase === "running" && runFinished && optimizationSummary && !popupDismissed ? (
-              <SwarmCompletionPopup
-                summary={optimizationSummary}
-                isMarket={isMarket}
-                isReplay={isReplay}
-                keenableContextLoading={keenableEnrichLoading}
-                keenableContextRivalsCount={keenableEnrich?.summary.unique_competitors_seen ?? 0}
-                activeSitePrice={activeSitePrice}
-                activeSitePriceError={activeSitePriceError}
-                pricingDecision={pricingDecision}
-                pricingDecisionLoading={pricingDecisionLoading}
-                pricingDecisionError={pricingDecisionError}
-                pricingApplyResult={pricingApplyResult}
-                stopBusy={persistent.busy}
-                onDismiss={() => setPopupDismissed(true)}
-                onStopRun={() => void handleStopRun()}
-                onTriggerAutoPricing={() => void runAutonomousPostSwarmUpdate(completedRuns, true)}
-              />
-            ) : null}
+            {phase === "running" && runFinished && !popupDismissed
+              ? renderCompletePopup(() => setPopupDismissed(true))
+              : null}
 
             {phase === "running" && runFinished && popupDismissed ? (
               <button

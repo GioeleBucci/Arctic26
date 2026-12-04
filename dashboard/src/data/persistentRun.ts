@@ -30,6 +30,7 @@ export interface PersistentRunState {
   boatNote: string | null;
   triedHistory: TriedPricePoint[];
   unitCostEur: number;
+  runHourly: boolean;
   startedAt: string | null;
   updatedAt: string | null;
   stoppedAt: string | null;
@@ -81,6 +82,7 @@ const DEFAULT_IDLE_RUN: PersistentRunState = {
   boatNote: null,
   triedHistory: [],
   unitCostEur: 0.01,
+  runHourly: false,
   startedAt: null,
   updatedAt: null,
   stoppedAt: null,
@@ -178,6 +180,18 @@ export async function fetchActiveRunPurchases(): Promise<{
     verified_revenue_cents: json.verified_revenue_cents ?? 0,
     db_live: Boolean(json.db_live),
   };
+}
+
+/** Turns the hourly re-run on or off. The dashboard Worker's cron starts the runs. */
+export async function setRunHourly(enabled: boolean): Promise<PersistentRunState | null> {
+  const res = await fetch("/api/run/hourly", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json().catch(() => ({}))) as { run?: PersistentRunState };
+  return json.run ?? null;
 }
 
 export function formatRunElapsed(iso: string | null): string {

@@ -24,6 +24,7 @@ interface ReplayDbRow {
   duration_ms: number;
   event_count: number;
   summary_json: string;
+  custom_name?: string | null;
   recording_json?: string;
   created_at: string;
 }
@@ -599,7 +600,7 @@ export async function handleReplaysRequest(
       db
         .prepare(
           `SELECT id, experiment_id, title, agent_target, unit_cost_micro_eur, data_mode,
-                  duration_ms, event_count, summary_json, created_at
+                  duration_ms, event_count, summary_json, custom_name, created_at
            FROM dashboard_run_replays
            ORDER BY created_at DESC
            LIMIT 40`,
@@ -632,6 +633,7 @@ export async function handleReplaysRequest(
       duration_ms: row.duration_ms,
       event_count: row.event_count,
       summary: parseSummary(row.summary_json),
+      custom_name: row.custom_name ?? null,
       created_at: row.created_at,
     }));
 
@@ -676,6 +678,31 @@ export async function handleReplaysRequest(
     );
     if ("error" in result) return jsonNoStore(result, 400);
     return jsonNoStore({ ok: true, replay: result.recording }, 201);
+  }
+
+  // Rename a saved run. By experiment covers the live popup, which knows the experiment, not the replay.
+  const renameMatch = url.pathname.match(
+    /^\/api\/replays\/(rep_[A-Za-z0-9]+|by-experiment\/exp_[A-Za-z0-9]+)\/name$/,
+  );
+  if (method === "PUT" && renameMatch?.[1]) {
+    let name: string | null = null;
+    try {
+      const raw = ((await request.json()) as { name?: unknown }).name;
+      name = typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 80) : null;
+    } catch {
+      return jsonNoStore({ error: "invalid_json" }, 400);
+    }
+    const key = renameMatch[1];
+    const byExperiment = key.startsWith("by-experiment/");
+    const res = await db
+      .prepare(
+        `UPDATE dashboard_run_replays SET custom_name = ? WHERE ${byExperiment ? "experiment_id" : "id"} = ?`,
+      )
+      .bind(name, byExperiment ? key.slice("by-experiment/".length) : key)
+      .run();
+    if (!res.meta.changes)
+      return jsonNoStore({ error: "not_found", message: "No saved run to rename yet." }, 404);
+    return jsonNoStore({ ok: true, name });
   }
 
   const itemMatch = url.pathname.match(/^\/api\/replays\/(rep_[A-Za-z0-9]+)$/);
